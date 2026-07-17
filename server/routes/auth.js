@@ -203,7 +203,7 @@ router.post('/forgot-password/verify-otp', (req, res) => {
 
   // Check if OTP is valid and not expired
   db.get(
-    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > datetime("now") ORDER BY id DESC LIMIT 1',
+    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
     [username, otp],
     (err, otpRecord) => {
       if (err) {
@@ -236,7 +236,7 @@ router.post('/forgot-password/reset', (req, res) => {
 
   // Verify OTP again
   db.get(
-    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > datetime("now") ORDER BY id DESC LIMIT 1',
+    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
     [username, otp],
     (err, otpRecord) => {
       if (err) {

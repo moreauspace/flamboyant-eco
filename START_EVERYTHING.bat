@@ -58,10 +58,18 @@ echo.
 
 REM Check database
 echo [3/4] Checking database...
-if not exist "server\database\flamboyant.db" (
-    echo [INFO] Database not found. It will be created automatically when server starts.
+if exist ".env" (
+    findstr /I "DB_TYPE=mysql DB_HOST=" .env >nul 2>&1
+    if %ERRORLEVEL% EQU 0 (
+        echo [OK] Mode MySQL / phpMyAdmin ^(.env^)
+        echo      Pastikan MySQL/XAMPP berjalan sebelum input data.
+    ) else (
+        echo [INFO] Mode SQLite ^(flamboyant.db^)
+        echo      Untuk phpMyAdmin, jalankan SETUP_MYSQL.bat
+    )
 ) else (
-    echo [OK] Database found
+    echo [INFO] File .env belum ada - menggunakan SQLite
+    echo      Untuk phpMyAdmin, jalankan SETUP_MYSQL.bat
 )
 echo.
 

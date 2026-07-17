@@ -17,9 +17,6 @@ app.use(cors({
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
-// Serve uploaded files
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
 // Import routes
 const authRoutes = require('./routes/auth');
 const purchasingRoutes = require('./routes/purchasing');
@@ -27,6 +24,8 @@ const salesRoutes = require('./routes/sales');
 const accountingRoutes = require('./routes/accounting');
 const managerRoutes = require('./routes/manager');
 const stockRoutes = require('./routes/stock');
+const db = require('./database/db');
+
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/purchasing', purchasingRoutes);
@@ -37,7 +36,21 @@ app.use('/api/purchasing', stockRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'OK', message: 'Server is running' });
+  const info = db.adapterInfo || { type: 'unknown' };
+  db.get('SELECT 1 AS ok', [], (err) => {
+    res.json({
+      status: err ? 'ERROR' : 'OK',
+      message: err ? 'Database connection failed' : 'Server is running',
+      database: {
+        type: info.type,
+        ...(info.type === 'mysql'
+          ? { host: info.host, port: info.port, name: info.database }
+          : { path: info.path }),
+        connected: !err,
+        error: err ? err.message : undefined,
+      },
+    });
+  });
 });
 
 // Start server

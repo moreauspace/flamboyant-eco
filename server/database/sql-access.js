@@ -1,18 +1,11 @@
-const sqlite3 = require('sqlite3').verbose();
 const readline = require('readline');
-const path = require('path');
 
-const dbPath = path.join(__dirname, 'flamboyant.db');
-const db = new sqlite3.Database(dbPath, (err) => {
-  if (err) {
-    console.error('❌ Error opening database:', err.message);
-    process.exit(1);
-  } else {
-    console.log('✅ Database connected successfully');
-    console.log('📁 Database path:', dbPath);
-    console.log('');
-  }
-});
+// Uses the same adapter as the backend (SQLite by default, MySQL if DB_TYPE=mysql or DB_HOST is set)
+const db = require('./db');
+
+const DB_TYPE = (process.env.DB_TYPE || '').toLowerCase();
+const isMySql = DB_TYPE === 'mysql' || Boolean(process.env.DB_HOST);
+const DB_NAME = process.env.DB_NAME || 'flamboyant';
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -77,12 +70,24 @@ function executeCommand(sql) {
 // Helper function to get table names
 function getTables() {
   return new Promise((resolve, reject) => {
+    if (isMySql) {
+      db.all(
+        `SELECT table_name as name
+         FROM information_schema.tables
+         WHERE table_schema = ?
+         ORDER BY table_name`,
+        [DB_NAME],
+        (err, rows) => {
+          if (err) return reject(err);
+          resolve(rows.map(row => row.name));
+        }
+      );
+      return;
+    }
+
     db.all("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name", [], (err, rows) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(rows.map(row => row.name));
-      }
+      if (err) return reject(err);
+      resolve(rows.map(row => row.name));
     });
   });
 }
@@ -90,12 +95,37 @@ function getTables() {
 // Helper function to get table schema
 function getSchema(tableName) {
   return new Promise((resolve, reject) => {
+    if (isMySql) {
+      db.all(
+        `SELECT
+           COLUMN_NAME,
+           COLUMN_TYPE,
+           IS_NULLABLE,
+           COLUMN_DEFAULT,
+           EXTRA
+         FROM information_schema.columns
+         WHERE table_schema = ? AND table_name = ?
+         ORDER BY ORDINAL_POSITION`,
+        [DB_NAME, tableName],
+        (err, rows) => {
+          if (err) return reject(err);
+          // Normalize to match sqlite-like output used below
+          resolve(
+            rows.map(r => ({
+              name: r.COLUMN_NAME,
+              type: r.COLUMN_TYPE,
+              notnull: r.IS_NULLABLE === 'NO' ? 1 : 0,
+              dflt_value: r.COLUMN_DEFAULT,
+            }))
+          );
+        }
+      );
+      return;
+    }
+
     db.all(`PRAGMA table_info(${tableName})`, [], (err, rows) => {
-      if (err) {
-        reject(err);
-      } else {
-        resolve(rows);
-      }
+      if (err) return reject(err);
+      resolve(rows);
     });
   });
 }

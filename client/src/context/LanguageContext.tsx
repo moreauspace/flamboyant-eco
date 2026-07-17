@@ -24,8 +24,6 @@ const translations: Record<Language, Record<string, string>> = {
     'close': 'Tutup',
     'dashboard': 'Dashboard',
     'stock': 'Stock',
-    'message': 'Message',
-    'games': 'Games',
     // Purchasing
     'incoming_stock': 'Stok Masuk',
     'supplier_name': 'Nama Supplier',
@@ -59,8 +57,6 @@ const translations: Record<Language, Record<string, string>> = {
     'close': 'Close',
     'dashboard': 'Dashboard',
     'stock': 'Stock',
-    'message': 'Message',
-    'games': 'Games',
     // Purchasing
     'incoming_stock': 'Incoming Stock',
     'supplier_name': 'Supplier Name',
