@@ -2,14 +2,38 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const path = require('path');
-require('dotenv').config();
+const fs = require('fs');
+const { getLanIpv4Addresses } = require('./utils/lan');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || '0.0.0.0';
+const SERVE_CLIENT = process.env.SERVE_CLIENT === 'true';
+const clientBuildPath = path.join(__dirname, '..', 'client', 'build');
+
+function isPrivateLanHost(hostname) {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname)
+  );
+}
 
 // Middleware
 app.use(cors({
-  origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    try {
+      const { hostname } = new URL(origin);
+      if (isPrivateLanHost(hostname)) return callback(null, true);
+    } catch (_) {
+      return callback(null, true);
+    }
+    callback(new Error(`Origin not allowed by CORS: ${origin}`));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
@@ -25,6 +49,10 @@ const accountingRoutes = require('./routes/accounting');
 const managerRoutes = require('./routes/manager');
 const stockRoutes = require('./routes/stock');
 const db = require('./database/db');
+const { ensurePasswordPlainColumn } = require('./utils/passwordVisible');
+
+// Ensure manager-visible password column exists (MySQL + SQLite)
+ensurePasswordPlainColumn(db);
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -53,12 +81,36 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Serve built React app (LAN mode — satu port untuk frontend + API)
+if (SERVE_CLIENT) {
+  if (!fs.existsSync(path.join(clientBuildPath, 'index.html'))) {
+    console.error('❌ client/build tidak ditemukan. Jalankan: npm run build:client');
+    process.exit(1);
+  }
+  app.use(express.static(clientBuildPath));
+  app.get(/^\/(?!api).*/, (req, res) => {
+    res.sendFile(path.join(clientBuildPath, 'index.html'));
+  });
+}
+
 // Start server
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, HOST, () => {
+  const lanIps = getLanIpv4Addresses();
   console.log('='.repeat(50));
-  console.log(`✅ Server berjalan di port ${PORT}`);
-  console.log(`✅ Health check: http://localhost:${PORT}/api/health`);
-  console.log(`✅ Login endpoint: http://localhost:${PORT}/api/auth/login`);
+  console.log(`✅ Server berjalan di ${HOST}:${PORT}`);
+  if (SERVE_CLIENT) {
+    console.log(`✅ Mode LAN:    frontend + API di port ${PORT}`);
+    console.log(`✅ Lokal:       http://localhost:${PORT}`);
+    lanIps.forEach((ip) => {
+      console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}`);
+    });
+  } else {
+    console.log(`✅ Lokal:       http://localhost:${PORT}/api/health`);
+    lanIps.forEach((ip) => {
+      console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}/api/health`);
+    });
+    console.log('   Untuk akses WiFi, jalankan START_EVERYTHING.bat → pilih mode 2 (LAN)');
+  }
   console.log('='.repeat(50));
 });
 

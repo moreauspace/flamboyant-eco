@@ -50,6 +50,7 @@ CREATE TABLE users (
   id INT NOT NULL AUTO_INCREMENT,
   username VARCHAR(255) NOT NULL,
   password VARCHAR(255) NOT NULL,
+  password_plain VARCHAR(255) NULL,
   role VARCHAR(50) NOT NULL,
   phone_number VARCHAR(50) NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -436,11 +437,11 @@ INSERT INTO plants (id, code, name) VALUES
 
 -- Users (password hashes use bcryptjs with saltRounds=10 from the existing project)
 -- manager123 / purchasing123 / sales123 / accounting123
-INSERT INTO users (id, username, password, role, phone_number) VALUES
-  (1, 'manager', '$2a$10$XFlR4z8vb6Y6EwyvKbK4DuSubOXcMQusOvUS1zb0.ZDHO7gW5emCm', 'manager', '+6281234567890'),
-  (2, 'purchasing', '$2a$10$eh0V8KPFxOJf2k1XjrcpWOyhI3KIB8lGJKDL1gmvaWLAE8Gq.zK/S', 'purchasing', '+6281111111111'),
-  (3, 'sales', '$2a$10$TTUHhptdeREXzz1Yuh5.Q.JWeN96dTMe1J0xAGCO5uUcRo2qN11tu', 'sales', '+6282222222222'),
-  (4, 'accounting', '$2a$10$ORlHpyaUu/gH0gYry6CQ1OooIrMycDS1zxdekQkIdHxfEMJGVj/xy', 'accounting', '+6283333333333');
+INSERT INTO users (id, username, password, password_plain, role, phone_number) VALUES
+  (1, 'manager', '$2a$10$XFlR4z8vb6Y6EwyvKbK4DuSubOXcMQusOvUS1zb0.ZDHO7gW5emCm', 'manager123', 'manager', '+6281234567890'),
+  (2, 'purchasing', '$2a$10$eh0V8KPFxOJf2k1XjrcpWOyhI3KIB8lGJKDL1gmvaWLAE8Gq.zK/S', 'purchasing123', 'purchasing', '+6281111111111'),
+  (3, 'sales', '$2a$10$TTUHhptdeREXzz1Yuh5.Q.JWeN96dTMe1J0xAGCO5uUcRo2qN11tu', 'sales123', 'sales', '+6282222222222'),
+  (4, 'accounting', '$2a$10$ORlHpyaUu/gH0gYry6CQ1OooIrMycDS1zxdekQkIdHxfEMJGVj/xy', 'accounting123', 'accounting', '+6283333333333');
 
 -- Default wallets (Kas + Bank per pabrik)
 INSERT INTO money_accounts (id, name, type, bank_name, account_number, plant_id, opening_balance, is_active, created_by) VALUES

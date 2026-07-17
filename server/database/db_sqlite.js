@@ -18,10 +18,13 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
     password TEXT NOT NULL,
+    password_plain TEXT,
     role TEXT NOT NULL CHECK(role IN ('purchasing', 'sales', 'accounting', 'manager')),
     phone_number TEXT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
+
+  db.run(`ALTER TABLE users ADD COLUMN password_plain TEXT`, () => {});
 
   // User roles table for multiple roles support
   db.run(`CREATE TABLE IF NOT EXISTS user_roles (
@@ -401,9 +404,9 @@ db.serialize(() => {
 
   // Create default manager account (username: manager, password: manager123)
   const defaultPassword = bcrypt.hashSync('manager123', 10);
-  db.run(`INSERT OR IGNORE INTO users (username, password, role, phone_number) 
-    VALUES (?, ?, ?, ?)`, 
-    ['manager', defaultPassword, 'manager', '+6281234567890'], 
+  db.run(`INSERT OR IGNORE INTO users (username, password, password_plain, role, phone_number) 
+    VALUES (?, ?, ?, ?, ?)`, 
+    ['manager', defaultPassword, 'manager123', 'manager', '+6281234567890'], 
     (err) => {
       if (err) console.error('Error creating default manager:', err);
     }
@@ -418,14 +421,18 @@ db.serialize(() => {
 
   defaultAccounts.forEach(account => {
     const hashedPassword = bcrypt.hashSync(account.password, 10);
-    db.run(`INSERT OR IGNORE INTO users (username, password, role, phone_number) 
-      VALUES (?, ?, ?, ?)`, 
-      [account.username, hashedPassword, account.role, account.phone], 
+    db.run(`INSERT OR IGNORE INTO users (username, password, password_plain, role, phone_number) 
+      VALUES (?, ?, ?, ?, ?)`, 
+      [account.username, hashedPassword, account.password, account.role, account.phone], 
       (err) => {
         if (err) console.error(`Error creating default ${account.role}:`, err);
       }
     );
   });
+
+  // Backfill password_plain for existing rows that still only have bcrypt hashes
+  const { ensurePasswordPlainColumn } = require('../utils/passwordVisible');
+  ensurePasswordPlainColumn(db);
 
   console.log('Database initialization completed');
 });

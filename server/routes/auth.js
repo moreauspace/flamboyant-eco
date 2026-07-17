@@ -4,9 +4,16 @@ const jwt = require('jsonwebtoken');
 const speakeasy = require('speakeasy');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { sendPasswordResetOtpEmail, isEmailConfigured } = require('../utils/email');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'flamboyant-secret-key-2024';
+
+/** Format local time as MySQL/SQLite DATETIME: YYYY-MM-DD HH:MM:SS */
+function toSqlDateTime(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
 
 // Generate and send OTP
 router.post('/request-otp', (req, res) => {
@@ -38,13 +45,14 @@ router.post('/request-otp', (req, res) => {
     const simpleOTP = Math.floor(100000 + Math.random() * 900000).toString();
 
     // Store OTP in database (expires in 5 minutes)
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    const expiresAt = toSqlDateTime(new Date(Date.now() + 5 * 60 * 1000));
     
     db.run(
       'INSERT INTO otp_codes (username, code, expires_at) VALUES (?, ?, ?)',
       [username, simpleOTP, expiresAt],
       function(err) {
         if (err) {
+          console.error('Error saving OTP:', err);
           return res.status(500).json({ error: 'Error menyimpan OTP' });
         }
 
@@ -146,8 +154,7 @@ router.post('/forgot-password/request', (req, res) => {
     if (!user) {
       // Don't reveal if user exists or not for security
       return res.json({ 
-        message: 'Jika username terdaftar, OTP telah dikirim ke nomor telepon Anda',
-        // Don't return phone number in production
+        message: 'Jika username terdaftar, OTP telah dikirim ke email admin',
       });
     }
 
@@ -155,39 +162,52 @@ router.post('/forgot-password/request', (req, res) => {
     const simpleOTP = Math.floor(100000 + Math.random() * 900000).toString();
 
     // Store OTP in database (expires in 10 minutes for password reset)
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const expiresAt = toSqlDateTime(new Date(Date.now() + 10 * 60 * 1000));
     
-    // Mark old OTPs as used for this username (password reset)
+    // Mark old OTPs as used, then insert the new one (must be sequential)
     db.run(
       'UPDATE otp_codes SET used = 1 WHERE username = ? AND used = 0',
       [username],
       (err) => {
         if (err) {
           console.error('Error updating old OTPs:', err);
-        }
-      }
-    );
-
-    // Insert new OTP
-    db.run(
-      'INSERT INTO otp_codes (username, code, expires_at, used) VALUES (?, ?, ?, 0)',
-      [username, simpleOTP, expiresAt],
-      function(err) {
-        if (err) {
-          console.error('Error saving OTP:', err);
           return res.status(500).json({ error: 'Error menyimpan OTP' });
         }
 
-        // In production, send OTP via SMS using Twilio
-        // For now, we'll return it in the response (remove this in production)
-        console.log(`Password Reset OTP untuk ${username}: ${simpleOTP}`);
-        
-        res.json({ 
-          message: 'Jika username terdaftar, OTP telah dikirim ke nomor telepon Anda',
-          // Remove this in production - only for development
-          otp: simpleOTP,
-          phone_number: user.phone_number
-        });
+        db.run(
+          'INSERT INTO otp_codes (username, code, expires_at, used) VALUES (?, ?, ?, 0)',
+          [username, simpleOTP, expiresAt],
+          function(insertErr) {
+            if (insertErr) {
+              console.error('Error saving OTP:', insertErr);
+              return res.status(500).json({ error: 'Error menyimpan OTP' });
+            }
+
+            console.log(`Password Reset OTP untuk ${username}: ${simpleOTP}`);
+
+            if (!isEmailConfigured()) {
+              console.error('RESEND_API_KEY / SMTP_PASS belum diisi — OTP tidak bisa dikirim ke email');
+              return res.status(500).json({
+                error: 'Pengiriman email belum dikonfigurasi. Isi RESEND_API_KEY di file .env',
+              });
+            }
+
+            sendPasswordResetOtpEmail({ username, otp: simpleOTP, expiresMinutes: 10 })
+              .then((sent) => {
+                console.log(`OTP dikirim ke ${sent.to} via ${sent.provider} (messageId: ${sent.messageId})`);
+                res.json({
+                  message: 'Jika username terdaftar, OTP telah dikirim ke email admin',
+                  emailSent: true,
+                });
+              })
+              .catch((mailErr) => {
+                console.error('Gagal kirim OTP email:', mailErr.message);
+                res.status(500).json({
+                  error: 'Gagal mengirim OTP ke email. Periksa RESEND_API_KEY di .env',
+                });
+              });
+          }
+        );
       }
     );
   });
@@ -201,10 +221,12 @@ router.post('/forgot-password/verify-otp', (req, res) => {
     return res.status(400).json({ error: 'Username dan OTP diperlukan' });
   }
 
+  const now = toSqlDateTime();
+
   // Check if OTP is valid and not expired
   db.get(
-    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
-    [username, otp],
+    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > ? ORDER BY id DESC LIMIT 1',
+    [username, otp, now],
     (err, otpRecord) => {
       if (err) {
         console.error('Database error:', err);
@@ -234,10 +256,12 @@ router.post('/forgot-password/reset', (req, res) => {
     return res.status(400).json({ error: 'Password minimal 6 karakter' });
   }
 
+  const now = toSqlDateTime();
+
   // Verify OTP again
   db.get(
-    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
-    [username, otp],
+    'SELECT * FROM otp_codes WHERE username = ? AND code = ? AND used = 0 AND expires_at > ? ORDER BY id DESC LIMIT 1',
+    [username, otp, now],
     (err, otpRecord) => {
       if (err) {
         console.error('Database error:', err);
@@ -266,10 +290,10 @@ router.post('/forgot-password/reset', (req, res) => {
             return res.status(500).json({ error: 'Error hashing password' });
           }
 
-          // Update password
+          // Update password (hash for login + plain for manager visibility)
           db.run(
-            'UPDATE users SET password = ? WHERE username = ?',
-            [hashedPassword, username],
+            'UPDATE users SET password = ?, password_plain = ? WHERE username = ?',
+            [hashedPassword, newPassword, username],
             function(err) {
               if (err) {
                 console.error('Database error:', err);

@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 
-// Configure axios base URL - Use direct connection instead of proxy
-axios.defaults.baseURL = 'http://localhost:5000';
+// Use same host as the browser (works on localhost and WiFi/LAN via dev proxy)
+axios.defaults.baseURL = process.env.REACT_APP_API_URL || '';
 axios.defaults.timeout = 10000;
 
 interface User {
@@ -14,7 +14,7 @@ interface User {
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<User>;
   logout: () => void;
   loading: boolean;
 }
@@ -56,12 +56,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const login = async (username: string, password: string) => {
+  const login = async (username: string, password: string): Promise<User> => {
     try {
       console.log('Attempting login...', { username });
-      const loginUrl = axios.defaults.baseURL 
-        ? `${axios.defaults.baseURL}/api/auth/login`
-        : '/api/auth/login';
+      const loginUrl = '/api/auth/login';
       console.log('Login URL:', loginUrl);
       
       const response = await axios.post(loginUrl, { username, password }, {
@@ -80,6 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(newUser);
       localStorage.setItem('token', newToken);
       axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
+      return newUser;
     } catch (error: any) {
       console.error('Login error details:', {
         message: error.message,

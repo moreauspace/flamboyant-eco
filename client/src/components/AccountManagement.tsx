@@ -8,6 +8,7 @@ interface Account {
   phone_number: string;
   roles: string[];
   created_at: string;
+  password_plain?: string;
 }
 
 const AccountManagement: React.FC = () => {
@@ -114,7 +115,7 @@ const AccountManagement: React.FC = () => {
     setShowForm(true);
     setShowNewPassword(false);
     setConfirmPasswordChange(false);
-    setCurrentPassword('••••••••'); // Show placeholder for current password
+    setCurrentPassword(account.password_plain || '');
     setError('');
   };
 
@@ -182,12 +183,14 @@ const AccountManagement: React.FC = () => {
                   <label>Password Saat Ini</label>
                   <input
                     type="text"
-                    value={currentPassword}
+                    value={currentPassword || '(belum tersedia — set password baru)'}
                     disabled
-                    className="current-password-display"
+                    className="current-password-display visible"
                     readOnly
                   />
-                  <small className="password-note">Password dienkripsi dan tidak dapat ditampilkan. Masukkan password baru di bawah jika ingin mengubah.</small>
+                  <small className="password-note">
+                    Password ditampilkan untuk manager. Masukkan password baru di bawah jika ingin mengubah.
+                  </small>
                 </div>
                 <div className="form-group">
                   <label>Password Baru</label>
@@ -225,7 +228,7 @@ const AccountManagement: React.FC = () => {
               <div className="form-group">
                 <label>Password *</label>
                 <input
-                  type="password"
+                  type="text"
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                   required
@@ -279,6 +282,7 @@ const AccountManagement: React.FC = () => {
             <tr>
               <th>No</th>
               <th>Username</th>
+              <th>Password</th>
               <th>Nomor Telepon</th>
               <th>Roles</th>
               <th>Tanggal Dibuat</th>
@@ -288,13 +292,14 @@ const AccountManagement: React.FC = () => {
           <tbody>
             {accounts.length === 0 ? (
               <tr>
-                <td colSpan={6} className="empty-state">Tidak ada data</td>
+                <td colSpan={7} className="empty-state">Tidak ada data</td>
               </tr>
             ) : (
               accounts.map((account, index) => (
                 <tr key={account.id}>
                   <td>{index + 1}</td>
                   <td>{account.username}</td>
+                  <td className="password-plain-cell">{account.password_plain || '—'}</td>
                   <td>{account.phone_number}</td>
                   <td>
                     <span className="role-badge">

@@ -80,6 +80,20 @@
   cursor: default;
 }
 
+.current-password-display.visible {
+  background-color: #eff6ff;
+  color: #1e3a8a;
+  font-family: Arial, Helvetica, sans-serif;
+  letter-spacing: normal;
+  font-weight: 600;
+}
+
+.password-plain-cell {
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 600;
+  color: #1e3a8a;
+}
+
 .password-note {
   display: block;
   margin-top: 5px;

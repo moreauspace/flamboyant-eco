@@ -500,21 +500,26 @@ const bcrypt = require('bcryptjs');
 // Get all users with their roles
 router.get('/accounts', (req, res) => {
   db.all(
-    `SELECT u.id, u.username, u.phone_number, u.created_at,
+    `SELECT u.id, u.username, u.phone_number, u.created_at, u.role,
+            u.password_plain,
             GROUP_CONCAT(ur.role) as roles
      FROM users u
      LEFT JOIN user_roles ur ON u.id = ur.user_id
-     GROUP BY u.id
+     GROUP BY u.id, u.username, u.phone_number, u.created_at, u.role, u.password_plain
      ORDER BY u.created_at DESC`,
     [],
     (err, rows) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data akun' });
       }
-      // Format roles as array
-      const formattedRows = rows.map(row => ({
-        ...row,
-        roles: row.roles ? row.roles.split(',') : [row.role || 'purchasing']
+      // Format roles as array; expose password_plain only to manager UI
+      const formattedRows = (rows || []).map(row => ({
+        id: row.id,
+        username: row.username,
+        phone_number: row.phone_number,
+        created_at: row.created_at,
+        password_plain: row.password_plain || '',
+        roles: row.roles ? row.roles.split(',') : [row.role || 'purchasing'],
       }));
       res.json({ data: formattedRows });
     }
@@ -525,25 +530,29 @@ router.get('/accounts', (req, res) => {
 router.get('/accounts/:id', (req, res) => {
   const { id } = req.params;
   
-  db.get('SELECT * FROM users WHERE id = ?', [id], (err, user) => {
-    if (err) {
-      return res.status(500).json({ error: 'Error mengambil data akun' });
-    }
-    if (!user) {
-      return res.status(404).json({ error: 'Akun tidak ditemukan' });
-    }
-
-    // Get user roles
-    db.all('SELECT role FROM user_roles WHERE user_id = ?', [id], (err, roles) => {
+  db.get(
+    'SELECT id, username, phone_number, role, created_at, password_plain FROM users WHERE id = ?',
+    [id],
+    (err, user) => {
       if (err) {
-        return res.status(500).json({ error: 'Error mengambil roles' });
+        return res.status(500).json({ error: 'Error mengambil data akun' });
       }
-      res.json({
-        ...user,
-        roles: roles.map(r => r.role)
+      if (!user) {
+        return res.status(404).json({ error: 'Akun tidak ditemukan' });
+      }
+
+      // Get user roles
+      db.all('SELECT role FROM user_roles WHERE user_id = ?', [id], (err, roles) => {
+        if (err) {
+          return res.status(500).json({ error: 'Error mengambil roles' });
+        }
+        res.json({
+          ...user,
+          roles: (roles || []).map(r => r.role),
+        });
       });
-    });
-  });
+    }
+  );
 });
 
 // Create new account
@@ -560,16 +569,16 @@ router.post('/accounts', (req, res) => {
     return res.status(400).json({ error: 'Role tidak valid' });
   }
 
-  // Hash password
+  // Hash password for login; keep plain copy for manager visibility
   const hashedPassword = bcrypt.hashSync(password, 10);
 
   // Insert user
   db.run(
-    'INSERT INTO users (username, password, role, phone_number) VALUES (?, ?, ?, ?)',
-    [username, hashedPassword, role, phone_number],
+    'INSERT INTO users (username, password, password_plain, role, phone_number) VALUES (?, ?, ?, ?, ?)',
+    [username, hashedPassword, password, role, phone_number],
     function(err) {
       if (err) {
-        if (err.message.includes('UNIQUE constraint failed')) {
+        if (err.message.includes('UNIQUE constraint failed') || err.message.includes('Duplicate')) {
           return res.status(400).json({ error: 'Username sudah digunakan' });
         }
         return res.status(500).json({ error: 'Error membuat akun' });
@@ -612,6 +621,28 @@ router.put('/accounts/:id', (req, res) => {
       }
     }
 
+    // Prevent demoting the last remaining manager account
+    if (role && role !== 'manager' && user.role === 'manager') {
+      return db.get(
+        `SELECT COUNT(*) AS cnt FROM users WHERE role = 'manager' AND id != ?`,
+        [id],
+        (countErr, countRow) => {
+          if (countErr) {
+            return res.status(500).json({ error: 'Error memeriksa akun manager' });
+          }
+          if ((Number(countRow?.cnt) || 0) === 0) {
+            return res.status(400).json({
+              error: 'Tidak dapat mengubah role: ini adalah akun manager terakhir',
+            });
+          }
+          applyAccountUpdate();
+        }
+      );
+    }
+
+    return applyAccountUpdate();
+
+    function applyAccountUpdate() {
     // Update user
     const updates = [];
     const values = [];
@@ -623,6 +654,8 @@ router.put('/accounts/:id', (req, res) => {
     if (password) {
       updates.push('password = ?');
       values.push(bcrypt.hashSync(password, 10));
+      updates.push('password_plain = ?');
+      values.push(password);
     }
     if (phone_number) {
       updates.push('phone_number = ?');
@@ -644,7 +677,7 @@ router.put('/accounts/:id', (req, res) => {
       values,
       function(err) {
         if (err) {
-          if (err.message.includes('UNIQUE constraint failed')) {
+          if (err.message.includes('UNIQUE constraint failed') || err.message.includes('Duplicate')) {
             return res.status(400).json({ error: 'Username sudah digunakan' });
           }
           return res.status(500).json({ error: 'Error mengupdate akun' });
@@ -671,6 +704,7 @@ router.put('/accounts/:id', (req, res) => {
         }
       }
     );
+    }
   });
 });
 

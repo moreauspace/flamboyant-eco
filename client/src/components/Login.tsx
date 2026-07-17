@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import './Login.css';
 
@@ -24,8 +23,12 @@ const Login: React.FC = () => {
     }
 
     try {
-      await login(username, password);
-      navigate('/dashboard');
+      const loggedInUser = await login(username, password);
+      if (loggedInUser.role === 'manager') navigate('/manager');
+      else if (loggedInUser.role === 'purchasing') navigate('/purchasing');
+      else if (loggedInUser.role === 'sales') navigate('/sales');
+      else if (loggedInUser.role === 'accounting') navigate('/accounting');
+      else navigate('/dashboard');
     } catch (err: any) {
       console.error('Login error:', err);
       let errorMessage = 'Error login';
