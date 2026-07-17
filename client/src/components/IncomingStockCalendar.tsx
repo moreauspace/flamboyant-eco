@@ -1,0 +1,1907 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
+import {
+  buildCalendarDateStr,
+  getInitialCalendarDate,
+  getJakartaToday,
+} from '../utils/dateUtils';
+import { exportHtmlAsImage } from '../utils/exportDocumentImage';
+import { buildNotaPembelianHtml, buildOngkosLines } from '../utils/notaPembelianHtml';
+import './IncomingStockCalendar.css';
+
+interface IncomingStockItem {
+  id: number;
+  supplier_name: string;
+  goods_name: string;
+  weight: number;
+  price_per_kg: number;
+  total_price: number;
+  code: string;
+  arrival_date: string;
+  information: string;
+  is_return_goods: boolean;
+  return_reason?: string;
+  jumlah_karung?: number;
+  potongan_persen?: number;
+  dp_awal?: number;
+  sisa_dp?: number;
+  ongkos_mode?: string;
+  ongkos_total_berat?: number;
+  ongkos_harga?: number;
+  ongkos_total?: number;
+  ongkos_harga_tonase?: number;
+  ongkos_harga_non_tonase?: number;
+  ongkos_keterangan?: string;
+  ongkos_keterangan_non_tonase?: string;
+  created_by_name: string;
+}
+
+interface SupplierGroup {
+  supplier_name: string;
+  code: string;
+  items: IncomingStockItem[];
+  total_bal: number;
+  total_kg: number;
+  total_amount: number;
+}
+
+interface FormItem {
+  id?: number;
+  goods_name: string;
+  weight: string;
+  jumlah_karung: string;
+  price_per_kg: string;
+  potongan: string;
+  information: string;
+}
+
+interface ReturnItem {
+  id?: number;
+  goods_name: string;
+  weight: string;
+  jumlah_karung: string;
+  price_per_kg: string;
+  return_reason: string;
+}
+
+interface SupplierMaster {
+  id: number;
+  supplier_name: string;
+  supplier_code?: string | null;
+}
+
+const GOODS_LIST = [
+  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
+  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
+  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
+  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
+  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
+  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
+  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
+  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
+  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
+];
+
+const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+const IncomingStockCalendar: React.FC = () => {
+  const { t } = useLanguage();
+  const { user } = useAuth();
+  const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [suppliers, setSuppliers] = useState<SupplierGroup[]>([]);
+  const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
+  const [supplierItems, setSupplierItems] = useState<IncomingStockItem[]>([]);
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [editingStockContext, setEditingStockContext] = useState<{
+    date: string;
+    originalSupplierName: string;
+    originalItemIds: number[];
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [datesWithData, setDatesWithData] = useState<Set<string>>(new Set());
+  const [editingItem, setEditingItem] = useState<IncomingStockItem | null>(null);
+  const [editFormData, setEditFormData] = useState({
+    goods_name: '',
+    weight: '',
+    jumlah_karung: '',
+    price_per_kg: '',
+    potongan: '',
+    information: '',
+    return_reason: ''
+  });
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [supplierToDelete, setSupplierToDelete] = useState<SupplierGroup | null>(null);
+  const [showSuccessNotification, setShowSuccessNotification] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+  const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
+
+  const showNotification = (message: string) => {
+    setSuccessMessage(message);
+    setShowSuccessNotification(true);
+    setTimeout(() => {
+      setShowSuccessNotification(false);
+      setSuccessMessage('');
+    }, 3000); // Notification disappears after 3 seconds
+  };
+
+  // Form state for new input
+  const [formData, setFormData] = useState<{
+    supplier_name: string;
+    arrival_date: string;
+    supplier_code: string;
+    dp_awal: string;
+    sisa_dp: string;
+    ongkos_mode: string;
+    ongkos_harga_tonase: string;
+    ongkos_harga_non_tonase: string;
+    ongkos_keterangan: string;
+    ongkos_keterangan_non_tonase: string;
+    items: FormItem[];
+    return_items: ReturnItem[];
+  }>({
+    supplier_name: '',
+    arrival_date: '',
+    supplier_code: '',
+    dp_awal: '',
+    sisa_dp: '',
+    ongkos_mode: 'none',
+    ongkos_harga_tonase: '',
+    ongkos_harga_non_tonase: '',
+    ongkos_keterangan: '',
+    ongkos_keterangan_non_tonase: '',
+    items: [],
+    return_items: []
+  });
+
+  useEffect(() => {
+    fetchDatesWithData();
+    fetchSupplierMasterList();
+  }, []);
+
+  useEffect(() => {
+    if (selectedDate) {
+      fetchSuppliersByDate(selectedDate);
+    }
+  }, [selectedDate]);
+
+  useEffect(() => {
+    if (selectedDate && selectedSupplier) {
+      fetchSupplierItems(selectedDate, selectedSupplier);
+    }
+  }, [selectedDate, selectedSupplier]);
+
+  const fetchDatesWithData = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/incoming-stock');
+      const dates = new Set<string>();
+      (response.data.data || []).forEach((item: IncomingStockItem) => {
+        dates.add(item.arrival_date);
+      });
+      setDatesWithData(dates);
+    } catch (error) {
+      console.error('Error fetching dates:', error);
+    }
+  };
+
+  const openRekapSpreadsheet = async () => {
+    try {
+      const month = currentDate.getMonth() + 1;
+      const year = currentDate.getFullYear();
+      const response = await axios.get('/api/purchasing/rekap-pembelian/pdf', {
+        params: { month, year },
+        responseType: 'blob'
+      });
+
+      const monthLabel = String(month).padStart(2, '0');
+      const filename = `rekap-pembelian-${year}-${monthLabel}.pdf`;
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Error downloading rekap pembelian:', error);
+      alert('Gagal mengunduh PDF rekap pembelian');
+    }
+  };
+
+  const openRekapStok = async () => {
+    try {
+      const month = currentDate.getMonth() + 1;
+      const year = currentDate.getFullYear();
+      const response = await axios.get('/api/purchasing/rekap-stok', {
+        params: { month, year },
+        responseType: 'text'
+      });
+
+      const monthLabel = String(month).padStart(2, '0');
+      await exportHtmlAsImage(response.data, `rekap-stok-${year}-${monthLabel}`);
+    } catch (error) {
+      console.error('Error downloading rekap stok:', error);
+      alert('Gagal mengunduh PNG rekap stok');
+    }
+  };
+
+  const fetchSupplierMasterList = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/suppliers');
+      setSupplierMasterList(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching supplier master list:', error);
+      setSupplierMasterList([]);
+    }
+  };
+
+  const getGeneratedItemCode = () => {
+    if (!formData.supplier_code || !formData.arrival_date) return '';
+    const dateParts = formData.arrival_date.split('-');
+    const dayOnly = dateParts.length === 3 ? dateParts[2] : '';
+    if (!dayOnly) return '';
+    return `${formData.supplier_code}-${dayOnly}`;
+  };
+
+  const resetStockForm = () => {
+    setFormData({
+      supplier_name: '',
+      arrival_date: '',
+      supplier_code: '',
+      dp_awal: '',
+      sisa_dp: '',
+      ongkos_mode: 'none',
+      ongkos_harga_tonase: '',
+      ongkos_harga_non_tonase: '',
+      ongkos_keterangan: '',
+      ongkos_keterangan_non_tonase: '',
+      items: [],
+      return_items: []
+    });
+    setEditingStockContext(null);
+  };
+
+  const populateFormFromSupplierItems = async (
+    supplierName: string,
+    date: string,
+    items: IncomingStockItem[],
+    itemCode?: string
+  ) => {
+    const regular = items.filter((item) => !item.is_return_goods);
+    const returns = items.filter((item) => item.is_return_goods);
+    const firstItem = items[0];
+    const masterSupplier = supplierMasterList.find((s) => s.supplier_name === supplierName);
+    const supplierCode =
+      masterSupplier?.supplier_code ||
+      (itemCode && itemCode.includes('-') ? itemCode.split('-')[0] : itemCode) ||
+      '';
+
+    let dpAwalNum = Number(firstItem?.dp_awal) || 0;
+    let sisaDpNum = Number(firstItem?.sisa_dp) || 0;
+
+    try {
+      const dpResponse = await axios.get(
+        `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
+      );
+      const latestDpAmount = Number(dpResponse.data.latest_dp_amount) || 0;
+      const remainingDp = Number(dpResponse.data.remaining ?? dpResponse.data.total_dp) || 0;
+
+      if (latestDpAmount > 0) {
+        dpAwalNum = latestDpAmount;
+        const savedDpAwal = Number(firstItem?.dp_awal) || 0;
+        const savedSisaDp = Number(firstItem?.sisa_dp) || 0;
+        const dpUsedOnNota = savedDpAwal - savedSisaDp;
+
+        if (savedSisaDp > 0) {
+          sisaDpNum = savedSisaDp;
+        } else if (dpUsedOnNota > 0) {
+          sisaDpNum = Math.max(0, latestDpAmount - dpUsedOnNota);
+        } else {
+          sisaDpNum = remainingDp;
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching supplier DP for edit form:', error);
+    }
+
+    setFormData({
+      supplier_name: supplierName,
+      arrival_date: date,
+      supplier_code: supplierCode,
+      dp_awal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
+      sisa_dp: formatIntegerRupiahInput(String(Math.round(sisaDpNum))),
+      ongkos_mode: firstItem?.ongkos_mode || 'none',
+      ongkos_harga_tonase: formatIntegerRupiahInput(String(Math.round(Number(firstItem?.ongkos_harga_tonase) || 0))),
+      ongkos_harga_non_tonase: formatIntegerRupiahInput(String(Math.round(Number(firstItem?.ongkos_harga_non_tonase) || 0))),
+      ongkos_keterangan: firstItem?.ongkos_keterangan || '',
+      ongkos_keterangan_non_tonase: firstItem?.ongkos_keterangan_non_tonase || '',
+      items: regular.map((item) => ({
+        id: item.id,
+        goods_name: item.goods_name,
+        weight: formatThousandsInput(String(item.weight)),
+        jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
+        price_per_kg: formatThousandsInput(String(item.price_per_kg)),
+        potongan: item.potongan_persen ? String(item.potongan_persen) : '',
+        information: item.information || ''
+      })),
+      return_items: returns.map((item) => ({
+        id: item.id,
+        goods_name: item.goods_name,
+        weight: formatThousandsInput(String(item.weight)),
+        jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
+        price_per_kg: formatThousandsInput(String(item.price_per_kg)),
+        return_reason: item.return_reason || item.information || ''
+      }))
+    });
+  };
+
+  const handleEditSupplier = async (supplier: SupplierGroup, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!selectedDate) return;
+
+    try {
+      const response = await axios.get(
+        `/api/purchasing/incoming-stock/by-date-supplier/${selectedDate}/${encodeURIComponent(supplier.supplier_name)}`
+      );
+      const items: IncomingStockItem[] = response.data.data || [];
+      if (items.length === 0) {
+        alert('Tidak ada data untuk diedit');
+        return;
+      }
+
+      await populateFormFromSupplierItems(supplier.supplier_name, selectedDate, items, supplier.code);
+      setEditingStockContext({
+        date: selectedDate,
+        originalSupplierName: supplier.supplier_name,
+        originalItemIds: items.map((item) => item.id)
+      });
+      setShowNewForm(true);
+    } catch (error: any) {
+      console.error('Error loading supplier for edit:', error);
+      alert(error.response?.data?.error || 'Error memuat data supplier');
+    }
+  };
+
+  const handleOpenNewStockForm = () => {
+    resetStockForm();
+    setShowNewForm(true);
+  };
+
+  const handleCloseStockForm = () => {
+    setShowNewForm(false);
+    resetStockForm();
+  };
+
+  const handleSupplierSelection = async (supplierName: string) => {
+    const selectedSupplier = supplierMasterList.find(
+      (supplier) => supplier.supplier_name === supplierName
+    );
+
+    let dpAwal = formData.dp_awal;
+    let sisaDp = formData.sisa_dp;
+    if (!editingStockContext) {
+      if (supplierName) {
+        try {
+          const response = await axios.get(
+            `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
+          );
+          const latestDpAmount = Number(response.data.latest_dp_amount) || 0;
+          const remainingDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
+          if (latestDpAmount > 0) {
+            dpAwal = formatIntegerRupiahInput(String(Math.round(latestDpAmount)));
+            sisaDp = formatIntegerRupiahInput(String(Math.round(remainingDp)));
+          } else {
+            dpAwal = '';
+            sisaDp = '';
+          }
+        } catch (error) {
+          console.error('Error fetching supplier DP total:', error);
+          dpAwal = '';
+          sisaDp = '';
+        }
+      } else {
+        dpAwal = '';
+        sisaDp = '';
+      }
+    }
+
+    setFormData({
+      ...formData,
+      supplier_name: supplierName,
+      supplier_code: selectedSupplier?.supplier_code || '',
+      dp_awal: dpAwal,
+      sisa_dp: sisaDp
+    });
+  };
+
+  const fetchSuppliersByDate = async (date: string) => {
+    setLoading(true);
+    try {
+      const response = await axios.get(`/api/purchasing/incoming-stock/by-date/${date}`);
+      setSuppliers(response.data.data || []);
+      setSelectedSupplier(null);
+      setSupplierItems([]);
+    } catch (error) {
+      console.error('Error fetching suppliers:', error);
+      setSuppliers([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchSupplierItems = async (date: string, supplier: string) => {
+    setLoading(true);
+    try {
+      const response = await axios.get(`/api/purchasing/incoming-stock/by-date-supplier/${date}/${encodeURIComponent(supplier)}`);
+      setSupplierItems(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching supplier items:', error);
+      setSupplierItems([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDateClick = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    setSelectedSupplier(null);
+    setSupplierItems([]);
+  };
+
+  const handleSupplierClick = (supplier: string) => {
+    setSelectedSupplier(supplier);
+  };
+
+  const handleBackToCalendar = () => {
+    setSelectedDate(null);
+    setSelectedSupplier(null);
+    setSupplierItems([]);
+    setSuppliers([]);
+  };
+
+  const handleBackToSuppliers = () => {
+    setSelectedSupplier(null);
+    setSupplierItems([]);
+  };
+
+  const handlePrintNota = async (supplier: SupplierGroup) => {
+    try {
+      const response = await axios.get('/api/purchasing/print-nota', {
+        params: {
+          date: selectedDate,
+          supplier: supplier.supplier_name
+        },
+        responseType: 'text'
+      });
+
+      const filename = `nota-pembelian-${selectedDate || 'tanggal'}-${supplier.supplier_name}`;
+      await exportHtmlAsImage(response.data, filename);
+    } catch (error: any) {
+      console.error('Error exporting nota:', error);
+      alert(error.response?.data?.error || 'Error menyimpan nota sebagai gambar');
+    }
+  };
+
+  const handleDeleteSupplier = (supplier: SupplierGroup) => {
+    setSupplierToDelete(supplier);
+    setShowDeleteConfirm(true);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!supplierToDelete || !selectedDate) return;
+    
+    try {
+      const encodedSupplier = encodeURIComponent(supplierToDelete.supplier_name);
+      await axios.delete(`/api/purchasing/incoming-stock/by-date-supplier/${selectedDate}/${encodedSupplier}`);
+      
+      // Refresh suppliers list and dates with data
+      await fetchSuppliersByDate(selectedDate);
+      await fetchDatesWithData();
+      
+      setShowDeleteConfirm(false);
+      setSupplierToDelete(null);
+      
+      // Show success notification
+      showNotification('Data berhasil dihapus');
+    } catch (error: any) {
+      console.error('Error deleting supplier data:', error);
+      alert(error.response?.data?.error || 'Error menghapus data');
+      setShowDeleteConfirm(false);
+      setSupplierToDelete(null);
+    }
+  };
+
+  const handleDeleteCancel = () => {
+    setShowDeleteConfirm(false);
+    setSupplierToDelete(null);
+  };
+
+  const handleAddRow = () => {
+    setFormData({
+      ...formData,
+      items: [...formData.items, {
+        goods_name: '',
+        weight: '',
+        jumlah_karung: '',
+        price_per_kg: '',
+        potongan: '',
+        information: ''
+      }]
+    });
+  };
+
+  const handleRemoveRow = (index: number) => {
+    const newItems = formData.items.filter((_, i) => i !== index);
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const handleItemChange = (index: number, field: string, value: string) => {
+    const newItems = [...formData.items];
+    newItems[index] = { ...newItems[index], [field]: value };
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const formatThousandsInput = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  };
+
+  const parseThousandsNumber = (value: string): number => {
+    const cleaned = value.replace(/\./g, '').replace(',', '.');
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  const parseThousandsInteger = (value: string): number => {
+    const digits = value.replace(/\D/g, '');
+    if (!digits) return 0;
+    return parseInt(digits, 10);
+  };
+
+  const handleItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
+    handleItemChange(index, field, formatThousandsInput(value));
+  };
+
+  const handleAddReturnRow = () => {
+    setFormData({
+      ...formData,
+      return_items: [...formData.return_items, {
+        goods_name: '',
+        weight: '',
+        jumlah_karung: '',
+        price_per_kg: '',
+        return_reason: ''
+      }]
+    });
+  };
+
+  const handleRemoveReturnRow = (index: number) => {
+    const newReturnItems = formData.return_items.filter((_, i) => i !== index);
+    setFormData({ ...formData, return_items: newReturnItems });
+  };
+
+  const handleReturnItemChange = (index: number, field: string, value: string) => {
+    const newReturnItems = [...formData.return_items];
+    newReturnItems[index] = { ...newReturnItems[index], [field]: value };
+    setFormData({ ...formData, return_items: newReturnItems });
+  };
+
+  const handleReturnItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
+    handleReturnItemChange(index, field, formatThousandsInput(value));
+  };
+
+  const calculateReturnItemTotal = (index: number) => {
+    const item = formData.return_items[index];
+    const weight = parseThousandsNumber(item.weight);
+    const pricePerKg = parseThousandsNumber(item.price_per_kg);
+    return weight * pricePerKg;
+  };
+
+  const parsePotonganPercent = (value: string): number => {
+    const cleaned = value.replace(',', '.').replace(/[^\d.]/g, '');
+    const parsed = parseFloat(cleaned);
+    if (!Number.isFinite(parsed) || parsed < 0) return 0;
+    return Math.min(100, parsed);
+  };
+
+  const calculateItemTotal = (index: number) => {
+    const item = formData.items[index];
+    const weight = parseThousandsNumber(item.weight);
+    const pricePerKg = parseThousandsNumber(item.price_per_kg);
+    const subtotal = weight * pricePerKg;
+    const potongan = parsePotonganPercent(item.potongan || '0');
+    return subtotal * (1 - potongan / 100);
+  };
+
+  const calculateEditItemTotal = () => {
+    const weight = parseThousandsNumber(editFormData.weight);
+    const pricePerKg = parseThousandsNumber(editFormData.price_per_kg);
+    const subtotal = weight * pricePerKg;
+    const potongan = parsePotonganPercent(editFormData.potongan || '0');
+    return subtotal * (1 - potongan / 100);
+  };
+
+  /** Tampilan rupiah tanpa desimal: hanya digit + titik pemisah ribuan (id-ID). */
+  const formatIntegerRupiahInput = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    const trimmed = digits.replace(/^0+(?=\d)/, '');
+    const core = trimmed || '0';
+    return core.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  };
+
+  const parseMoneyDisplayToNumber = (value: string): number => {
+    const digits = value.replace(/\D/g, '');
+    if (!digits) return 0;
+    const n = Number(digits);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
+    setFormData({ ...formData, [field]: formatIntegerRupiahInput(raw) });
+  };
+
+  const handleOngkosModeChange = (mode: 'tonase' | 'non_tonase') => {
+    setFormData((prev) => {
+      const currentModes = String(prev.ongkos_mode || '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter((m) => m === 'tonase' || m === 'non_tonase');
+      const modeSet = new Set(currentModes);
+      if (modeSet.has(mode)) {
+        modeSet.delete(mode);
+      } else {
+        modeSet.add(mode);
+      }
+      const nextModes = Array.from(modeSet);
+      return {
+        ...prev,
+        ongkos_mode: nextModes.length > 0 ? nextModes.join(',') : 'none'
+      };
+    });
+  };
+
+  const calculateTotalAmount = () => {
+    return formData.items.reduce((sum, item, index) => {
+      if (!item.goods_name) return sum;
+      return sum + calculateItemTotal(index);
+    }, 0);
+  };
+
+  const calculateTotalWeight = () => {
+    return formData.items.reduce((sum, item) => {
+      if (!item.goods_name) return sum;
+      return sum + parseThousandsNumber(item.weight);
+    }, 0);
+  };
+
+  const calculateOngkosTotal = () => {
+    const modeSet = new Set(
+      String(formData.ongkos_mode || '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean)
+    );
+    const ongkosHargaTonase = parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || '');
+    const ongkosHargaNonTonase = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
+    const tonaseTotal = modeSet.has('tonase') ? calculateTotalWeight() * ongkosHargaTonase : 0;
+    const nonTonaseTotal = modeSet.has('non_tonase') ? ongkosHargaNonTonase : 0;
+    return tonaseTotal + nonTonaseTotal;
+  };
+
+  const calculateFinalPayment = () => {
+    const totalAmount = calculateTotalAmount();
+    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
+    const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
+    const ongkosTotal = calculateOngkosTotal();
+    // Rumus: Harga total barang - (DP awal - Sisa DP) - Beban Ongkos
+    return totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+  };
+
+  const buildNotaPrintData = (notaOrder: number) => {
+    let totalBal = 0;
+    let totalKg = 0;
+    let totalAmount = 0;
+
+    formData.items.forEach((item, index) => {
+      totalBal += parseThousandsInteger(item.jumlah_karung);
+      totalKg += parseThousandsNumber(item.weight);
+      totalAmount += calculateItemTotal(index);
+    });
+
+    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
+    const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
+    const ongkosTotal = calculateOngkosTotal();
+    const finalPayment = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+
+    const ongkos_lines = buildOngkosLines({
+      ongkos_mode: formData.ongkos_mode,
+      ongkos_harga_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || ''),
+      ongkos_harga_non_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || ''),
+      ongkos_keterangan: formData.ongkos_keterangan,
+      ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
+      total_berat: calculateTotalWeight()
+    });
+
+    return {
+      supplier_name: formData.supplier_name,
+      date: formData.arrival_date,
+      notaOrder,
+      items: formData.items.map((item, index) => ({
+        goods_name: item.goods_name,
+        bal: parseThousandsInteger(item.jumlah_karung),
+        kg: parseThousandsNumber(item.weight),
+        potongan: parsePotonganPercent(item.potongan || '0'),
+        price: parseThousandsNumber(item.price_per_kg),
+        total: calculateItemTotal(index)
+      })),
+      total_bal: totalBal,
+      total_kg: totalKg,
+      total_amount: totalAmount,
+      ongkos_lines,
+      dp_awal: dpAwal,
+      sisa_dp: sisaDp,
+      final_payment: finalPayment
+    };
+  };
+
+  const handleSaveNewStock = async () => {
+    try {
+      const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
+      const sisaDpSave = parseMoneyDisplayToNumber(formData.sisa_dp);
+      const ongkosModeSave = formData.ongkos_mode;
+      const ongkosHargaTonaseSave = parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || '');
+      const ongkosHargaNonTonaseSave = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
+      const modeSetSave = new Set(
+        String(ongkosModeSave || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean)
+      );
+      const ongkosTotalBeratSave = modeSetSave.has('tonase') ? calculateTotalWeight() : 0;
+      const ongkosTotalSave = calculateOngkosTotal();
+      const ongkosHargaSave = ongkosHargaTonaseSave + ongkosHargaNonTonaseSave;
+
+      const itemsToSave = formData.items
+        .filter(item => item.goods_name)
+        .map(item => ({
+          id: item.id,
+          supplier_name: formData.supplier_name,
+          goods_name: item.goods_name,
+          weight: parseThousandsNumber(item.weight),
+          price_per_kg: parseThousandsNumber(item.price_per_kg),
+          code: formData.supplier_code,
+          arrival_date: formData.arrival_date,
+          information: item.information || '',
+          jumlah_karung: parseThousandsInteger(item.jumlah_karung),
+          potongan_persen: parsePotonganPercent(item.potongan || '0'),
+          is_return_goods: false,
+          dp_awal: dpAwalSave,
+          sisa_dp: sisaDpSave,
+          ongkos_mode: ongkosModeSave,
+          ongkos_total_berat: ongkosTotalBeratSave,
+          ongkos_harga: ongkosHargaSave,
+          ongkos_total: ongkosTotalSave,
+          ongkos_harga_tonase: ongkosHargaTonaseSave,
+          ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
+          ongkos_keterangan: formData.ongkos_keterangan || '',
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
+        }));
+
+      const returnItemsToSave = formData.return_items
+        .filter(item => item.goods_name)
+        .map(item => ({
+          id: item.id,
+          supplier_name: formData.supplier_name,
+          goods_name: item.goods_name,
+          weight: parseThousandsNumber(item.weight),
+          price_per_kg: parseThousandsNumber(item.price_per_kg),
+          code: formData.supplier_code,
+          arrival_date: formData.arrival_date,
+          information: item.return_reason || '',
+          jumlah_karung: parseThousandsInteger(item.jumlah_karung),
+          is_return_goods: true,
+          return_reason: item.return_reason || '',
+          dp_awal: dpAwalSave,
+          sisa_dp: sisaDpSave,
+          ongkos_mode: ongkosModeSave,
+          ongkos_total_berat: ongkosTotalBeratSave,
+          ongkos_harga: ongkosHargaSave,
+          ongkos_total: ongkosTotalSave,
+          ongkos_harga_tonase: ongkosHargaTonaseSave,
+          ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
+          ongkos_keterangan: formData.ongkos_keterangan || '',
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
+        }));
+
+      if (itemsToSave.length === 0 && returnItemsToSave.length === 0) {
+        alert('Harap tambahkan minimal satu barang baru atau barang retur');
+        return;
+      }
+
+      const generatedCode = getGeneratedItemCode();
+      if (!generatedCode) {
+        alert('Kode Barang tidak valid. Pastikan supplier dan tanggal kedatangan sudah diisi.');
+        return;
+      }
+
+      const allToSave = [...itemsToSave, ...returnItemsToSave];
+
+      if (editingStockContext) {
+        const keptIds = allToSave.filter((item) => item.id).map((item) => item.id as number);
+        const idsToDelete = editingStockContext.originalItemIds.filter((id) => !keptIds.includes(id));
+
+        for (const id of idsToDelete) {
+          await axios.delete(`/api/purchasing/incoming-stock/${id}`);
+        }
+
+        for (const item of allToSave) {
+          const payload = { ...item, code: generatedCode };
+          delete (payload as { id?: number }).id;
+          if (item.id) {
+            await axios.put(`/api/purchasing/incoming-stock/${item.id}`, payload);
+          } else {
+            await axios.post('/api/purchasing/incoming-stock', payload);
+          }
+        }
+
+        showNotification('Data berhasil diupdate!');
+      } else {
+        for (const item of allToSave) {
+          const { id, ...payload } = item;
+          await axios.post('/api/purchasing/incoming-stock', {
+            ...payload,
+            code: generatedCode
+          });
+        }
+
+        showNotification('Data berhasil disimpan!');
+      }
+
+      handleCloseStockForm();
+      fetchDatesWithData();
+      if (selectedDate) {
+        fetchSuppliersByDate(selectedDate);
+      }
+    } catch (error: any) {
+      console.error('Error saving stock:', error);
+      alert(error.response?.data?.error || 'Error menyimpan data');
+    }
+  };
+
+  const handlePrintNewNota = async () => {
+    try {
+      const orderResponse = await axios.get(`/api/purchasing/next-nota-order/${formData.arrival_date}`);
+      const notaOrder = orderResponse.data.nextOrder || 1;
+      const printData = buildNotaPrintData(notaOrder);
+
+      await exportHtmlAsImage(
+        buildNotaPembelianHtml(printData),
+        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`
+      );
+    } catch (error: any) {
+      console.error('Error getting nota order:', error);
+      const printData = buildNotaPrintData(1);
+
+      await exportHtmlAsImage(
+        buildNotaPembelianHtml(printData),
+        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`
+      );
+    }
+  };
+
+  // Calendar component
+  const renderCalendar = () => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const days: (number | null)[] = [];
+
+    for (let i = 0; i < firstDay; i++) {
+      days.push(null);
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      days.push(day);
+    }
+
+    const monthNames = MONTH_NAMES;
+    const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+    const prevMonth = () => {
+      setCurrentDate(new Date(year, month - 1, 1));
+    };
+
+    const nextMonth = () => {
+      setCurrentDate(new Date(year, month + 1, 1));
+    };
+
+    const jakartaToday = getJakartaToday();
+
+    const isDateWithData = (dateStr: string) => datesWithData.has(dateStr);
+
+    const isSelectedDate = (dateStr: string) => selectedDate === dateStr;
+
+    return (
+      <div className="calendar-container">
+        <div className="calendar-header">
+          <button onClick={prevMonth} className="calendar-nav-btn">‹</button>
+          <h2>{monthNames[month]} {year}</h2>
+          <button onClick={nextMonth} className="calendar-nav-btn">›</button>
+        </div>
+        <div className="calendar-grid">
+          {dayNames.map(day => (
+            <div key={day} className="calendar-day-header">{day.substring(0, 3)}</div>
+          ))}
+          {days.map((day, index) => {
+            if (!day) {
+              return <div key={`empty-${index}`} className="calendar-day empty"></div>;
+            }
+            const dateStr = buildCalendarDateStr(year, month, day);
+            const hasData = isDateWithData(dateStr);
+            const isSelected = isSelectedDate(dateStr);
+            const isToday = dateStr === jakartaToday;
+
+            return (
+              <div
+                key={dateStr}
+                className={`calendar-day ${hasData ? 'has-data' : ''} ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+                onClick={() => handleDateClick(dateStr)}
+              >
+                {day}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // Render suppliers list
+  const renderSuppliersList = () => {
+    if (loading) {
+      return <div className="loading">Memuat...</div>;
+    }
+
+    return (
+      <div className="suppliers-container">
+        <button className="btn-back" onClick={handleBackToCalendar}>← Kembali ke Kalender</button>
+        <h2>Supplier untuk tanggal {selectedDate}</h2>
+        {suppliers.length === 0 ? (
+          <p>Tidak ada supplier untuk tanggal ini</p>
+        ) : (
+          <div className="suppliers-list">
+            {suppliers.map((supplier, index) => (
+              <div key={index} className="supplier-item">
+                <div className="supplier-name">
+                  {supplier.supplier_name}
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    className="btn-edit-supplier"
+                    onClick={(e) => handleEditSupplier(supplier, e)}
+                    title="Edit Data"
+                  >
+                    ✏️
+                  </button>
+                  <button 
+                    className="btn-print" 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePrintNota(supplier);
+                    }}
+                    title="Unduh Nota (PNG)"
+                  >
+                    🖨️
+                  </button>
+                  <button 
+                    className="btn-delete-supplier" 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteSupplier(supplier);
+                    }}
+                    title="Hapus Data"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Render supplier items
+  const renderSupplierItems = () => {
+    if (loading) {
+      return <div className="loading">Memuat...</div>;
+    }
+
+    // Separate regular goods and return goods
+    const regularItems = supplierItems.filter(item => !item.is_return_goods);
+    const returnItems = supplierItems.filter(item => item.is_return_goods);
+
+    return (
+      <div className="supplier-items-container">
+        <button className="btn-back" onClick={handleBackToSuppliers}>← Kembali ke Daftar Supplier</button>
+        <h2>Barang dari {selectedSupplier} - {selectedDate}</h2>
+
+        {editingItem && (
+          <div className="edit-stock-form">
+            <h3>Update Data Barang</h3>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Nama Barang</label>
+                <select
+                  value={editFormData.goods_name}
+                  onChange={(e) => setEditFormData({ ...editFormData, goods_name: e.target.value })}
+                >
+                  {GOODS_LIST.map(good => (
+                    <option key={good} value={good}>{good}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Berat (kg)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={editFormData.weight}
+                  onChange={(e) => setEditFormData({ ...editFormData, weight: formatThousandsInput(e.target.value) })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Jumlah Karung</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={editFormData.jumlah_karung}
+                  onChange={(e) => setEditFormData({ ...editFormData, jumlah_karung: formatThousandsInput(e.target.value) })}
+                />
+              </div>
+            </div>
+
+            <div className="form-row">
+              <div className="form-group">
+                <label>Harga per kg</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={editFormData.price_per_kg}
+                  onChange={(e) => setEditFormData({ ...editFormData, price_per_kg: formatThousandsInput(e.target.value) })}
+                />
+              </div>
+              {!editingItem.is_return_goods && (
+                <div className="form-group">
+                  <label>Potongan %</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={editFormData.potongan}
+                    onChange={(e) => setEditFormData({ ...editFormData, potongan: e.target.value.replace(/[^\d.,]/g, '').replace(',', '.') })}
+                    placeholder="0"
+                  />
+                </div>
+              )}
+              <div className="form-group">
+                <label>Total Harga</label>
+                <input
+                  type="text"
+                  value={`Rp ${(editingItem.is_return_goods
+                    ? parseThousandsNumber(editFormData.weight) * parseThousandsNumber(editFormData.price_per_kg)
+                    : calculateEditItemTotal()
+                  ).toLocaleString('id-ID')}`}
+                  readOnly
+                />
+              </div>
+              <div className="form-group">
+                {editingItem.is_return_goods ? (
+                  <>
+                    <label>Alasan Return</label>
+                    <input
+                      type="text"
+                      value={editFormData.return_reason}
+                      onChange={(e) => setEditFormData({ ...editFormData, return_reason: e.target.value })}
+                      placeholder="Alasan return"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <label>Keterangan</label>
+                    <input
+                      type="text"
+                      value={editFormData.information}
+                      onChange={(e) => setEditFormData({ ...editFormData, information: e.target.value })}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="form-actions">
+              <button className="btn-save-form" onClick={handleSaveEdit}>💾 Simpan</button>
+              <button className="btn-back" onClick={handleCancelEdit}>Batal</button>
+            </div>
+          </div>
+        )}
+        
+        {/* Regular Goods Table */}
+        {regularItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Masuk ({regularItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Potongan %</th>
+                  <th>Total Harga</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {regularItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{item.weight}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
+                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
+                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
+                    <td>{item.information || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Return Goods Table */}
+        {returnItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Return ({returnItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Total Harga</th>
+                  <th>Alasan Return</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {returnItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{item.weight}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
+                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
+                    <td>{item.return_reason || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {regularItems.length === 0 && returnItems.length === 0 && (
+          <div className="items-table-container">
+            <p className="empty-state">Tidak ada data</p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const handleEditItem = (item: IncomingStockItem) => {
+    setEditingItem(item);
+    setEditFormData({
+      goods_name: item.goods_name,
+      weight: formatThousandsInput(item.weight.toString()),
+      jumlah_karung: formatThousandsInput((item.jumlah_karung || 0).toString()),
+      price_per_kg: formatThousandsInput(item.price_per_kg.toString()),
+      potongan: item.potongan_persen ? String(item.potongan_persen) : '',
+      information: item.information || '',
+      return_reason: item.return_reason || ''
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingItem) return;
+    
+    try {
+      const dataToSend = {
+        supplier_name: editingItem.supplier_name,
+        goods_name: editFormData.goods_name,
+        weight: parseThousandsNumber(editFormData.weight),
+        price_per_kg: parseThousandsNumber(editFormData.price_per_kg),
+        code: editingItem.code,
+        arrival_date: editingItem.arrival_date,
+        information: editFormData.information || '',
+        is_return_goods: editingItem.is_return_goods || false,
+        return_reason: editingItem.is_return_goods ? (editFormData.return_reason || '') : (editingItem.return_reason || ''),
+        jumlah_karung: parseThousandsInteger(editFormData.jumlah_karung),
+        potongan_persen: editingItem.is_return_goods ? 0 : parsePotonganPercent(editFormData.potongan || '0')
+      };
+
+      await axios.put(`/api/purchasing/incoming-stock/${editingItem.id}`, dataToSend);
+      setEditingItem(null);
+      if (selectedDate && selectedSupplier) {
+        fetchSupplierItems(selectedDate, selectedSupplier);
+      }
+      showNotification('Data berhasil diupdate!');
+    } catch (error: any) {
+      alert(error.response?.data?.error || 'Error mengupdate data');
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setEditingItem(null);
+    setEditFormData({
+      goods_name: '',
+      weight: '',
+      jumlah_karung: '',
+      price_per_kg: '',
+      potongan: '',
+      information: '',
+      return_reason: ''
+    });
+  };
+
+  const handleDeleteItem = async (id: number) => {
+    if (!window.confirm('Apakah Anda yakin ingin menghapus data ini?')) return;
+    try {
+      await axios.delete(`/api/purchasing/incoming-stock/${id}`);
+      // Refresh dates with data to update blue indicators
+      await fetchDatesWithData();
+      if (selectedDate && selectedSupplier) {
+        await fetchSupplierItems(selectedDate, selectedSupplier);
+        // Also refresh suppliers list in case all items from a supplier are deleted
+        await fetchSuppliersByDate(selectedDate);
+      }
+      
+      // Show success notification
+      setSuccessMessage('Data berhasil dihapus');
+      setShowSuccessNotification(true);
+      setTimeout(() => {
+        setShowSuccessNotification(false);
+      }, 3000);
+    } catch (error: any) {
+      alert(error.response?.data?.error || 'Error menghapus data');
+    }
+  };
+
+  // Render new form
+  const renderNewForm = () => {
+    const isEditing = Boolean(editingStockContext);
+    const showBebanOngkos = user?.role === 'purchasing';
+    const totalBeratOngkos = calculateTotalWeight();
+    const ongkosModes = new Set(
+      String(formData.ongkos_mode || '')
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean)
+    );
+    const ongkosHargaTonaseNum = parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || '');
+    const ongkosHargaNonTonaseNum = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
+    const nonTonaseOngkosRowTotal = ongkosModes.has('non_tonase') ? ongkosHargaNonTonaseNum : 0;
+    const ongkosTotalNum = calculateOngkosTotal();
+
+    return (
+      <div className="new-stock-form-container">
+        <button className="btn-back" onClick={handleCloseStockForm}>← Kembali</button>
+        <h2>{isEditing ? 'Update Barang Masuk' : 'Catat Barang Masuk'}</h2>
+        <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
+          <div className="form-section">
+            <div className="form-row">
+              <div className="form-group">
+                <label>Nama Supplier *</label>
+                <select
+                  value={formData.supplier_name}
+                  onChange={(e) => handleSupplierSelection(e.target.value)}
+                  required
+                  disabled={isEditing}
+                >
+                  <option value="">Pilih Supplier</option>
+                  {supplierMasterList.map((supplier) => (
+                    <option key={supplier.id} value={supplier.supplier_name}>
+                      {supplier.supplier_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Tanggal Kedatangan *</label>
+                <input
+                  type="date"
+                  value={formData.arrival_date}
+                  onChange={(e) => setFormData({ ...formData, arrival_date: e.target.value })}
+                  required
+                  readOnly={isEditing}
+                />
+              </div>
+              <div className="form-group">
+                <label>Kode Supplier *</label>
+                <input
+                  type="text"
+                  value={formData.supplier_code}
+                  readOnly
+                  placeholder="Terisi otomatis dari Daftar Supplier"
+                />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Kode Barang (Otomatis)</label>
+                <input
+                  type="text"
+                  value={getGeneratedItemCode()}
+                  readOnly
+                  placeholder="Kode Supplier + Tanggal Masuk Barang"
+                  required
+                />
+              </div>
+            </div>
+            <div className="dp-summary-box">
+              <div className="dp-grid">
+                <div className="form-group">
+                  <label>DP Awal</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formData.dp_awal}
+                    readOnly
+                    placeholder="0"
+                    className="dp-money-input dp-readonly"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Sisa DP</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formData.sisa_dp}
+                    onChange={(e) => handleDpFieldChange('sisa_dp', e.target.value)}
+                    placeholder="0"
+                    className="dp-money-input"
+                  />
+                </div>
+              </div>
+              <div className="payment-summary">
+                <div><strong>Harga Total Barang:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
+                <div><strong>Rumus:</strong> Harga total barang - (DP awal - Sisa DP) - Beban Ongkos</div>
+                <div><strong>Harga Akhir Dibayar Supplier:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
+              </div>
+            </div>
+            {showBebanOngkos && (
+              <div className="ongkos-box">
+                <h4>Beban Ongkos</h4>
+                <div className="ongkos-table-wrap">
+                  <table className="ongkos-table">
+                    <thead>
+                      <tr>
+                        <th>Jenis Beban Ongkos</th>
+                        <th>Total Berat</th>
+                        <th>Harga</th>
+                        <th>Total Ongkos</th>
+                        <th>Keterangan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>
+                          <label className="ongkos-check-row">
+                            <input
+                              type="checkbox"
+                              checked={ongkosModes.has('tonase')}
+                              onChange={() => handleOngkosModeChange('tonase')}
+                            />
+                            <span>Tonase</span>
+                          </label>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            readOnly
+                            value={ongkosModes.has('tonase') ? totalBeratOngkos.toLocaleString('id-ID') : ''}
+                            placeholder="Total Tonase"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={formData.ongkos_harga_tonase}
+                            onChange={(e) => setFormData({ ...formData, ongkos_harga_tonase: formatIntegerRupiahInput(e.target.value) })}
+                            placeholder="Harga per Kg"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            readOnly
+                            value={
+                              ongkosModes.has('tonase')
+                                ? `= ${totalBeratOngkos.toLocaleString('id-ID')} x ${ongkosHargaTonaseNum.toLocaleString('id-ID')}`
+                                : ''
+                            }
+                            placeholder="= Total Berat x Harga"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={formData.ongkos_keterangan}
+                            onChange={(e) => setFormData({ ...formData, ongkos_keterangan: e.target.value })}
+                            placeholder="Contoh: Pengambilan"
+                          />
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <label className="ongkos-check-row">
+                            <input
+                              type="checkbox"
+                              checked={ongkosModes.has('non_tonase')}
+                              onChange={() => handleOngkosModeChange('non_tonase')}
+                            />
+                            <span>Non Tonase</span>
+                          </label>
+                        </td>
+                        <td>
+                          <input type="text" readOnly value="" placeholder="<empty>" />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={formData.ongkos_harga_non_tonase}
+                            onChange={(e) => setFormData({ ...formData, ongkos_harga_non_tonase: formatIntegerRupiahInput(e.target.value) })}
+                            placeholder="Input Manual"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            readOnly
+                            value={
+                              ongkosModes.has('non_tonase')
+                                ? `= ${nonTonaseOngkosRowTotal.toLocaleString('id-ID')}`
+                                : ''
+                            }
+                            placeholder="= Input Manual"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={formData.ongkos_keterangan_non_tonase}
+                            onChange={(e) => setFormData({ ...formData, ongkos_keterangan_non_tonase: e.target.value })}
+                            placeholder="Contoh: Bongkar"
+                          />
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div className="payment-summary" style={{ marginTop: '10px' }}>
+                  <div><strong>Total Beban Ongkos:</strong> Rp {ongkosTotalNum.toLocaleString('id-ID')}</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="form-section">
+            <h3>Tabel Barang Baru</h3>
+            <div className="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Nama Barang</th>
+                      <th>Berat (kg)</th>
+                      <th>Jumlah Karung</th>
+                      <th>Harga per kg</th>
+                      <th>Potongan %</th>
+                      <th>Harga Total</th>
+                      <th>Keterangan Barang</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {formData.items.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
+                          Tidak ada barang baru. Klik "+ Add Row" untuk menambahkan barang.
+                        </td>
+                      </tr>
+                    ) : (
+                      formData.items.map((item, index) => (
+                        <tr key={index}>
+                          <td>{index + 1}</td>
+                          <td>
+                            <select
+                              value={item.goods_name}
+                              onChange={(e) => handleItemChange(index, 'goods_name', e.target.value)}
+                              required
+                            >
+                              <option value="">Pilih Barang</option>
+                              {GOODS_LIST.map(good => (
+                                <option key={good} value={good}>{good}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.weight}
+                              onChange={(e) => handleItemNumericChange(index, 'weight', e.target.value)}
+                              required
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.jumlah_karung}
+                              onChange={(e) => handleItemNumericChange(index, 'jumlah_karung', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.price_per_kg}
+                              onChange={(e) => handleItemNumericChange(index, 'price_per_kg', e.target.value)}
+                              required
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={item.potongan}
+                              onChange={(e) => handleItemChange(index, 'potongan', e.target.value.replace(/[^\d.,]/g, '').replace(',', '.'))}
+                              placeholder="0"
+                            />
+                          </td>
+                          <td>Rp {calculateItemTotal(index).toLocaleString('id-ID')}</td>
+                          <td>
+                            <input
+                              type="text"
+                              value={item.information}
+                              onChange={(e) => handleItemChange(index, 'information', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            {formData.items.length > 1 ? (
+                              <button 
+                                type="button" 
+                                onClick={() => handleRemoveRow(index)}
+                                className="btn-delete-row"
+                                title="Hapus baris ini"
+                              >
+                                🗑️
+                              </button>
+                            ) : (
+                              <button 
+                                type="button" 
+                                onClick={() => handleRemoveRow(index)}
+                                className="btn-delete-row"
+                                title="Hapus baris ini"
+                              >
+                                🗑️
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+                <button type="button" className="btn-add-row" onClick={handleAddRow}>
+                  + Add Row
+                </button>
+              </div>
+          </div>
+
+          <div className="form-section">
+            <h3>Tabel Barang Retur (Optional)</h3>
+            <div className="table-container return-goods-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Nama Barang</th>
+                      <th>Berat (kg)</th>
+                      <th>Jumlah Karung</th>
+                      <th>Harga per kg</th>
+                      <th>Harga Total</th>
+                      <th>Alasan Retur</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {formData.return_items.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
+                          Tidak ada barang retur. Klik "+ Add Row" untuk menambahkan barang retur.
+                        </td>
+                      </tr>
+                    ) : (
+                      formData.return_items.map((item, index) => (
+                        <tr key={index}>
+                          <td>{index + 1}</td>
+                          <td>
+                            <select
+                              value={item.goods_name}
+                              onChange={(e) => handleReturnItemChange(index, 'goods_name', e.target.value)}
+                            >
+                              <option value="">Pilih Barang</option>
+                              {GOODS_LIST.map(good => (
+                                <option key={good} value={good}>{good}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.weight}
+                              onChange={(e) => handleReturnItemNumericChange(index, 'weight', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.jumlah_karung}
+                              onChange={(e) => handleReturnItemNumericChange(index, 'jumlah_karung', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={item.price_per_kg}
+                              onChange={(e) => handleReturnItemNumericChange(index, 'price_per_kg', e.target.value)}
+                            />
+                          </td>
+                          <td>Rp {calculateReturnItemTotal(index).toLocaleString('id-ID')}</td>
+                          <td>
+                            <input
+                              type="text"
+                              value={item.return_reason}
+                              onChange={(e) => handleReturnItemChange(index, 'return_reason', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            {formData.return_items.length > 1 ? (
+                              <button 
+                                type="button" 
+                                onClick={() => handleRemoveReturnRow(index)}
+                                className="btn-delete-row"
+                                title="Hapus baris ini"
+                              >
+                                🗑️
+                              </button>
+                            ) : (
+                              <button 
+                                type="button" 
+                                onClick={() => handleRemoveReturnRow(index)}
+                                className="btn-delete-row"
+                                title="Hapus baris ini"
+                              >
+                                🗑️
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+                <button type="button" className="btn-add-row" onClick={handleAddReturnRow}>
+                  + Add Row
+                </button>
+              </div>
+          </div>
+
+          <div className="form-actions">
+            <button type="button" className="btn-print-form" onClick={handlePrintNewNota}>
+              🖼️ Unduh PNG
+            </button>
+            <button type="submit" className="btn-save-form">
+              💾 {isEditing ? 'Update' : 'Simpan'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
+  // Main render
+  if (showNewForm) {
+    return renderNewForm();
+  }
+
+  if (selectedSupplier) {
+    return renderSupplierItems();
+  }
+
+  const renderContent = () => {
+    if (showNewForm) {
+      return renderNewForm();
+    }
+
+    if (selectedSupplier && selectedDate) {
+      return renderSupplierItems();
+    }
+
+    if (selectedDate) {
+      return renderSuppliersList();
+    }
+
+    return renderCalendar();
+  };
+
+  return (
+    <>
+      {!showNewForm && !selectedDate && (
+        <>
+          <button type="button" className="btn-rekap-floating" onClick={openRekapSpreadsheet}>
+            Rekap Pembelian
+          </button>
+          <button type="button" className="btn-rekap-floating btn-rekap-stok-floating" onClick={openRekapStok}>
+            Rekap Stok
+          </button>
+          <button type="button" className="btn-new-stock btn-new-stock-floating" onClick={handleOpenNewStockForm}>
+            + Catat Barang Masuk
+          </button>
+        </>
+      )}
+      {renderContent()}
+      
+      {/* Success Notification */}
+      {showSuccessNotification && (
+        <div 
+          className="success-notification"
+          style={{
+            position: 'fixed',
+            top: '20px',
+            right: '20px',
+            backgroundColor: '#4CAF50',
+            color: 'white',
+            padding: '16px 24px',
+            borderRadius: '8px',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
+            zIndex: 2000,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            minWidth: '300px'
+          }}
+        >
+          <span style={{ fontSize: '20px' }}>✓</span>
+          <span style={{ flex: 1 }}>{successMessage}</span>
+          <button
+            onClick={() => setShowSuccessNotification(false)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'white',
+              fontSize: '20px',
+              cursor: 'pointer',
+              padding: '0',
+              width: '24px',
+              height: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirm && supplierToDelete && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          zIndex: 1000
+        }}>
+          <div style={{
+            backgroundColor: 'white',
+            padding: '30px',
+            borderRadius: '8px',
+            boxShadow: '0 4px 20px rgba(0, 0, 0, 0.3)',
+            maxWidth: '400px',
+            width: '90%'
+          }}>
+            <h3 style={{ marginTop: 0, marginBottom: '20px', color: '#333' }}>
+              Konfirmasi Hapus
+            </h3>
+            <p style={{ marginBottom: '30px', color: '#666' }}>
+              Apakah Anda yakin ingin menghapus semua data dari supplier <strong>{supplierToDelete.supplier_name}</strong> untuk tanggal <strong>{selectedDate}</strong>?
+              <br />
+              <br />
+              Tindakan ini akan menghapus semua incoming stock dan mengurangi total stock warehouse secara otomatis.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button
+                onClick={handleDeleteCancel}
+                style={{
+                  padding: '10px 20px',
+                  backgroundColor: '#f0f0f0',
+                  border: '1px solid #ddd',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '14px',
+                  color: '#333'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteConfirm}
+                style={{
+                  padding: '10px 20px',
+                  backgroundColor: '#f44336',
+                  border: 'none',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '14px',
+                  color: 'white',
+                  fontWeight: 'bold'
+                }}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default IncomingStockCalendar;
+

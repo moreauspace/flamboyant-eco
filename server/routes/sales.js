@@ -1,0 +1,1900 @@
+const express = require('express');
+const db = require('../database/db');
+const { authenticateToken, checkRole } = require('../middleware/auth');
+
+const router = express.Router();
+
+// All routes require authentication and sales role (or manager)
+router.use(authenticateToken);
+router.use(checkRole('sales'));
+
+const { parseLocalDate } = require('../utils/dateUtils');
+const {
+  getCustomerDpBalance,
+  reconcileCustomerDpAfterNota,
+  reconcileCustomerDpRecords,
+  reconcileAllCustomerDpData
+} = require('../utils/customerDp');
+const { computeNotaPayment } = require('../utils/notaPayment');
+const { postTagihanCustomerPayment } = require('../utils/moneyMutation');
+
+// Helper function to sync outgoing stock to stock management (subtract from stock)
+const syncOutgoingStockToStock = (goods_name, weight, departure_date, callback) => {
+  const { year, month } = parseLocalDate(departure_date);
+
+  // Find stock entry for this goods_name, month, and year
+  db.get(
+    'SELECT id, quantity FROM stock WHERE goods_name = ? AND month = ? AND year = ?',
+    [goods_name, month, year],
+    (err, existingStock) => {
+      if (err) {
+        console.error('Error checking existing stock:', err);
+        return callback(err);
+      }
+
+      if (existingStock) {
+        // Update existing stock by subtracting weight
+        const newQuantity = Math.max(0, existingStock.quantity - weight);
+        db.run(
+          'UPDATE stock SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          [newQuantity, existingStock.id],
+          (updateErr) => {
+            if (updateErr) {
+              console.error('Error updating stock:', updateErr);
+              return callback(updateErr);
+            }
+            console.log(`Stock updated: ${goods_name} - Month: ${month}/${year} - Subtracted: ${weight}kg - New Total: ${newQuantity}kg`);
+            callback(null);
+          }
+        );
+      } else {
+        // If no stock entry exists, we can't subtract - log warning but don't fail
+        console.warn(`Warning: No stock entry found for ${goods_name} - Month: ${month}/${year}. Cannot subtract outgoing stock.`);
+        callback(null); // Don't fail the request, just log the warning
+      }
+    }
+  );
+};
+
+// Helper function to restore stock when outgoing stock is deleted or updated
+const restoreStockFromOutgoingStock = (goods_name, weight, departure_date, callback) => {
+  const { year, month } = parseLocalDate(departure_date);
+
+  db.get(
+    'SELECT id, quantity FROM stock WHERE goods_name = ? AND month = ? AND year = ?',
+    [goods_name, month, year],
+    (err, existingStock) => {
+      if (err || !existingStock) {
+        // If stock doesn't exist, we can't restore - log warning but don't fail
+        console.warn(`Warning: No stock entry found for ${goods_name} - Month: ${month}/${year}. Cannot restore stock.`);
+        return callback(null);
+      }
+
+      const newQuantity = existingStock.quantity + weight;
+      db.run(
+        'UPDATE stock SET quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [newQuantity, existingStock.id],
+        (updateErr) => {
+          if (updateErr) {
+            console.error('Error restoring stock:', updateErr);
+            return callback(updateErr);
+          }
+          console.log(`Stock restored: ${goods_name} - Month: ${month}/${year} - Added: ${weight}kg - New Total: ${newQuantity}kg`);
+          callback(null);
+        }
+      );
+    }
+  );
+};
+
+const normalizeCode = (value) => String(value || '').trim().toUpperCase();
+
+const fetchIncomingStocksForCut = (productName, supplierCodes, callback) => {
+  const normalizedCodes = [...new Set(supplierCodes.map(normalizeCode).filter(Boolean))];
+  if (normalizedCodes.length === 0) {
+    return callback(new Error('Kode supplier wajib dipilih'));
+  }
+
+  const codePlaceholders = normalizedCodes.map(() => '?').join(', ');
+  db.all(
+    `SELECT id, code, goods_name, weight, jumlah_karung, price_per_kg, arrival_date
+     FROM incoming_stock
+     WHERE is_return_goods = 0
+       AND weight > 0
+       AND UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
+       AND UPPER(TRIM(code)) IN (${codePlaceholders})
+     ORDER BY arrival_date ASC, created_at ASC`,
+    [productName, ...normalizedCodes],
+    callback
+  );
+};
+
+const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
+  const totalAvailWeight = stocks.reduce((sum, row) => sum + (parseFloat(row.weight) || 0), 0);
+  const totalAvailKarung = stocks.reduce((sum, row) => sum + (parseInt(row.jumlah_karung, 10) || 0), 0);
+
+  if (cutWeight > totalAvailWeight + 0.0001) {
+    throw new Error(`Berat melebihi stok tersedia (${totalAvailWeight} kg)`);
+  }
+  if (cutKarung > totalAvailKarung) {
+    throw new Error(`Jumlah karung melebihi stok tersedia (${totalAvailKarung} karung)`);
+  }
+
+  const allocations = [];
+  let remainingWeight = cutWeight;
+  let remainingKarung = cutKarung;
+
+  stocks.forEach((stock, index) => {
+    const stockWeight = parseFloat(stock.weight) || 0;
+    const stockKarung = parseInt(stock.jumlah_karung, 10) || 0;
+    const isLast = index === stocks.length - 1;
+
+    let weightToCut;
+    let karungToCut;
+
+    if (isLast) {
+      weightToCut = remainingWeight;
+      karungToCut = remainingKarung;
+    } else if (totalAvailWeight > 0) {
+      const ratio = stockWeight / totalAvailWeight;
+      weightToCut = Math.min(remainingWeight, Math.round(cutWeight * ratio * 100) / 100, stockWeight);
+      karungToCut = Math.min(remainingKarung, Math.round(cutKarung * ratio), stockKarung);
+    } else {
+      weightToCut = 0;
+      karungToCut = 0;
+    }
+
+    weightToCut = Math.min(weightToCut, stockWeight);
+    karungToCut = Math.min(karungToCut, stockKarung);
+
+    if (weightToCut > 0 || karungToCut > 0) {
+      allocations.push({
+        id: stock.id,
+        code: stock.code,
+        cutWeight: weightToCut,
+        cutKarung: karungToCut,
+        pricePerKg: parseFloat(stock.price_per_kg) || 0
+      });
+      remainingWeight -= weightToCut;
+      remainingKarung -= karungToCut;
+    }
+  });
+
+  if (remainingWeight > 0.0001 || remainingKarung > 0) {
+    throw new Error('Gagal mengalokasikan pemotongan stok');
+  }
+
+  return allocations;
+};
+
+const applyIncomingStockCut = (allocation, callback) => {
+  db.get(
+    'SELECT id, weight, jumlah_karung, price_per_kg FROM incoming_stock WHERE id = ?',
+    [allocation.id],
+    (err, row) => {
+      if (err) {
+        return callback(err);
+      }
+      if (!row) {
+        return callback(new Error('Data stok masuk tidak ditemukan'));
+      }
+
+      const currentWeight = parseFloat(row.weight) || 0;
+      const currentKarung = parseInt(row.jumlah_karung, 10) || 0;
+
+      if (allocation.cutWeight > currentWeight + 0.0001) {
+        return callback(new Error(`Berat stok ${allocation.code} tidak mencukupi`));
+      }
+      if (allocation.cutKarung > currentKarung) {
+        return callback(new Error(`Karung stok ${allocation.code} tidak mencukupi`));
+      }
+
+      const newWeight = Math.max(0, currentWeight - allocation.cutWeight);
+      const newKarung = Math.max(0, currentKarung - allocation.cutKarung);
+      const pricePerKg = parseFloat(row.price_per_kg) || allocation.pricePerKg || 0;
+      const newTotalPrice = newWeight * pricePerKg;
+
+      db.run(
+        `UPDATE incoming_stock
+         SET weight = ?, jumlah_karung = ?, total_price = ?
+         WHERE id = ?`,
+        [newWeight, newKarung, newTotalPrice, allocation.id],
+        callback
+      );
+    }
+  );
+};
+
+// Get all outgoing stock
+router.get('/outgoing-stock', (req, res) => {
+  db.all(
+    `SELECT o.*, u.username as created_by_name 
+     FROM outgoing_stock o 
+     LEFT JOIN users u ON o.created_by = u.id 
+     ORDER BY o.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+      res.json({ data: rows });
+    }
+  );
+});
+
+// Add outgoing stock
+router.post('/outgoing-stock', (req, res) => {
+  const {
+    customer_name,
+    customer_address,
+    departure_date,
+    account_name,
+    product_name,
+    supplier_code,
+    nama_sopir,
+    jenis_kendaraan,
+    plat_nomor,
+    weight,
+    speleng,
+    quantity,
+    buy_price,
+    sell_price,
+    revenue_before_fee,
+    revenue_after_fee,
+    payment_status,
+    information,
+    stock_already_cut,
+    dp_awal,
+    sisa_dp
+  } = req.body;
+
+  if (!customer_name || !departure_date || !account_name || !product_name || 
+      !weight || !quantity || !buy_price || !sell_price || 
+      !revenue_before_fee || !revenue_after_fee || !payment_status) {
+    return res.status(400).json({ error: 'Data tidak lengkap' });
+  }
+
+  if (!['paid', 'unpaid'].includes(payment_status)) {
+    return res.status(400).json({ error: 'Status pembayaran tidak valid' });
+  }
+
+  const weightNum = parseFloat(weight);
+  if (isNaN(weightNum) || weightNum <= 0) {
+    return res.status(400).json({ error: 'Berat tidak valid' });
+  }
+
+  const spelengNum = speleng != null && speleng !== '' ? parseFloat(speleng) : 0;
+  if (isNaN(spelengNum) || spelengNum < 0) {
+    return res.status(400).json({ error: 'Speleng tidak valid' });
+  }
+
+  const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
+    ? parseFloat(dp_awal)
+    : 0;
+  const sisaDpNum = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== ''
+    ? parseFloat(sisa_dp)
+    : 0;
+
+  db.run(
+    `INSERT INTO outgoing_stock 
+     (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
+      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+      information || '', req.user.id, dpAwalNum, sisaDpNum
+    ],
+    function(err) {
+      if (err) {
+        return res.status(500).json({ error: 'Error menyimpan data' });
+      }
+
+      const finishResponse = () => {
+        reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
+          if (dpErr) {
+            console.error('Warning: Error reconciling customer DP:', dpErr);
+          }
+          res.json({
+            message: 'Data berhasil ditambahkan',
+            id: this.lastID
+          });
+        });
+      };
+
+      if (stock_already_cut) {
+        finishResponse();
+        return;
+      }
+
+      // Sync to stock management (subtract from stock)
+      syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
+        if (syncErr) {
+          console.error('Warning: Error syncing to stock management:', syncErr);
+        }
+        finishResponse();
+      });
+    }
+  );
+});
+
+// Update outgoing stock
+router.put('/outgoing-stock/:id', (req, res) => {
+  const { id } = req.params;
+  const {
+    customer_name,
+    customer_address,
+    departure_date,
+    account_name,
+    product_name,
+    supplier_code,
+    nama_sopir,
+    jenis_kendaraan,
+    plat_nomor,
+    weight,
+    speleng,
+    quantity,
+    buy_price,
+    sell_price,
+    revenue_before_fee,
+    revenue_after_fee,
+    payment_status,
+    information,
+    dp_awal,
+    sisa_dp
+  } = req.body;
+
+  if (!customer_name || !departure_date || !account_name || !product_name || 
+      !weight || !quantity || !buy_price || !sell_price || 
+      !revenue_before_fee || !revenue_after_fee || !payment_status) {
+    return res.status(400).json({ error: 'Data tidak lengkap' });
+  }
+
+  if (!['paid', 'unpaid'].includes(payment_status)) {
+    return res.status(400).json({ error: 'Status pembayaran tidak valid' });
+  }
+
+  const weightNum = parseFloat(weight);
+  if (isNaN(weightNum) || weightNum <= 0) {
+    return res.status(400).json({ error: 'Berat tidak valid' });
+  }
+
+  const spelengNum = speleng != null && speleng !== '' ? parseFloat(speleng) : 0;
+  if (isNaN(spelengNum) || spelengNum < 0) {
+    return res.status(400).json({ error: 'Speleng tidak valid' });
+  }
+
+  const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
+    ? parseFloat(dp_awal)
+    : 0;
+  const sisaDpNum = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== ''
+    ? parseFloat(sisa_dp)
+    : 0;
+
+  // Get old data first to restore stock
+  db.get(
+    'SELECT product_name, weight, departure_date FROM outgoing_stock WHERE id = ?',
+    [id],
+    (getErr, oldData) => {
+      if (getErr) {
+        return res.status(500).json({ error: 'Error mengambil data lama' });
+      }
+      if (!oldData) {
+        return res.status(404).json({ error: 'Data tidak ditemukan' });
+      }
+
+      // Restore old stock first
+      restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
+        if (restoreErr) {
+          console.error('Warning: Error restoring old stock:', restoreErr);
+        }
+
+        // Update outgoing stock
+        db.run(
+          `UPDATE outgoing_stock 
+           SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
+               supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
+               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?
+           WHERE id = ?`,
+          [
+            customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+            buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+            information || '', dpAwalNum, sisaDpNum, id
+          ],
+          function(updateErr) {
+            if (updateErr) {
+              return res.status(500).json({ error: 'Error mengupdate data' });
+            }
+            if (this.changes === 0) {
+              return res.status(404).json({ error: 'Data tidak ditemukan' });
+            }
+
+            // Sync new stock (subtract new weight)
+            syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
+              if (syncErr) {
+                console.error('Warning: Error syncing to stock management:', syncErr);
+              }
+            });
+
+            reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
+              if (dpErr) {
+                console.error('Warning: Error reconciling customer DP:', dpErr);
+              }
+              res.json({ message: 'Data berhasil diupdate' });
+            });
+          }
+        );
+      });
+    }
+  );
+});
+
+// Delete outgoing stock
+router.delete('/outgoing-stock/:id', (req, res) => {
+  const { id } = req.params;
+
+  // Get data first to restore stock
+  db.get(
+    'SELECT product_name, weight, departure_date, customer_name FROM outgoing_stock WHERE id = ?',
+    [id],
+    (getErr, data) => {
+      if (getErr) {
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+      if (!data) {
+        return res.status(404).json({ error: 'Data tidak ditemukan' });
+      }
+
+      // Delete outgoing stock
+      db.run('DELETE FROM outgoing_stock WHERE id = ?', [id], function(deleteErr) {
+        if (deleteErr) {
+          return res.status(500).json({ error: 'Error menghapus data' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Data tidak ditemukan' });
+        }
+
+        // Restore stock
+        restoreStockFromOutgoingStock(data.product_name, data.weight, data.departure_date, (restoreErr) => {
+          if (restoreErr) {
+            console.error('Warning: Error restoring stock:', restoreErr);
+          }
+        });
+
+        reconcileCustomerDpRecords(data.customer_name, (dpErr) => {
+          if (dpErr) {
+            console.error('Warning: Error reconciling customer DP:', dpErr);
+          }
+          res.json({ message: 'Data berhasil dihapus' });
+        });
+      });
+    }
+  );
+});
+
+// Get stock summary (read-only for sales)
+router.get('/stock/summary', (req, res) => {
+  // Calculate summary from incoming_stock (excluding return goods) - outgoing_stock for accuracy (same as purchasing)
+  // This ensures deleted items from calendar are not counted and data is synchronized
+  db.all(
+    `SELECT 
+      goods_name,
+      SUM(weight) as total_quantity,
+      'kg' as unit
+     FROM incoming_stock
+     WHERE is_return_goods = 0
+     GROUP BY goods_name`,
+    [],
+    (incomingErr, incomingRows) => {
+      if (incomingErr) {
+        console.error('Error fetching incoming stock for summary:', incomingErr);
+        return res.status(500).json({ error: 'Error mengambil summary dari incoming stock' });
+      }
+
+      // Get all outgoing stock grouped by product_name
+      db.all(
+        `SELECT 
+          product_name as goods_name,
+          SUM(weight) as total_quantity
+         FROM outgoing_stock
+         GROUP BY product_name`,
+        [],
+        (outgoingErr, outgoingRows) => {
+          if (outgoingErr) {
+            console.error('Error fetching outgoing stock for summary:', outgoingErr);
+            return res.status(500).json({ error: 'Error mengambil summary dari outgoing stock' });
+          }
+
+          // Create a map to calculate net stock
+          const stockMap = new Map();
+
+          // Add incoming stock
+          incomingRows.forEach((item) => {
+            const quantity = typeof item.total_quantity === 'string' 
+              ? parseFloat(item.total_quantity) 
+              : (item.total_quantity || 0);
+            stockMap.set(item.goods_name, {
+              goods_name: item.goods_name,
+              total_quantity: quantity,
+              unit: item.unit || 'kg'
+            });
+          });
+
+          // Subtract outgoing stock
+          outgoingRows.forEach((item) => {
+            const goodsName = item.goods_name;
+            const quantity = typeof item.total_quantity === 'string'
+              ? parseFloat(item.total_quantity)
+              : (item.total_quantity || 0);
+            if (stockMap.has(goodsName)) {
+              stockMap.get(goodsName).total_quantity -= quantity;
+            } else {
+              // If no incoming stock exists, create entry with negative quantity
+              stockMap.set(goodsName, {
+                goods_name: goodsName,
+                total_quantity: -quantity,
+                unit: 'kg'
+              });
+            }
+          });
+
+          // Convert map to array and filter out items with 0 or negative quantity
+          const summary = Array.from(stockMap.values())
+            .filter(item => item.total_quantity > 0)
+            .map(item => ({
+              goods_name: item.goods_name,
+              total_quantity: Math.max(0, item.total_quantity),
+              unit: item.unit
+            }))
+            .sort((a, b) => b.total_quantity - a.total_quantity);
+
+          // Calculate total for logging
+          const calculatedTotal = summary.reduce((sum, item) => sum + item.total_quantity, 0);
+          console.log(`Sales: Stock summary calculated from incoming-outgoing: ${summary.length} items, total: ${calculatedTotal} kg`);
+          res.json({ data: summary });
+        }
+      );
+    }
+  );
+});
+
+// Get total warehouse stock (calculate from ALL incoming_stock - outgoing_stock for accuracy, same as purchasing)
+// This ensures deleted items from calendar are not counted and data is synchronized
+// Total Warehouse = (New Goods - Outgoing) + Return Goods = All Incoming - Outgoing
+router.get('/stock/total', (req, res) => {
+  console.log('[SALES/STOCK/TOTAL] Endpoint called');
+  // Calculate from ALL incoming_stock (new goods + return goods) - outgoing_stock
+  // This matches the purchasing dashboard calculation
+  db.get(
+    `SELECT SUM(weight) as total FROM incoming_stock`,
+    [],
+    (incomingErr, incomingRow) => {
+      if (incomingErr) {
+        console.error('[SALES/STOCK/TOTAL] Error fetching incoming stock total:', incomingErr);
+        return res.status(500).json({ error: 'Error mengambil total dari incoming stock' });
+      }
+      
+      console.log('[SALES/STOCK/TOTAL] Incoming row result:', incomingRow);
+      
+      // Handle null result from SQLite (when no rows match)
+      let incomingTotal = 0;
+      if (incomingRow && incomingRow.total !== null && incomingRow.total !== undefined) {
+        incomingTotal = typeof incomingRow.total === 'string' 
+          ? parseFloat(incomingRow.total) 
+          : Number(incomingRow.total);
+        if (isNaN(incomingTotal)) incomingTotal = 0;
+      }
+      
+      console.log('[SALES/STOCK/TOTAL] Incoming stock total (all):', incomingTotal);
+      
+      // Get total outgoing stock
+      db.get(
+        `SELECT SUM(weight) as total FROM outgoing_stock`,
+        [],
+        (outgoingErr, outgoingRow) => {
+          if (outgoingErr) {
+            console.error('[SALES/STOCK/TOTAL] Error fetching outgoing stock total:', outgoingErr);
+            return res.status(500).json({ error: 'Error mengambil total dari outgoing stock' });
+          }
+          
+          console.log('[SALES/STOCK/TOTAL] Outgoing row result:', outgoingRow);
+          
+          // Handle null result from SQLite (when no rows match)
+          let outgoingTotal = 0;
+          if (outgoingRow && outgoingRow.total !== null && outgoingRow.total !== undefined) {
+            outgoingTotal = typeof outgoingRow.total === 'string'
+              ? parseFloat(outgoingRow.total)
+              : Number(outgoingRow.total);
+            if (isNaN(outgoingTotal)) outgoingTotal = 0;
+          }
+          
+          console.log('[SALES/STOCK/TOTAL] Outgoing stock total:', outgoingTotal);
+          
+          // Total Warehouse = All Incoming - Outgoing = (New Goods - Outgoing) + Return Goods
+          const netTotal = Math.max(0, incomingTotal - outgoingTotal);
+          console.log('[SALES/STOCK/TOTAL] Net total warehouse stock:', netTotal);
+          
+          res.json({ total: netTotal });
+        }
+      );
+    }
+  );
+});
+
+// Get total new goods stock (incoming_stock where is_return_goods = 0 - outgoing_stock)
+// This calculates net new goods stock after subtracting outgoing stock
+router.get('/stock/total-new-goods', (req, res) => {
+  console.log('[SALES/STOCK/TOTAL-NEW-GOODS] Endpoint called');
+  // Get total incoming new goods (excluding return goods)
+  db.get(
+    `SELECT SUM(weight) as total FROM incoming_stock WHERE is_return_goods = 0`,
+    [],
+    (incomingErr, incomingRow) => {
+      if (incomingErr) {
+        console.error('[SALES/STOCK/TOTAL-NEW-GOODS] Error fetching incoming new goods:', incomingErr);
+        return res.status(500).json({ error: 'Error mengambil total new goods' });
+      }
+      
+      // Handle null result
+      let incomingTotal = 0;
+      if (incomingRow && incomingRow.total !== null && incomingRow.total !== undefined) {
+        incomingTotal = typeof incomingRow.total === 'string' 
+          ? parseFloat(incomingRow.total) 
+          : Number(incomingRow.total);
+        if (isNaN(incomingTotal)) incomingTotal = 0;
+      }
+      
+      // Get total outgoing stock (subtract from new goods)
+      db.get(
+        `SELECT SUM(weight) as total FROM outgoing_stock`,
+        [],
+        (outgoingErr, outgoingRow) => {
+          if (outgoingErr) {
+            console.error('[SALES/STOCK/TOTAL-NEW-GOODS] Error fetching outgoing stock:', outgoingErr);
+            return res.status(500).json({ error: 'Error mengambil total outgoing stock' });
+          }
+          
+          // Handle null result
+          let outgoingTotal = 0;
+          if (outgoingRow && outgoingRow.total !== null && outgoingRow.total !== undefined) {
+            outgoingTotal = typeof outgoingRow.total === 'string'
+              ? parseFloat(outgoingRow.total)
+              : Number(outgoingRow.total);
+            if (isNaN(outgoingTotal)) outgoingTotal = 0;
+          }
+          
+          // Net new goods = incoming new goods - outgoing stock
+          const netNewGoods = Math.max(0, incomingTotal - outgoingTotal);
+          console.log(`[SALES/STOCK/TOTAL-NEW-GOODS] Incoming: ${incomingTotal}kg, Outgoing: ${outgoingTotal}kg, Net: ${netNewGoods}kg`);
+          
+          res.json({ total: netNewGoods });
+        }
+      );
+    }
+  );
+});
+
+// Get total return goods stock (from incoming_stock where is_return_goods = 1)
+router.get('/stock/total-return-goods', (req, res) => {
+  db.get(
+    `SELECT SUM(weight) as total FROM incoming_stock WHERE is_return_goods = 1`,
+    [],
+    (err, row) => {
+      if (err) {
+        console.error('[SALES/STOCK/TOTAL-RETURN-GOODS] Error:', err);
+        return res.status(500).json({ error: 'Error mengambil total return goods' });
+      }
+      const total = row?.total || 0;
+      const totalNumber = typeof total === 'string' ? parseFloat(total) : Number(total);
+      const finalTotal = isNaN(totalNumber) ? 0 : totalNumber;
+      res.json({ total: finalTotal });
+    }
+  );
+});
+
+// Get outgoing stock by date
+router.get('/outgoing-stock/by-date/:date', (req, res) => {
+  const { date } = req.params;
+  
+  db.all(
+    `SELECT o.*, u.username as created_by_name 
+     FROM outgoing_stock o 
+     LEFT JOIN users u ON o.created_by = u.id 
+     WHERE o.departure_date = ?
+     ORDER BY o.customer_name, o.created_at`,
+    [date],
+    (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+      
+      // Group by customer
+      const customerMap = new Map();
+      rows.forEach(row => {
+        const customer = row.customer_name;
+        if (!customerMap.has(customer)) {
+          customerMap.set(customer, {
+            customer_name: customer,
+            account_name: row.account_name,
+            items: [],
+            total_weight: 0,
+            total_quantity: 0,
+            total_revenue: 0
+          });
+        }
+        const group = customerMap.get(customer);
+        group.items.push(row);
+        group.total_weight += (row.weight || 0);
+        group.total_quantity += (row.quantity || 0);
+        group.total_revenue += (row.revenue_after_fee || 0);
+      });
+      
+      const customers = Array.from(customerMap.values());
+      res.json({ data: customers });
+    }
+  );
+});
+
+// Get outgoing stock by date and customer
+router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
+  const { date, customer } = req.params;
+  const decodedCustomer = decodeURIComponent(customer);
+
+  reconcileCustomerDpAfterNota(decodedCustomer, date, (dpErr) => {
+    if (dpErr) {
+      console.error('Warning: Error reconciling customer DP:', dpErr);
+    }
+
+    db.all(
+      `SELECT o.*, u.username as created_by_name 
+       FROM outgoing_stock o 
+       LEFT JOIN users u ON o.created_by = u.id 
+       WHERE o.departure_date = ? AND o.customer_name = ?
+       ORDER BY o.created_at`,
+      [date, decodedCustomer],
+      (err, rows) => {
+        if (err) {
+          return res.status(500).json({ error: 'Error mengambil data' });
+        }
+        res.json({ data: rows });
+      }
+    );
+  });
+});
+
+// Debug endpoint to see available products in incoming stock
+router.get('/stock-info-debug', (req, res) => {
+  db.all(
+    `SELECT DISTINCT goods_name, code, arrival_date, weight, jumlah_karung, price_per_kg
+     FROM incoming_stock
+     WHERE is_return_goods = 0
+     ORDER BY goods_name, arrival_date DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+      res.json({ data: rows });
+    }
+  );
+});
+
+// Get stock information by supplier code
+router.get('/stock-info-by-code/:supplierCode', (req, res) => {
+  const { supplierCode } = req.params;
+  const decodedCode = decodeURIComponent(supplierCode);
+  
+  console.log('Fetching stock info by supplier code:', decodedCode);
+  
+  // Try to extract just the code part if it contains product name (e.g., "PPW MERAH AJ6" -> "AJ6")
+  // Look for patterns like letters/numbers at the end
+  const codeMatch = decodedCode.match(/([A-Z0-9]+)$/i);
+  const searchCode = codeMatch ? codeMatch[1] : decodedCode.trim();
+  
+  console.log('Searching for code:', searchCode);
+  
+  // Get stock entry by supplier code (case-insensitive, exact match first, then partial)
+  db.all(
+    `SELECT i.id,
+            i.code,
+            i.goods_name,
+            i.arrival_date,
+            i.weight,
+            i.jumlah_karung,
+            i.price_per_kg as buy_price
+     FROM incoming_stock i
+     WHERE (UPPER(TRIM(i.code)) = UPPER(TRIM(?))
+            OR UPPER(i.code) LIKE UPPER(?)
+            OR UPPER(?) LIKE '%' || UPPER(i.code) || '%')
+       AND i.is_return_goods = 0
+       AND i.weight > 0
+     ORDER BY 
+       CASE 
+         WHEN UPPER(TRIM(i.code)) = UPPER(TRIM(?)) THEN 1
+         WHEN UPPER(i.code) LIKE UPPER(?) THEN 2
+         ELSE 3
+       END,
+       i.arrival_date DESC, 
+       i.created_at DESC
+      `,
+    [searchCode, `%${searchCode}%`, searchCode, searchCode, `%${searchCode}%`],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching stock info by code:', err);
+        return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
+      }
+      
+      console.log(`Found ${rows.length} stock entries for code "${searchCode}"`);
+      if (rows.length > 0) {
+        console.log('Sample entry:', {
+          code: rows[0].code,
+          goods_name: rows[0].goods_name,
+          weight: rows[0].weight,
+          jumlah_karung: rows[0].jumlah_karung
+        });
+      }
+      
+      // Format the response
+      const stockInfo = rows.map(row => ({
+        incoming_stock_id: row.id,
+        supplier_code: row.code || '',
+        goods_name: row.goods_name || '',
+        arrival_date: row.arrival_date || '',
+        weight: row.weight || 0,
+        jumlah_karung: row.jumlah_karung || 0,
+        buy_price: row.buy_price || 0
+      }));
+      
+      res.json({ data: stockInfo });
+    }
+  );
+});
+
+// Cut stock from incoming_stock by product and supplier code(s)
+router.post('/potong-stok', (req, res) => {
+  const {
+    product_name,
+    supplier_codes,
+    supplier_code,
+    weight,
+    quantity,
+    departure_date
+  } = req.body;
+
+  if (!product_name || !String(product_name).trim()) {
+    return res.status(400).json({ error: 'Nama produk wajib diisi' });
+  }
+
+  const codes = Array.isArray(supplier_codes)
+    ? supplier_codes
+    : (supplier_code ? String(supplier_code).split(',').map((c) => c.trim()).filter(Boolean) : []);
+
+  if (codes.length === 0) {
+    return res.status(400).json({ error: 'Kode supplier wajib dipilih' });
+  }
+
+  const cutWeight = parseFloat(weight);
+  const cutKarung = parseInt(quantity, 10);
+
+  if (isNaN(cutWeight) || cutWeight <= 0) {
+    return res.status(400).json({ error: 'Berat potong tidak valid' });
+  }
+  if (isNaN(cutKarung) || cutKarung <= 0) {
+    return res.status(400).json({ error: 'Jumlah karung potong tidak valid' });
+  }
+
+  fetchIncomingStocksForCut(String(product_name).trim(), codes, (fetchErr, stocks) => {
+    if (fetchErr) {
+      return res.status(400).json({ error: fetchErr.message || 'Error mengambil stok' });
+    }
+    if (!stocks || stocks.length === 0) {
+      return res.status(400).json({ error: 'Stok untuk produk dan kode tersebut tidak ditemukan' });
+    }
+
+    let allocations;
+    try {
+      allocations = allocateStockCuts(stocks, cutWeight, cutKarung);
+    } catch (allocErr) {
+      return res.status(400).json({ error: allocErr.message || 'Gagal mengalokasikan potong stok' });
+    }
+
+    const applyNext = (index) => {
+      if (index >= allocations.length) {
+        const cutDate = departure_date || new Date().toISOString().slice(0, 10);
+        syncOutgoingStockToStock(String(product_name).trim(), cutWeight, cutDate, (syncErr) => {
+          if (syncErr) {
+            console.error('Warning: Error syncing potong stok to stock management:', syncErr);
+          }
+          return res.json({
+            message: 'Stok berhasil dipotong',
+            remaining: allocations.map((item) => ({
+              code: item.code,
+              cut_weight: item.cutWeight,
+              cut_karung: item.cutKarung
+            }))
+          });
+        });
+        return;
+      }
+
+      applyIncomingStockCut(allocations[index], (cutErr) => {
+        if (cutErr) {
+          return res.status(400).json({ error: cutErr.message || 'Error memotong stok' });
+        }
+        applyNext(index + 1);
+      });
+    };
+
+    applyNext(0);
+  });
+});
+
+// Get stock information by product name (for auto-fill in outgoing stock form)
+router.get('/stock-info/:productName', (req, res) => {
+  const { productName } = req.params;
+  const decodedProductName = decodeURIComponent(productName);
+  
+  console.log('Fetching stock info for product:', decodedProductName);
+  
+  db.all(
+    `SELECT i.id,
+            i.code,
+            i.arrival_date,
+            i.weight,
+            i.jumlah_karung,
+            i.price_per_kg as buy_price,
+            i.goods_name
+     FROM incoming_stock i
+     WHERE (UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?)) 
+            OR UPPER(i.goods_name) LIKE UPPER(?) 
+            OR UPPER(?) LIKE '%' || UPPER(i.goods_name) || '%')
+       AND i.is_return_goods = 0
+       AND i.weight > 0
+     ORDER BY 
+       CASE 
+         WHEN UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?)) THEN 1
+         WHEN UPPER(i.goods_name) LIKE UPPER(?) THEN 2
+         ELSE 3
+       END,
+       i.arrival_date DESC, 
+       i.created_at DESC
+      `,
+    [decodedProductName, `%${decodedProductName}%`, decodedProductName, decodedProductName, `%${decodedProductName}%`],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching stock info:', err);
+        return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
+      }
+      
+      const stockInfo = rows.map(row => ({
+        incoming_stock_id: row.id,
+        supplier_code: row.code || '',
+        arrival_date: row.arrival_date || '',
+        weight: row.weight || 0,
+        jumlah_karung: row.jumlah_karung || 0,
+        buy_price: row.buy_price || 0
+      }));
+      
+      res.json({ data: stockInfo });
+    }
+  );
+});
+
+// =========================
+// Master Customers
+// =========================
+
+router.get('/customers', (req, res) => {
+  db.all(
+    `SELECT id, customer_name, phone, address, information, created_at, updated_at
+     FROM customers
+     ORDER BY customer_name ASC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching customers:', err);
+        return res.status(500).json({ error: 'Error mengambil data customer' });
+      }
+      res.json({ data: rows || [] });
+    }
+  );
+});
+
+router.post('/customers', (req, res) => {
+  const { customer_name, phone, address, information } = req.body;
+
+  if (!customer_name || !String(customer_name).trim()) {
+    return res.status(400).json({ error: 'Nama customer wajib diisi' });
+  }
+
+  db.run(
+    `INSERT INTO customers (customer_name, phone, address, information, created_by)
+     VALUES (?, ?, ?, ?, ?)`,
+    [
+      String(customer_name).trim(),
+      phone ? String(phone).trim() : null,
+      address ? String(address).trim() : null,
+      information ? String(information).trim() : null,
+      req.user.id
+    ],
+    function(err) {
+      if (err) {
+        if (err.message && err.message.includes('UNIQUE constraint failed')) {
+          return res.status(400).json({ error: 'Nama customer sudah ada' });
+        }
+        console.error('Error adding customer:', err);
+        return res.status(500).json({ error: 'Error menambah customer' });
+      }
+      res.json({ message: 'Customer berhasil ditambahkan', id: this.lastID });
+    }
+  );
+});
+
+router.put('/customers/:id', (req, res) => {
+  const { id } = req.params;
+  const { customer_name, phone, address, information } = req.body;
+
+  if (!customer_name || !String(customer_name).trim()) {
+    return res.status(400).json({ error: 'Nama customer wajib diisi' });
+  }
+
+  db.run(
+    `UPDATE customers
+     SET customer_name = ?, phone = ?, address = ?, information = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [
+      String(customer_name).trim(),
+      phone ? String(phone).trim() : null,
+      address ? String(address).trim() : null,
+      information ? String(information).trim() : null,
+      id
+    ],
+    function(err) {
+      if (err) {
+        if (err.message && err.message.includes('UNIQUE constraint failed')) {
+          return res.status(400).json({ error: 'Nama customer sudah ada' });
+        }
+        console.error('Error updating customer:', err);
+        return res.status(500).json({ error: 'Error mengupdate customer' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Customer tidak ditemukan' });
+      }
+      res.json({ message: 'Customer berhasil diupdate' });
+    }
+  );
+});
+
+router.delete('/customers/:id', (req, res) => {
+  const { id } = req.params;
+
+  db.run('DELETE FROM customers WHERE id = ?', [id], function(err) {
+    if (err) {
+      console.error('Error deleting customer:', err);
+      return res.status(500).json({ error: 'Error menghapus customer' });
+    }
+    if (this.changes === 0) {
+      return res.status(404).json({ error: 'Customer tidak ditemukan' });
+    }
+    res.json({ message: 'Customer berhasil dihapus' });
+  });
+});
+
+// =========================
+// Master Payment Accounts
+// =========================
+
+router.get('/payment-accounts', (req, res) => {
+  db.all(
+    `SELECT id, account_name, bank_name, account_number, created_at, updated_at
+     FROM payment_accounts
+     ORDER BY account_name ASC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching payment accounts:', err);
+        return res.status(500).json({ error: 'Error mengambil data akun pembayaran' });
+      }
+      res.json({ data: rows || [] });
+    }
+  );
+});
+
+router.post('/payment-accounts', (req, res) => {
+  const { account_name, bank_name, account_number } = req.body;
+
+  if (!account_name || !String(account_name).trim()) {
+    return res.status(400).json({ error: 'Nama rekening wajib diisi' });
+  }
+  if (!bank_name || !String(bank_name).trim()) {
+    return res.status(400).json({ error: 'Nama bank wajib diisi' });
+  }
+  if (!account_number || !String(account_number).trim()) {
+    return res.status(400).json({ error: 'Nomor rekening wajib diisi' });
+  }
+
+  db.run(
+    `INSERT INTO payment_accounts (account_name, bank_name, account_number, created_by)
+     VALUES (?, ?, ?, ?)`,
+    [
+      String(account_name).trim(),
+      String(bank_name).trim(),
+      String(account_number).trim(),
+      req.user.id
+    ],
+    function(err) {
+      if (err) {
+        console.error('Error adding payment account:', err);
+        return res.status(500).json({ error: 'Error menambah akun pembayaran' });
+      }
+      res.json({ message: 'Akun pembayaran berhasil ditambahkan', id: this.lastID });
+    }
+  );
+});
+
+router.put('/payment-accounts/:id', (req, res) => {
+  const { id } = req.params;
+  const { account_name, bank_name, account_number } = req.body;
+
+  if (!account_name || !String(account_name).trim()) {
+    return res.status(400).json({ error: 'Nama rekening wajib diisi' });
+  }
+  if (!bank_name || !String(bank_name).trim()) {
+    return res.status(400).json({ error: 'Nama bank wajib diisi' });
+  }
+  if (!account_number || !String(account_number).trim()) {
+    return res.status(400).json({ error: 'Nomor rekening wajib diisi' });
+  }
+
+  db.run(
+    `UPDATE payment_accounts
+     SET account_name = ?, bank_name = ?, account_number = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [
+      String(account_name).trim(),
+      String(bank_name).trim(),
+      String(account_number).trim(),
+      id
+    ],
+    function(err) {
+      if (err) {
+        console.error('Error updating payment account:', err);
+        return res.status(500).json({ error: 'Error mengupdate akun pembayaran' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Akun pembayaran tidak ditemukan' });
+      }
+      res.json({ message: 'Akun pembayaran berhasil diupdate' });
+    }
+  );
+});
+
+router.delete('/payment-accounts/:id', (req, res) => {
+  const { id } = req.params;
+
+  db.run('DELETE FROM payment_accounts WHERE id = ?', [id], function(err) {
+    if (err) {
+      console.error('Error deleting payment account:', err);
+      return res.status(500).json({ error: 'Error menghapus akun pembayaran' });
+    }
+    if (this.changes === 0) {
+      return res.status(404).json({ error: 'Akun pembayaran tidak ditemukan' });
+    }
+    res.json({ message: 'Akun pembayaran berhasil dihapus' });
+  });
+});
+
+// =========================
+// Tagihan Customer
+// =========================
+
+const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callback) => {
+  db.all(
+    `SELECT SUM(COALESCE(revenue_before_fee, 0)) AS total_amount,
+            MAX(COALESCE(dp_awal, 0)) AS dp_awal,
+            MAX(COALESCE(sisa_dp, 0)) AS sisa_dp,
+            MAX(COALESCE(payment_paid_amount, 0)) AS payment_paid_amount,
+            MAX(COALESCE(potongan_kualitas, 0)) AS potongan_kualitas,
+            MAX(potongan_alasan) AS potongan_alasan,
+            COALESCE(MAX(payment_status), 'unpaid') AS payment_status
+     FROM outgoing_stock
+     WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
+    [customerName, departureDate, accountName],
+    (err, rows) => {
+      if (err) {
+        return callback(err);
+      }
+      const row = rows?.[0];
+      if (!row || row.total_amount == null) {
+        return callback(null, null);
+      }
+      const paymentInfo = computeNotaPayment(
+        Number(row.total_amount) || 0,
+        Number(row.dp_awal) || 0,
+        Number(row.sisa_dp) || 0,
+        row.payment_paid_amount,
+        row.potongan_kualitas
+      );
+      callback(null, {
+        ...row,
+        ...paymentInfo,
+        potongan_alasan: row.potongan_alasan || '',
+      });
+    }
+  );
+};
+
+const mapTagihanListRow = (row) => {
+  const totalAmount = Number(row.total_amount) || 0;
+  const dpAwal = Number(row.dp_awal) || 0;
+  const sisaDp = Number(row.sisa_dp) || 0;
+  const potonganKualitas = Number(row.potongan_kualitas) || 0;
+  const paymentInfo = computeNotaPayment(
+    totalAmount,
+    dpAwal,
+    sisaDp,
+    row.payment_paid_amount,
+    potonganKualitas
+  );
+
+  return {
+    customer_name: row.customer_name,
+    customer_address: row.customer_address || '',
+    departure_date: row.departure_date,
+    account_name: row.account_name,
+    total_amount: totalAmount,
+    total_weight: Number(row.total_weight) || 0,
+    total_quantity: Number(row.total_quantity) || 0,
+    item_count: Number(row.item_count) || 0,
+    dp_awal: dpAwal,
+    sisa_dp: sisaDp,
+    dp_used: paymentInfo.dp_used,
+    potongan_kualitas: paymentInfo.potongan_kualitas,
+    potongan_alasan: row.potongan_alasan || '',
+    pendapatan_bersih: paymentInfo.pendapatan_bersih,
+    nominal_total: paymentInfo.nominal_total,
+    payment_paid_amount: paymentInfo.payment_paid_amount,
+    nominal: paymentInfo.nominal,
+    payment_status: paymentInfo.payment_status,
+    created_at: row.created_at,
+  };
+};
+
+router.get('/tagihan-customer', (req, res) => {
+  const statusFilter = req.query.status === 'paid' ? 'paid' : req.query.status === 'all' ? null : 'unpaid';
+
+  db.all(
+    `SELECT
+       o.customer_name,
+       o.departure_date,
+       o.account_name,
+       MAX(o.customer_address) AS customer_address,
+       SUM(COALESCE(o.revenue_before_fee, 0)) AS total_amount,
+       SUM(COALESCE(o.weight, 0)) AS total_weight,
+       SUM(COALESCE(o.quantity, 0)) AS total_quantity,
+       COUNT(*) AS item_count,
+       MAX(COALESCE(o.dp_awal, 0)) AS dp_awal,
+       MAX(COALESCE(o.sisa_dp, 0)) AS sisa_dp,
+       MAX(COALESCE(o.payment_paid_amount, 0)) AS payment_paid_amount,
+       MAX(COALESCE(o.potongan_kualitas, 0)) AS potongan_kualitas,
+       MAX(o.potongan_alasan) AS potongan_alasan,
+       COALESCE(MAX(o.payment_status), 'unpaid') AS payment_status,
+       MIN(o.created_at) AS created_at
+     FROM outgoing_stock o
+     GROUP BY o.customer_name, o.departure_date, o.account_name
+     ORDER BY o.departure_date DESC, o.customer_name ASC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching tagihan customer:', err);
+        return res.status(500).json({ error: 'Error mengambil data tagihan customer' });
+      }
+
+      const data = (rows || []).map(mapTagihanListRow).filter((row) => {
+        if (statusFilter === 'paid') {
+          return row.payment_status === 'paid';
+        }
+        if (statusFilter === 'unpaid') {
+          return row.payment_status !== 'paid';
+        }
+        return true;
+      });
+
+      res.json({ data });
+    }
+  );
+});
+
+router.get('/tagihan-customer/detail', (req, res) => {
+  const { customer_name, departure_date, account_name } = req.query;
+
+  if (!customer_name || !departure_date || !account_name) {
+    return res.status(400).json({ error: 'Customer, tanggal, dan akun diperlukan' });
+  }
+
+  db.all(
+    `SELECT o.*, u.username AS created_by_name
+     FROM outgoing_stock o
+     LEFT JOIN users u ON o.created_by = u.id
+     WHERE o.customer_name = ? AND o.departure_date = ? AND o.account_name = ?
+     ORDER BY o.created_at ASC`,
+    [customer_name, departure_date, account_name],
+    (err, items) => {
+      if (err) {
+        console.error('Error fetching tagihan customer detail:', err);
+        return res.status(500).json({ error: 'Error mengambil detail nota' });
+      }
+
+      if (!items || items.length === 0) {
+        return res.status(404).json({ error: 'Nota tidak ditemukan' });
+      }
+
+      const totalAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
+      const totalWeight = items.reduce((sum, i) => sum + (Number(i.weight) || 0), 0);
+      const totalQuantity = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+      const dpAwal = Number(items[0].dp_awal) || 0;
+      const sisaDp = Number(items[0].sisa_dp) || 0;
+      const paymentPaidAmount = Number(items[0].payment_paid_amount) || 0;
+      const potonganKualitas = Number(items[0].potongan_kualitas) || 0;
+      const potonganAlasan = items[0].potongan_alasan || '';
+      const paymentInfo = computeNotaPayment(
+        totalAmount,
+        dpAwal,
+        sisaDp,
+        paymentPaidAmount,
+        potonganKualitas
+      );
+
+      res.json({
+        nota: {
+          customer_name,
+          customer_address: items[0].customer_address || '',
+          departure_date,
+          account_name,
+          total_amount: totalAmount,
+          total_weight: totalWeight,
+          total_quantity: totalQuantity,
+          dp_awal: dpAwal,
+          sisa_dp: sisaDp,
+          dp_used: paymentInfo.dp_used,
+          potongan_kualitas: paymentInfo.potongan_kualitas,
+          potongan_alasan: potonganAlasan,
+          pendapatan_bersih: paymentInfo.pendapatan_bersih,
+          nominal_total: paymentInfo.nominal_total,
+          payment_paid_amount: paymentInfo.payment_paid_amount,
+          nominal: paymentInfo.nominal,
+          payment_status: paymentInfo.payment_status,
+          created_by_name: items[0].created_by_name,
+        },
+        items: items.map((i) => ({
+          id: i.id,
+          product_name: i.product_name,
+          weight: i.weight,
+          quantity: i.quantity,
+          sell_price: i.sell_price,
+          revenue_before_fee: i.revenue_before_fee,
+          revenue_after_fee: i.revenue_after_fee,
+          information: i.information,
+        })),
+      });
+    }
+  );
+});
+
+router.put('/tagihan-customer/lunas', (req, res) => {
+  const { customer_name, departure_date, account_name, amount, informasi_tambahan } = req.body;
+
+  if (!customer_name || !departure_date || !account_name) {
+    return res.status(400).json({ error: 'Customer, tanggal, dan akun diperlukan' });
+  }
+
+  fetchNotaTagihanSummary(customer_name, departure_date, account_name, (err, summary) => {
+    if (err) {
+      console.error('Error fetching nota for lunas:', err);
+      return res.status(500).json({ error: 'Error menandai lunas' });
+    }
+    if (!summary) {
+      return res.status(404).json({ error: 'Nota tidak ditemukan' });
+    }
+
+    if (summary.payment_status === 'paid') {
+      return res.status(400).json({ error: 'Tagihan sudah lunas' });
+    }
+
+    const gross = Number(summary.total_amount) || 0;
+    const dpUsed = Number(summary.dp_used) || 0;
+    const alreadyPaid = Number(summary.payment_paid_amount) || 0;
+
+    let payAmount = amount !== undefined && amount !== null && amount !== ''
+      ? Number(amount)
+      : Math.max(0, gross - dpUsed - alreadyPaid);
+
+    if (!Number.isFinite(payAmount) || payAmount <= 0) {
+      return res.status(400).json({ error: 'Nominal pembayaran harus lebih dari 0' });
+    }
+
+    const newTotalPaid = alreadyPaid + payAmount;
+    const tagihanSebelumPotongan = Math.max(0, gross - dpUsed);
+
+    if (newTotalPaid > tagihanSebelumPotongan) {
+      return res.status(400).json({
+        error: `Nominal melebihi tagihan (Rp ${tagihanSebelumPotongan.toLocaleString('id-ID')})`,
+      });
+    }
+
+    const potonganKualitas = Math.max(0, tagihanSebelumPotongan - newTotalPaid);
+    const infoText = informasi_tambahan ? String(informasi_tambahan).trim() : '';
+
+    if (potonganKualitas > 0 && !infoText) {
+      return res.status(400).json({
+        error: 'Informasi tambahan wajib diisi jika ada potongan kualitas',
+      });
+    }
+
+    const updatedInfo = computeNotaPayment(
+      gross,
+      Number(summary.dp_awal) || 0,
+      Number(summary.sisa_dp) || 0,
+      newTotalPaid,
+      potonganKualitas
+    );
+
+    db.run(
+      `UPDATE outgoing_stock
+       SET payment_status = 'paid',
+           payment_paid_amount = ?,
+           potongan_kualitas = ?,
+           potongan_alasan = ?
+       WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
+      [
+        newTotalPaid,
+        potonganKualitas,
+        potonganKualitas > 0 ? infoText : null,
+        customer_name,
+        departure_date,
+        account_name,
+      ],
+      function(updateErr) {
+        if (updateErr) {
+          console.error('Error marking tagihan lunas:', updateErr);
+          return res.status(500).json({ error: 'Error menandai lunas' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Nota tidak ditemukan' });
+        }
+
+        postTagihanCustomerPayment(
+          {
+            customer: customer_name,
+            date: departure_date,
+            accountName: account_name,
+            payAmount,
+            plantId: null,
+            createdBy: req.user.id,
+            moneyAccountId: req.body.account_id || null,
+          },
+          (mErr) => {
+            if (mErr) console.error('Error mutasi tagihan customer:', mErr.message);
+            res.json({
+              message: potonganKualitas > 0
+                ? 'Tagihan lunas dengan potongan kualitas otomatis (tercatat di mutasi)'
+                : 'Tagihan berhasil ditandai lunas (tercatat di mutasi)',
+              potongan_kualitas: potonganKualitas,
+              payment_paid_amount: newTotalPaid,
+              payment_status: updatedInfo.payment_status,
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.put('/tagihan-customer/bayar-sebagian', (req, res) => {
+  const { customer_name, departure_date, account_name, amount } = req.body;
+
+  if (!customer_name || !departure_date || !account_name) {
+    return res.status(400).json({ error: 'Customer, tanggal, dan akun diperlukan' });
+  }
+
+  const payAmount = Number(amount);
+  if (!Number.isFinite(payAmount) || payAmount <= 0) {
+    return res.status(400).json({ error: 'Nominal pembayaran harus lebih dari 0' });
+  }
+
+  fetchNotaTagihanSummary(customer_name, departure_date, account_name, (err, summary) => {
+    if (err) {
+      console.error('Error fetching nota for partial payment:', err);
+      return res.status(500).json({ error: 'Error memproses pembayaran sebagian' });
+    }
+    if (!summary) {
+      return res.status(404).json({ error: 'Nota tidak ditemukan' });
+    }
+
+    if (summary.payment_status === 'paid') {
+      return res.status(400).json({ error: 'Tagihan sudah lunas' });
+    }
+
+    if (payAmount > summary.nominal) {
+      return res.status(400).json({
+        error: `Nominal melebihi sisa tagihan (Rp ${summary.nominal.toLocaleString('id-ID')})`,
+      });
+    }
+
+    const newPaidAmount = summary.payment_paid_amount + payAmount;
+    const updatedInfo = computeNotaPayment(
+      Number(summary.total_amount) || 0,
+      Number(summary.dp_awal) || 0,
+      Number(summary.sisa_dp) || 0,
+      newPaidAmount,
+      summary.potongan_kualitas
+    );
+
+    const dbPaymentStatus = updatedInfo.payment_status === 'paid' ? 'paid' : 'unpaid';
+
+    db.run(
+      `UPDATE outgoing_stock
+       SET payment_paid_amount = ?,
+           payment_status = ?
+       WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
+      [newPaidAmount, dbPaymentStatus, customer_name, departure_date, account_name],
+      function(updateErr) {
+        if (updateErr) {
+          console.error('Error processing partial payment:', updateErr);
+          return res.status(500).json({ error: 'Error memproses pembayaran sebagian' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Nota tidak ditemukan' });
+        }
+
+        postTagihanCustomerPayment(
+          {
+            customer: customer_name,
+            date: departure_date,
+            accountName: account_name,
+            payAmount,
+            plantId: null,
+            createdBy: req.user.id,
+            moneyAccountId: req.body.account_id || null,
+          },
+          (mErr) => {
+            if (mErr) console.error('Error mutasi bayar sebagian customer:', mErr.message);
+            res.json({
+              message: updatedInfo.payment_status === 'paid'
+                ? 'Tagihan berhasil dilunasi (tercatat di mutasi)'
+                : 'Pembayaran sebagian berhasil dicatat (tercatat di mutasi)',
+              payment_status: updatedInfo.payment_status,
+              payment_paid_amount: updatedInfo.payment_paid_amount,
+              sisa_tagihan: updatedInfo.nominal,
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.put('/tagihan-customer/potongan-kualitas', (req, res) => {
+  const { customer_name, departure_date, account_name, potongan_kualitas, potongan_alasan } = req.body;
+
+  if (!customer_name || !departure_date || !account_name) {
+    return res.status(400).json({ error: 'Customer, tanggal, dan akun diperlukan' });
+  }
+
+  const potonganNum = potongan_kualitas !== undefined && potongan_kualitas !== null && potongan_kualitas !== ''
+    ? Number(potongan_kualitas)
+    : 0;
+
+  if (!Number.isFinite(potonganNum) || potonganNum < 0) {
+    return res.status(400).json({ error: 'Nominal potongan tidak valid' });
+  }
+
+  const alasanText = potongan_alasan ? String(potongan_alasan).trim() : '';
+  if (potonganNum > 0 && !alasanText) {
+    return res.status(400).json({ error: 'Alasan potongan wajib diisi' });
+  }
+
+  fetchNotaTagihanSummary(customer_name, departure_date, account_name, (err, summary) => {
+    if (err) {
+      console.error('Error fetching nota for potongan:', err);
+      return res.status(500).json({ error: 'Error menyimpan potongan kualitas' });
+    }
+    if (!summary) {
+      return res.status(404).json({ error: 'Nota tidak ditemukan' });
+    }
+
+    if (summary.payment_status === 'paid') {
+      return res.status(400).json({ error: 'Nota sudah lunas, potongan tidak dapat diubah' });
+    }
+
+    const gross = Number(summary.total_amount) || 0;
+    if (potonganNum > gross) {
+      return res.status(400).json({
+        error: `Potongan melebihi total pendapatan (Rp ${gross.toLocaleString('id-ID')})`,
+      });
+    }
+
+    const updatedInfo = computeNotaPayment(
+      gross,
+      Number(summary.dp_awal) || 0,
+      Number(summary.sisa_dp) || 0,
+      summary.payment_paid_amount,
+      potonganNum
+    );
+
+    const dbPaymentStatus = updatedInfo.payment_status === 'paid' ? 'paid' : 'unpaid';
+    const paidAmount = updatedInfo.payment_status === 'paid'
+      ? updatedInfo.nominal_total
+      : Math.min(summary.payment_paid_amount, updatedInfo.nominal_total);
+
+    db.run(
+      `UPDATE outgoing_stock
+       SET potongan_kualitas = ?,
+           potongan_alasan = ?,
+           payment_paid_amount = ?,
+           payment_status = ?
+       WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
+      [
+        potonganNum,
+        potonganNum > 0 ? alasanText : null,
+        paidAmount,
+        dbPaymentStatus,
+        customer_name,
+        departure_date,
+        account_name,
+      ],
+      function(updateErr) {
+        if (updateErr) {
+          console.error('Error saving potongan kualitas:', updateErr);
+          return res.status(500).json({ error: 'Error menyimpan potongan kualitas' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Nota tidak ditemukan' });
+        }
+
+        res.json({
+          message: potonganNum > 0
+            ? 'Potongan kualitas berhasil disimpan'
+            : 'Potongan kualitas berhasil dihapus',
+          potongan_kualitas: potonganNum,
+          potongan_alasan: potonganNum > 0 ? alasanText : '',
+          nominal_total: updatedInfo.nominal_total,
+          nominal: updatedInfo.nominal,
+          payment_status: updatedInfo.payment_status,
+        });
+      }
+    );
+  });
+});
+
+// =========================
+// Customer DP (Down Payment)
+// =========================
+
+router.get('/customer-dp', (req, res) => {
+  reconcileAllCustomerDpData((reconcileErr) => {
+    if (reconcileErr) {
+      console.error('Error reconciling customer DP:', reconcileErr);
+    }
+
+    db.all(
+      `SELECT cd.id, cd.customer_name, cd.amount, cd.payment_date, cd.notes,
+              COALESCE(cd.status, 'aktif') as status,
+              cd.created_at, cd.updated_at, u.username as created_by_name
+       FROM customer_dp cd
+       LEFT JOIN users u ON cd.created_by = u.id
+       ORDER BY cd.payment_date DESC, cd.created_at DESC`,
+      [],
+      (err, rows) => {
+        if (err) {
+          console.error('Error fetching customer DP:', err);
+          return res.status(500).json({ error: 'Error mengambil data DP customer' });
+        }
+
+        const creditMap = new Map();
+        (rows || []).forEach((row) => {
+          const current = creditMap.get(row.customer_name) || {
+            customer_name: row.customer_name,
+            total_credited: 0,
+            payment_count: 0
+          };
+          current.total_credited += Number(row.amount) || 0;
+          current.payment_count += 1;
+          creditMap.set(row.customer_name, current);
+        });
+
+        db.all(
+          `SELECT lp.customer_name,
+                  COALESCE(SUM(o.used), 0) as total_used,
+                  lp.latest_amount,
+                  lp.latest_payment_date
+           FROM (
+             SELECT customer_name,
+                    COALESCE(SUM(amount), 0) as latest_amount,
+                    MAX(payment_date) as latest_payment_date
+             FROM customer_dp
+             WHERE (customer_name, payment_date) IN (
+               SELECT customer_name, MAX(payment_date)
+               FROM customer_dp
+               GROUP BY customer_name
+             )
+             GROUP BY customer_name
+           ) lp
+           LEFT JOIN (
+             SELECT customer_name, departure_date,
+                    CASE
+                      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
+                      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
+                      WHEN MAX(COALESCE(dp_awal, 0)) > 0
+                        AND SUM(COALESCE(revenue_after_fee, 0)) > 0
+                      THEN MIN(
+                        MAX(COALESCE(dp_awal, 0)),
+                        SUM(COALESCE(revenue_after_fee, 0))
+                      )
+                      ELSE 0
+                    END as used
+             FROM outgoing_stock
+             GROUP BY customer_name, departure_date
+           ) o ON o.customer_name = lp.customer_name AND o.departure_date >= lp.latest_payment_date
+           GROUP BY lp.customer_name, lp.latest_amount, lp.latest_payment_date`,
+          [],
+          (usageErr, usageRows) => {
+            if (usageErr) {
+              console.error('Error fetching customer DP usage:', usageErr);
+              return res.status(500).json({ error: 'Error mengambil pemakaian DP customer' });
+            }
+
+            const usageMap = new Map();
+            (usageRows || []).forEach((row) => {
+              usageMap.set(row.customer_name, {
+                total_used: Number(row.total_used) || 0,
+                latest_amount: Number(row.latest_amount) || 0
+              });
+            });
+
+            const summary = Array.from(creditMap.values())
+              .map((item) => {
+                const usageInfo = usageMap.get(item.customer_name) || { total_used: 0, latest_amount: 0 };
+                const totalUsed = usageInfo.total_used;
+                const remaining = Math.max(0, usageInfo.latest_amount - totalUsed);
+                const status = usageInfo.latest_amount > 0 && remaining <= 0 ? 'lunas' : 'aktif';
+                return {
+                  customer_name: item.customer_name,
+                  total_credited: item.total_credited,
+                  latest_dp_amount: usageInfo.latest_amount,
+                  total_used: totalUsed,
+                  remaining,
+                  status,
+                  keterangan: status === 'lunas' ? 'Lunas' : 'Aktif',
+                  payment_count: item.payment_count
+                };
+              })
+              .sort((a, b) => a.customer_name.localeCompare(b.customer_name));
+
+            res.json({
+              data: rows || [],
+              summary
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.get('/customer-dp/total/:customer', (req, res) => {
+  const decodedCustomer = decodeURIComponent(req.params.customer);
+
+  reconcileCustomerDpRecords(decodedCustomer, (reconcileErr) => {
+    if (reconcileErr) {
+      console.error('Error reconciling customer DP:', reconcileErr);
+    }
+
+    getCustomerDpBalance(decodedCustomer, (err, balance) => {
+      if (err) {
+        console.error('Error fetching customer DP total:', err);
+        return res.status(500).json({ error: 'Error mengambil total DP customer' });
+      }
+      res.json({
+        total_dp: balance.remaining,
+        total_credited: balance.total_credited,
+        total_used: balance.total_used,
+        remaining: balance.remaining,
+        status: balance.status
+      });
+    });
+  });
+});
+
+router.post('/customer-dp', (req, res) => {
+  const { customer_name, amount, payment_date, notes } = req.body;
+
+  if (!customer_name || !String(customer_name).trim()) {
+    return res.status(400).json({ error: 'Nama customer wajib diisi' });
+  }
+  if (!payment_date) {
+    return res.status(400).json({ error: 'Tanggal DP wajib diisi' });
+  }
+
+  const amountNum = parseFloat(amount);
+  if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    return res.status(400).json({ error: 'Jumlah DP harus berupa angka lebih dari 0' });
+  }
+
+  db.run(
+    `INSERT INTO customer_dp (customer_name, amount, payment_date, notes, created_by)
+     VALUES (?, ?, ?, ?, ?)`,
+    [
+      String(customer_name).trim(),
+      amountNum,
+      payment_date,
+      notes ? String(notes).trim() : null,
+      req.user.id
+    ],
+    function(err) {
+      if (err) {
+        console.error('Error adding customer DP:', err);
+        return res.status(500).json({ error: 'Error menambah DP customer' });
+      }
+      res.json({ message: 'DP customer berhasil dicatat', id: this.lastID });
+    }
+  );
+});
+
+router.put('/customer-dp/:id', (req, res) => {
+  const { id } = req.params;
+  const { customer_name, amount, payment_date, notes } = req.body;
+
+  if (!customer_name || !String(customer_name).trim()) {
+    return res.status(400).json({ error: 'Nama customer wajib diisi' });
+  }
+  if (!payment_date) {
+    return res.status(400).json({ error: 'Tanggal DP wajib diisi' });
+  }
+
+  const amountNum = parseFloat(amount);
+  if (!Number.isFinite(amountNum) || amountNum <= 0) {
+    return res.status(400).json({ error: 'Jumlah DP harus berupa angka lebih dari 0' });
+  }
+
+  db.run(
+    `UPDATE customer_dp
+     SET customer_name = ?, amount = ?, payment_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ?`,
+    [
+      String(customer_name).trim(),
+      amountNum,
+      payment_date,
+      notes ? String(notes).trim() : null,
+      id
+    ],
+    function(err) {
+      if (err) {
+        console.error('Error updating customer DP:', err);
+        return res.status(500).json({ error: 'Error mengupdate DP customer' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Data tidak ditemukan' });
+      }
+      res.json({ message: 'DP customer berhasil diupdate' });
+    }
+  );
+});
+
+router.delete('/customer-dp/:id', (req, res) => {
+  const { id } = req.params;
+
+  db.run('DELETE FROM customer_dp WHERE id = ?', [id], function(err) {
+    if (err) {
+      console.error('Error deleting customer DP:', err);
+      return res.status(500).json({ error: 'Error menghapus DP customer' });
+    }
+    if (this.changes === 0) {
+      return res.status(404).json({ error: 'Data tidak ditemukan' });
+    }
+    res.json({ message: 'DP customer berhasil dihapus' });
+  });
+});
+
+module.exports = router;
+

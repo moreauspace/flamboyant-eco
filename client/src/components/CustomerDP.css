@@ -1,0 +1,125 @@
+.customer-dp-page {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.customer-dp-page h1 {
+  margin-bottom: 16px;
+}
+
+.customer-dp-form-card,
+.customer-dp-table-card,
+.customer-dp-summary-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.customer-dp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.form-group input,
+.form-group textarea,
+.form-group select {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 14px;
+}
+
+.customer-dp-form-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.btn-save,
+.btn-cancel,
+.btn-edit,
+.btn-delete {
+  border: none;
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  color: #fff;
+}
+
+.btn-save,
+.btn-edit {
+  background: #3b82f6;
+}
+
+.btn-cancel {
+  background: #6b7280;
+}
+
+.btn-delete {
+  background: #ef4444;
+  margin-left: 8px;
+}
+
+.customer-dp-summary-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.customer-dp-summary-card th,
+.customer-dp-summary-card td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 10px;
+  text-align: left;
+}
+
+.customer-dp-summary-card th {
+  background: #0ea5e9;
+  color: #fff;
+}
+
+.customer-dp-table-card .table-wrapper {
+  overflow-x: auto;
+}
+
+.customer-dp-table-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.customer-dp-table-card th,
+.customer-dp-table-card td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 10px;
+  text-align: left;
+}
+
+.customer-dp-table-card th {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.customer-dp-table-card .empty-state,
+.customer-dp-summary-card .empty-state {
+  text-align: center;
+  color: #6b7280;
+}
+
+.amount-cell {
+  font-weight: 600;
+  color: #047857;
+}
+
+.status-lunas {
+  font-weight: 700;
+  color: #16a34a;
+}

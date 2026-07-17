@@ -1,0 +1,2124 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  buildCalendarDateStr,
+  formatDateDisplayId,
+  getInitialCalendarDate,
+  getJakartaToday,
+} from '../utils/dateUtils';
+import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
+import { buildSuratJalanHtml } from '../utils/suratJalanHtml';
+import './OutgoingStockCalendar.css';
+
+interface OutgoingStockItem {
+  id: number;
+  customer_name: string;
+  customer_address?: string;
+  departure_date: string;
+  account_name: string;
+  nama_sopir?: string;
+  jenis_kendaraan?: string;
+  plat_nomor?: string;
+  product_name: string;
+  weight: number;
+  speleng?: number;
+  quantity: number;
+  buy_price: number;
+  sell_price: number;
+  revenue_before_fee: number;
+  revenue_after_fee: number;
+  payment_status: 'paid' | 'unpaid';
+  information: string;
+  dp_awal?: number;
+  sisa_dp?: number;
+  potongan_kualitas?: number;
+  potongan_alasan?: string;
+  created_by_name: string;
+}
+
+interface CustomerGroup {
+  customer_name: string;
+  account_name: string;
+  items: OutgoingStockItem[];
+  total_weight: number;
+  total_quantity: number;
+  total_revenue: number;
+}
+
+interface CustomerMaster {
+  id: number;
+  customer_name: string;
+  address?: string | null;
+}
+
+interface PaymentAccountMaster {
+  id: number;
+  account_name: string;
+  bank_name: string;
+  account_number: string;
+}
+
+const GOODS_LIST = [
+  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
+  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
+  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
+  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
+  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
+  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
+  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
+  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
+  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
+];
+
+const getTonaseForDocument = (
+  weight: number | string | undefined,
+  speleng: number | string | undefined = 0
+) => (parseFloat(String(weight ?? 0)) || 0) + (parseFloat(String(speleng ?? 0)) || 0);
+
+const formatIntegerRupiahInput = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  const trimmed = digits.replace(/^0+(?=\d)/, '');
+  const core = trimmed || '0';
+  return core.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+const parseMoneyDisplayToNumber = (value: string): number => {
+  const digits = value.replace(/\D/g, '');
+  if (!digits) return 0;
+  const n = Number(digits);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const computeDpUsedFromNota = (dpAwal: number, sisaDp: number, totalGross: number) => {
+  if (dpAwal <= 0) return 0;
+  if (sisaDp >= 0 && sisaDp < dpAwal) {
+    return dpAwal - sisaDp;
+  }
+  if (totalGross <= 0) return 0;
+  return Math.min(dpAwal, totalGross);
+};
+
+const computeSisaDpFromNota = (dpAwal: number, totalGross: number) => {
+  if (dpAwal <= 0) return 0;
+  if (totalGross <= 0) return dpAwal;
+  return Math.max(0, dpAwal - Math.min(dpAwal, totalGross));
+};
+
+const getRevenueAfterDp = (revenueBefore: number, totalGross: number, dpUsed: number) => {
+  if (revenueBefore <= 0 || totalGross <= 0 || dpUsed <= 0) return revenueBefore;
+  return revenueBefore - (revenueBefore / totalGross) * dpUsed;
+};
+
+const getNotaDpFromItems = (
+  items: Array<{ dp_awal?: number; sisa_dp?: number; revenue_before_fee?: number }>
+) => {
+  const dpAwal = items.reduce((max, item) => Math.max(max, Number(item.dp_awal) || 0), 0);
+  const sisaDp = items.reduce((max, item) => Math.max(max, Number(item.sisa_dp) || 0), 0);
+  const totalGross = items.reduce((sum, item) => sum + (Number(item.revenue_before_fee) || 0), 0);
+  const dpUsed = computeDpUsedFromNota(dpAwal, sisaDp, totalGross);
+  return {
+    dpAwal,
+    sisaDp,
+    totalGross,
+    dpUsed,
+    finalPayment: totalGross - dpUsed
+  };
+};
+
+const buildNotaPenjualanHtml = (params: {
+  notaNo: string;
+  customerName: string;
+  customerAddress: string;
+  accountName: string;
+  tanggalDisplay: string;
+  items: Array<{
+    product_name?: string;
+    quantity?: number;
+    weight?: number;
+    speleng?: number;
+    sell_price?: number;
+    revenue_before_fee?: number;
+  }>;
+  dpAwal?: number;
+  sisaDp?: number;
+  potonganKualitas?: number;
+}) => {
+  const { notaNo, customerName, customerAddress, accountName, tanggalDisplay, items } = params;
+  const notaDp = getNotaDpFromItems(
+    items.map((item) => ({
+      dp_awal: params.dpAwal,
+      sisa_dp: params.sisaDp,
+      revenue_before_fee: item.revenue_before_fee ?? (item.weight || 0) * (item.sell_price || 0)
+    }))
+  );
+  const potongan = Math.max(0, Number(params.potonganKualitas) || 0);
+  const afterPotongan = Math.max(0, notaDp.totalGross - potongan);
+  const finalPayment = Math.max(0, afterPotongan - notaDp.dpUsed);
+
+  const totalKarung = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+  const totalBerat = items.reduce(
+    (sum, item) => sum + getTonaseForDocument(item.weight, item.speleng),
+    0
+  );
+  const totalJumlah = items.reduce(
+    (sum, item) => sum + (Number(item.revenue_before_fee) || (item.weight || 0) * (item.sell_price || 0)),
+    0
+  );
+
+  const rowsHtml = items.map((item, idx) => {
+    const berat = getTonaseForDocument(item.weight, item.speleng);
+    const harga = item.sell_price || 0;
+    const jumlah = Number(item.revenue_before_fee) || (item.weight || 0) * harga;
+    return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${item.product_name || '-'}</td>
+        <td>${item.quantity || 0}</td>
+        <td>${berat.toLocaleString('id-ID')}</td>
+        <td>Rp ${harga.toLocaleString('id-ID')}</td>
+        <td>Rp ${jumlah.toLocaleString('id-ID')}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const adjustmentRowsHtml = `
+    ${potongan > 0 ? `
+    <tr class="summary">
+      <td colspan="5">Potongan Kualitas</td>
+      <td>Rp ${potongan.toLocaleString('id-ID')}</td>
+    </tr>
+    ` : ''}
+    ${notaDp.dpUsed > 0 ? `
+    <tr class="summary">
+      <td colspan="5">DP Customer (dipakai)</td>
+      <td>Rp ${notaDp.dpUsed.toLocaleString('id-ID')}</td>
+    </tr>
+    ` : ''}
+    ${(potongan > 0 || notaDp.dpUsed > 0) ? `
+    <tr class="summary">
+      <td colspan="5"><strong>Total Dibayar Customer</strong></td>
+      <td><strong>Rp ${finalPayment.toLocaleString('id-ID')}</strong></td>
+    </tr>
+    ` : ''}
+  `;
+
+  return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>Nota Penjualan</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        .header { text-align: center; margin-bottom: 20px; }
+        .header h1 { font-size: 24px; font-weight: bold; margin: 0; }
+        .header .no-nota { font-size: 14px; margin-top: 5px; }
+        .recipient { text-align: right; margin-bottom: 20px; }
+        .date { text-align: right; margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+        table th { background-color: #3b82f6; color: white; padding: 10px; text-align: left; }
+        table td { padding: 8px; border: 1px solid #ddd; }
+        .summary { font-weight: bold; background-color: #f0f0f0; }
+        .footer { margin-top: 30px; display: flex; justify-content: space-between; }
+        .footer-left { width: 40%; }
+        .footer-right { width: 40%; text-align: right; }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <h1>NOTA PENJUALAN</h1>
+        <div class="no-nota">No.${notaNo}</div>
+      </div>
+      <div class="recipient">
+        <strong>Kepada Yth.</strong><br>
+        ${customerName}<br>
+        ${customerAddress || '-'}
+      </div>
+      <div class="date">${tanggalDisplay}</div>
+      <table>
+        <thead>
+          <tr>
+            <th>No</th>
+            <th>Nama Barang</th>
+            <th>Jumlah Karung</th>
+            <th>Total Berat</th>
+            <th>Harga Jual</th>
+            <th>Jumlah</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="summary">
+            <td colspan="2">Jumlah</td>
+            <td>${totalKarung.toLocaleString('id-ID')}</td>
+            <td>${totalBerat.toLocaleString('id-ID')}</td>
+            <td></td>
+            <td>Rp ${totalJumlah.toLocaleString('id-ID')}</td>
+          </tr>
+          ${adjustmentRowsHtml}
+        </tbody>
+      </table>
+      <div class="footer">
+        <div class="footer-left">
+          <strong>Yang Menerima</strong><br><br><br>
+          (_________________)
+        </div>
+        <div class="footer-right">
+          <strong>Hormat kami</strong><br><br><br>
+          (${accountName || '_________________'})
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+};
+
+const emptyFormItem = () => ({
+  product_name: '',
+  supplier_code: '',
+  selected_supplier_codes: [] as string[],
+  code_allocations: {} as Record<string, { take_weight: string; take_karung: string; buy_price: string; cut_done: boolean }>,
+  arrival_date: '',
+  weight: '',
+  speleng: '',
+  quantity: '',
+  jumlah_karung: '',
+  buy_price: '',
+  sell_price: '',
+  revenue_before_fee: '',
+  revenue_after_fee: '',
+  payment_status: 'unpaid' as 'paid' | 'unpaid',
+  information: '',
+  stock_cut: false
+});
+
+const OutgoingStockCalendar: React.FC = () => {
+  const { t } = useLanguage();
+  const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [customers, setCustomers] = useState<CustomerGroup[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
+  const [customerItems, setCustomerItems] = useState<OutgoingStockItem[]>([]);
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [datesWithData, setDatesWithData] = useState<Set<string>>(new Set());
+  const [editingItem, setEditingItem] = useState<OutgoingStockItem | null>(null);
+  const [editFormData, setEditFormData] = useState({
+    product_name: '',
+    weight: '',
+    quantity: '',
+    buy_price: '',
+    sell_price: '',
+    revenue_before_fee: '',
+    revenue_after_fee: '',
+    payment_status: 'unpaid' as 'paid' | 'unpaid',
+    information: ''
+  });
+  const [stockOptions, setStockOptions] = useState<{ [key: number]: any[] }>({});
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [openSupplierDropdown, setOpenSupplierDropdown] = useState<number | null>(null);
+  const [supplierSearchByRow, setSupplierSearchByRow] = useState<{ [key: number]: string }>({});
+  const [suratJalanData, setSuratJalanData] = useState({
+    nama_sopir: '',
+    jenis_kendaraan: '',
+    plat_nomor: ''
+  });
+  const [masterCustomers, setMasterCustomers] = useState<CustomerMaster[]>([]);
+  const [masterPaymentAccounts, setMasterPaymentAccounts] = useState<PaymentAccountMaster[]>([]);
+
+  // Form state for new input
+  const [formData, setFormData] = useState({
+    customer_name: '',
+    customer_address: '',
+    departure_date: '',
+    account_name: '',
+    dp_awal: '',
+    sisa_dp: '',
+    items: [emptyFormItem()]
+  });
+
+  useEffect(() => {
+    fetchDatesWithData();
+    fetchMasterData();
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    if (selectedDate) {
+      fetchCustomersByDate(selectedDate);
+    }
+  }, [selectedDate]);
+
+  useEffect(() => {
+    if (selectedDate && selectedCustomer) {
+      fetchCustomerItems(selectedDate, selectedCustomer);
+    }
+  }, [selectedDate, selectedCustomer]);
+
+  useEffect(() => {
+    if (showNewForm || editingItem) {
+      fetchMasterData();
+    }
+  }, [showNewForm, editingItem]);
+
+  const fetchDatesWithData = async () => {
+    try {
+      const response = await axios.get('/api/sales/outgoing-stock');
+      const dates = new Set<string>();
+      response.data.data.forEach((item: OutgoingStockItem) => {
+        dates.add(item.departure_date);
+      });
+      setDatesWithData(dates);
+    } catch (error) {
+      console.error('Error fetching dates:', error);
+    }
+  };
+
+  const fetchMasterData = async () => {
+    try {
+      const [customersRes, accountsRes] = await Promise.all([
+        axios.get('/api/sales/customers'),
+        axios.get('/api/sales/payment-accounts')
+      ]);
+      setMasterCustomers(customersRes.data.data || []);
+      setMasterPaymentAccounts(accountsRes.data.data || []);
+    } catch (error) {
+      console.error('Error fetching master data:', error);
+    }
+  };
+
+  const handleCustomerSelect = async (customerName: string) => {
+    const selected = masterCustomers.find((c) => c.customer_name === customerName);
+
+    let dpAwal = '';
+    let sisaDp = '';
+    if (!editingItem && customerName) {
+      try {
+        const response = await axios.get(
+          `/api/sales/customer-dp/total/${encodeURIComponent(customerName)}`
+        );
+        const totalDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
+        if (totalDp > 0) {
+          const formatted = formatIntegerRupiahInput(String(Math.round(totalDp)));
+          dpAwal = formatted;
+          sisaDp = formatted;
+        }
+      } catch (error) {
+        console.error('Error fetching customer DP total:', error);
+      }
+    }
+
+    setFormData({
+      ...formData,
+      customer_name: customerName,
+      customer_address: selected?.address || '',
+      dp_awal: editingItem ? formData.dp_awal : dpAwal,
+      sisa_dp: editingItem ? formData.sisa_dp : sisaDp
+    });
+  };
+
+  const calculateTotalAmount = () => {
+    return formData.items.reduce((sum, item) => {
+      if (!item.product_name) return sum;
+      return sum + (parseFloat(item.revenue_after_fee) || 0);
+    }, 0);
+  };
+
+  const computeAutoSisaDpNumber = () => {
+    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
+    const totalAmount = calculateTotalAmount();
+    return computeSisaDpFromNota(dpAwal, totalAmount);
+  };
+
+  const calculateFinalPayment = () => {
+    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
+    const totalAmount = calculateTotalAmount();
+    const dpUsed = computeDpUsedFromNota(dpAwal, computeAutoSisaDpNumber(), totalAmount);
+    return totalAmount - dpUsed;
+  };
+
+  const applyDpToItemsForSave = (
+    items: typeof formData.items,
+    dpAwal: number,
+    sisaDp: number
+  ) => {
+    const grossItems = items.filter((item) => item.product_name && item.product_name.trim() !== '');
+    const totalGross = grossItems.reduce(
+      (sum, item) => sum + (parseFloat(item.revenue_before_fee) || 0),
+      0
+    );
+    const dpUsed = computeDpUsedFromNota(dpAwal, sisaDp, totalGross);
+
+    return items.map((item) => {
+      if (!item.product_name || !item.product_name.trim()) return item;
+      const before = parseFloat(item.revenue_before_fee) || 0;
+      const after = getRevenueAfterDp(before, totalGross, dpUsed);
+      return {
+        ...item,
+        revenue_before_fee: before.toString(),
+        revenue_after_fee: after.toString()
+      };
+    });
+  };
+
+  const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
+    setFormData({ ...formData, [field]: formatIntegerRupiahInput(raw) });
+  };
+
+  const fetchCustomersByDate = async (date: string) => {
+    setLoading(true);
+    try {
+      const response = await axios.get(`/api/sales/outgoing-stock/by-date/${date}`);
+      setCustomers(response.data.data || []);
+      setSelectedCustomer(null);
+      setCustomerItems([]);
+    } catch (error) {
+      console.error('Error fetching customers:', error);
+      setCustomers([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchCustomerItems = async (date: string, customer: string) => {
+    setLoading(true);
+    try {
+      const response = await axios.get(`/api/sales/outgoing-stock/by-date-customer/${date}/${encodeURIComponent(customer)}`);
+      setCustomerItems(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching customer items:', error);
+      setCustomerItems([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDateClick = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    setSelectedCustomer(null);
+    setCustomerItems([]);
+  };
+
+  const handleCustomerClick = (customer: string) => {
+    setSelectedCustomer(customer);
+  };
+
+  const handleBackToCalendar = () => {
+    setSelectedDate(null);
+    setSelectedCustomer(null);
+    setCustomerItems([]);
+    setCustomers([]);
+  };
+
+  const handleBackToCustomers = () => {
+    setSelectedCustomer(null);
+    setCustomerItems([]);
+  };
+
+  const handleAddRow = () => {
+    const newIndex = formData.items.length;
+    setFormData({
+      ...formData,
+      items: [...formData.items, emptyFormItem()]
+    });
+    setStockOptions({ ...stockOptions, [newIndex]: [] });
+  };
+
+  const handleRemoveRow = (index: number) => {
+    const newItems = formData.items.filter((_, i) => i !== index);
+    setFormData({ ...formData, items: newItems });
+    if (openSupplierDropdown === index) {
+      setOpenSupplierDropdown(null);
+    }
+  };
+
+  const roundUpToNearestHundred = (value: number) => {
+    if (value <= 0) return 0;
+    return Math.ceil(value / 100) * 100;
+  };
+
+  const recalculateRowFromAllocations = (item: typeof formData.items[0], options: any[] = []) => {
+    const codes = item.selected_supplier_codes || [];
+    let totalWeight = 0;
+    let totalKarung = 0;
+    let totalPrice = 0;
+    let allCut = codes.length > 0;
+
+    codes.forEach((code) => {
+      const alloc = item.code_allocations?.[code];
+      if (!alloc) {
+        allCut = false;
+        return;
+      }
+      if (!alloc.cut_done) {
+        allCut = false;
+      }
+
+      const weight = parseFloat(alloc.take_weight) || 0;
+      const karung = parseInt(alloc.take_karung, 10) || 0;
+      const stock = options.find((opt: any) => opt.supplier_code === code);
+      const buyPrice = parseFloat(alloc.buy_price) || parseFloat(stock?.buy_price) || 0;
+
+      totalWeight += weight;
+      totalKarung += karung;
+      if (weight > 0 && buyPrice > 0) {
+        totalPrice += weight * buyPrice;
+      }
+    });
+
+    const sellPrice = parseFloat(item.sell_price) || 0;
+    const avgBuyPrice = totalWeight > 0 && totalPrice > 0
+      ? roundUpToNearestHundred(totalPrice / totalWeight)
+      : 0;
+    const revenue = totalWeight * sellPrice;
+
+    return {
+      ...item,
+      weight: totalWeight > 0 ? totalWeight.toString() : '',
+      quantity: totalKarung > 0 ? totalKarung.toString() : '',
+      jumlah_karung: totalKarung > 0 ? totalKarung.toString() : '',
+      buy_price: avgBuyPrice > 0 ? avgBuyPrice.toString() : '',
+      revenue_before_fee: revenue.toString(),
+      revenue_after_fee: revenue.toString(),
+      stock_cut: allCut
+    };
+  };
+
+  const applySelectedSupplierCodes = (index: number, selectedCodes: string[]) => {
+    const options = stockOptions[index] || [];
+    const newItems = [...formData.items];
+    const currentItem = newItems[index];
+    const newAllocations = { ...(currentItem.code_allocations || {}) };
+
+    Object.keys(newAllocations).forEach((code) => {
+      if (!selectedCodes.includes(code)) {
+        delete newAllocations[code];
+      }
+    });
+
+    selectedCodes.forEach((code) => {
+      if (!newAllocations[code]) {
+        const stock = options.find((opt: any) => opt.supplier_code === code);
+        newAllocations[code] = {
+          take_weight: stock?.weight != null ? String(stock.weight) : '',
+          take_karung: stock?.jumlah_karung != null ? String(stock.jumlah_karung) : '',
+          buy_price: stock?.buy_price != null ? String(stock.buy_price) : '',
+          cut_done: false
+        };
+      }
+    });
+
+    newItems[index] = recalculateRowFromAllocations({
+      ...currentItem,
+      selected_supplier_codes: selectedCodes,
+      supplier_code: selectedCodes.join(','),
+      code_allocations: newAllocations,
+      arrival_date: selectedCodes.length === 1
+        ? (options.find((opt: any) => opt.supplier_code === selectedCodes[0])?.arrival_date || '')
+        : ''
+    }, options);
+
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const formatDateDisplay = (dateStr: string) => {
+    if (!dateStr) return '';
+    const [year, month, day] = dateStr.split('-');
+    if (!year || !month || !day) return dateStr;
+    const monthNames = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+    ];
+    const monthIdx = Math.max(0, Math.min(11, parseInt(month, 10) - 1));
+    return `${parseInt(day, 10)} ${monthNames[monthIdx]} ${year}`;
+  };
+
+  const formatSuratJalanNumber = (dateStr: string, noteNumber: number) => {
+    if (!dateStr) return `-`;
+    const [year, month, day] = dateStr.split('-');
+    return `${day}${month}${year}-${noteNumber}`;
+  };
+
+  const getPreviewNoteNumber = (dateStr: string) => {
+    const key = `sales-note-count-${dateStr}`;
+    const current = parseInt(localStorage.getItem(key) || '0', 10);
+    return current + 1;
+  };
+
+  const incrementSavedNoteNumber = (dateStr: string) => {
+    const key = `sales-note-count-${dateStr}`;
+    const current = parseInt(localStorage.getItem(key) || '0', 10);
+    localStorage.setItem(key, String(current + 1));
+  };
+
+  const handlePrintSuratJalan = async () => {
+    if (!formData.departure_date) {
+      setToast({ message: 'Tanggal keberangkatan wajib diisi sebelum print', type: 'error' });
+      return;
+    }
+    if (!formData.customer_name.trim()) {
+      setToast({ message: 'Nama customer wajib diisi sebelum print', type: 'error' });
+      return;
+    }
+
+    const printableItems = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
+    if (printableItems.length === 0) {
+      setToast({ message: 'Tambahkan minimal 1 barang sebelum print', type: 'error' });
+      return;
+    }
+
+    const noteNumber = getPreviewNoteNumber(formData.departure_date);
+    const suratJalanNo = formatSuratJalanNumber(formData.departure_date, noteNumber);
+    const tanggalDisplay = formatDateDisplay(formData.departure_date);
+
+    const suratJalanHtml = buildSuratJalanHtml({
+      suratJalanNo,
+      tanggalDisplay,
+      customerName: formData.customer_name,
+      customerAddress: formData.customer_address,
+      accountName: formData.account_name,
+      jenisKendaraan: suratJalanData.jenis_kendaraan,
+      platNomor: suratJalanData.plat_nomor,
+      copiesPerPage: 1,
+      items: printableItems.map((item) => ({
+        product_name: item.product_name,
+        quantity: item.quantity,
+        weight: item.weight,
+        speleng: item.speleng,
+        information: item.information,
+      })),
+    });
+
+    try {
+      await printHtmlDocument(suratJalanHtml);
+    } catch (error: any) {
+      setToast({
+        message: error?.message || 'Gagal mencetak surat jalan',
+        type: 'error',
+      });
+    }
+  };
+
+  const handlePrintNotaPenjualan = async () => {
+    if (!formData.departure_date) {
+      setToast({ message: 'Tanggal keberangkatan wajib diisi sebelum print', type: 'error' });
+      return;
+    }
+    if (!formData.customer_name.trim()) {
+      setToast({ message: 'Nama customer wajib diisi sebelum print', type: 'error' });
+      return;
+    }
+
+    const printableItems = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
+    if (printableItems.length === 0) {
+      setToast({ message: 'Tambahkan minimal 1 barang sebelum print', type: 'error' });
+      return;
+    }
+
+    const noteNumber = getPreviewNoteNumber(formData.departure_date);
+    const notaNo = formatSuratJalanNumber(formData.departure_date, noteNumber);
+    const tanggalDisplay = formatDateDisplay(formData.departure_date);
+    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
+    const sisaDp = computeAutoSisaDpNumber();
+
+    const notaPenjualanHtml = buildNotaPenjualanHtml({
+      notaNo,
+      customerName: formData.customer_name,
+      customerAddress: formData.customer_address,
+      accountName: formData.account_name,
+      tanggalDisplay,
+      items: printableItems.map((item) => ({
+        product_name: item.product_name,
+        quantity: parseFloat(item.quantity) || 0,
+        weight: parseFloat(item.weight) || 0,
+        speleng: parseFloat(item.speleng) || 0,
+        sell_price: parseFloat(item.sell_price) || 0,
+        revenue_before_fee: parseFloat(item.revenue_before_fee) || 0
+      })),
+      dpAwal,
+      sisaDp
+    });
+
+    try {
+      await exportHtmlAsImage(
+        notaPenjualanHtml,
+        `nota-penjualan-${formData.departure_date}-${formData.customer_name}`
+      );
+    } catch {
+      setToast({ message: 'Gagal menyimpan nota penjualan sebagai gambar', type: 'error' });
+    }
+  };
+
+  const handlePrintSuratJalanFromCustomer = async (customer: CustomerGroup, orderNumber: number) => {
+    const date = selectedDate || getJakartaToday();
+    const tanggalDisplay = formatDateDisplay(date);
+    const suratJalanNo = formatSuratJalanNumber(date, orderNumber);
+    const items = customer.items || [];
+    if (items.length === 0) return;
+
+    const firstItem = items[0];
+    const suratJalanHtml = buildSuratJalanHtml({
+      suratJalanNo,
+      tanggalDisplay,
+      customerName: customer.customer_name,
+      customerAddress: firstItem.customer_address || '',
+      accountName: customer.account_name,
+      jenisKendaraan: firstItem.jenis_kendaraan,
+      platNomor: firstItem.plat_nomor,
+      copiesPerPage: 1,
+      items: items.map((item) => ({
+        product_name: item.product_name,
+        quantity: item.quantity,
+        weight: item.weight,
+        speleng: item.speleng,
+        information: item.information,
+      })),
+    });
+
+    try {
+      await printHtmlDocument(suratJalanHtml);
+    } catch (error: any) {
+      setToast({
+        message: error?.message || 'Gagal mencetak surat jalan',
+        type: 'error',
+      });
+    }
+  };
+
+  const handlePrintNotaPenjualanFromCustomer = async (customer: CustomerGroup, orderNumber: number) => {
+    const date = selectedDate || getJakartaToday();
+    const tanggalDisplay = formatDateDisplay(date);
+    const notaNo = formatSuratJalanNumber(date, orderNumber);
+    const items = customer.items || [];
+    if (items.length === 0) return;
+
+    const firstItem = items[0];
+    const notaDp = getNotaDpFromItems(items);
+    const potonganKualitas = items.reduce((max, item) => Math.max(max, Number(item.potongan_kualitas) || 0), 0);
+
+    const notaPenjualanHtml = buildNotaPenjualanHtml({
+      notaNo,
+      customerName: customer.customer_name,
+      customerAddress: firstItem.customer_address || '',
+      accountName: customer.account_name,
+      tanggalDisplay,
+      items: items.map((item) => ({
+        product_name: item.product_name,
+        quantity: item.quantity,
+        weight: item.weight,
+        speleng: item.speleng,
+        sell_price: item.sell_price,
+        revenue_before_fee: item.revenue_before_fee
+      })),
+      dpAwal: notaDp.dpAwal,
+      sisaDp: notaDp.sisaDp,
+      potonganKualitas
+    });
+
+    try {
+      await exportHtmlAsImage(
+        notaPenjualanHtml,
+        `nota-penjualan-${date}-${customer.customer_name}`
+      );
+    } catch {
+      setToast({ message: 'Gagal menyimpan nota penjualan sebagai gambar', type: 'error' });
+    }
+  };
+
+  const fetchStockInfo = async (productName: string, index: number) => {
+    if (!productName) {
+      // Clear stock options if product is cleared
+      setStockOptions({ ...stockOptions, [index]: [] });
+      return;
+    }
+    
+    try {
+      console.log('Fetching stock info for:', productName);
+      const response = await axios.get(`/api/sales/stock-info/${encodeURIComponent(productName)}`);
+      const stockInfo = response.data.data;
+      
+      console.log('Stock info response:', stockInfo);
+      
+      // Store all stock options for this product
+      setStockOptions({ ...stockOptions, [index]: stockInfo || [] });
+      
+      if (stockInfo && stockInfo.length > 0) {
+        const newItems = [...formData.items];
+        newItems[index] = {
+          ...newItems[index],
+          product_name: productName,
+          supplier_code: '',
+          selected_supplier_codes: [],
+          code_allocations: {},
+          arrival_date: '',
+          weight: '',
+          speleng: '',
+          jumlah_karung: '',
+          quantity: '',
+          buy_price: '',
+          revenue_before_fee: '0',
+          revenue_after_fee: '0',
+          stock_cut: false
+        };
+        console.log('Updated item:', newItems[index]);
+        setFormData({ ...formData, items: newItems });
+      } else {
+        console.warn('No stock info found for:', productName);
+        // If no stock info found, just update the product name and clear other fields
+        const newItems = [...formData.items];
+        newItems[index] = { 
+          ...newItems[index], 
+          product_name: productName,
+          supplier_code: '',
+          selected_supplier_codes: [],
+          code_allocations: {},
+          arrival_date: '',
+          weight: '',
+          speleng: '',
+          jumlah_karung: '',
+          quantity: '',
+          buy_price: '',
+          revenue_before_fee: '0',
+          revenue_after_fee: '0',
+          stock_cut: false
+        };
+        setFormData({ ...formData, items: newItems });
+      }
+    } catch (error: any) {
+      console.error('Error fetching stock info:', error);
+      console.error('Error details:', error.response?.data);
+      // Still update the product name even if fetch fails
+      const newItems = [...formData.items];
+      newItems[index] = { 
+        ...newItems[index], 
+        product_name: productName,
+        supplier_code: '',
+        selected_supplier_codes: [],
+        code_allocations: {},
+        arrival_date: '',
+        weight: '',
+        speleng: '',
+        jumlah_karung: '',
+        quantity: '',
+        buy_price: '',
+        revenue_before_fee: '0',
+        revenue_after_fee: '0',
+        stock_cut: false
+      };
+      setFormData({ ...formData, items: newItems });
+      setStockOptions({ ...stockOptions, [index]: [] });
+    }
+  };
+
+  const fetchStockInfoByCode = async (supplierCode: string, index: number) => {
+    if (!supplierCode || supplierCode.trim() === '') return;
+    
+    try {
+      console.log('Fetching stock info by supplier code:', supplierCode);
+      const response = await axios.get(`/api/sales/stock-info-by-code/${encodeURIComponent(supplierCode)}`);
+      const stockInfo = response.data.data;
+      
+      console.log('Stock info by code response:', stockInfo);
+      
+      if (stockInfo && stockInfo.length > 0) {
+        // Use the most recent stock entry
+        const latestStock = stockInfo[0];
+        const newItems = [...formData.items];
+        newItems[index] = recalculateRowFromAllocations({
+          ...newItems[index],
+          supplier_code: supplierCode,
+          selected_supplier_codes: [supplierCode],
+          product_name: latestStock.goods_name || newItems[index].product_name,
+          arrival_date: latestStock.arrival_date || '',
+          code_allocations: {
+            [supplierCode]: {
+              take_weight: latestStock.weight?.toString() || '',
+              take_karung: latestStock.jumlah_karung?.toString() || '0',
+              buy_price: latestStock.buy_price?.toString() || '',
+              cut_done: false
+            }
+          }
+        }, stockInfo);
+        console.log('Updated item by supplier code:', newItems[index]);
+        setFormData({ ...formData, items: newItems });
+      }
+    } catch (error: any) {
+      console.error('Error fetching stock info by code:', error);
+      console.error('Error details:', error.response?.data);
+    }
+  };
+
+  const getStockRowLimits = (rowIndex: number, supplierCode: string) => {
+    const stock = (stockOptions[rowIndex] || []).find(
+      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+    );
+    return {
+      maxWeight: parseFloat(stock?.weight) || 0,
+      maxKarung: parseInt(stock?.jumlah_karung, 10) || 0
+    };
+  };
+
+  const clampTakeValue = (
+    field: 'take_weight' | 'take_karung',
+    value: string,
+    maxWeight: number,
+    maxKarung: number
+  ): string => {
+    if (value === '' || value === '-') return value;
+
+    if (field === 'take_weight') {
+      const num = parseFloat(value);
+      if (isNaN(num)) return value;
+      if (num < 0) return '0';
+      if (maxWeight > 0 && num > maxWeight) return String(maxWeight);
+      return value;
+    }
+
+    const num = parseInt(value, 10);
+    if (isNaN(num)) return value;
+    if (num < 0) return '0';
+    if (maxKarung > 0 && num > maxKarung) return String(maxKarung);
+    return value;
+  };
+
+  const handleSupplierCodeToggle = (index: number, supplierCode: string, checked: boolean) => {
+    const currentCodes = formData.items[index].selected_supplier_codes || [];
+    const updatedCodes = checked
+      ? [...currentCodes, supplierCode]
+      : currentCodes.filter((code: string) => code !== supplierCode);
+    applySelectedSupplierCodes(index, updatedCodes);
+  };
+
+  const handlePotongStokCode = async (rowIndex: number, supplierCode: string) => {
+    const item = formData.items[rowIndex];
+    if (!item.product_name) {
+      setToast({ message: 'Pilih produk terlebih dahulu', type: 'error' });
+      return;
+    }
+
+    const alloc = item.code_allocations?.[supplierCode];
+    if (!alloc) {
+      setToast({ message: 'Centang kode supplier terlebih dahulu', type: 'error' });
+      return;
+    }
+
+    if (alloc.cut_done) {
+      setToast({ message: `Stok ${supplierCode} sudah dipotong`, type: 'error' });
+      return;
+    }
+
+    const cutWeight = parseFloat(alloc.take_weight);
+    const cutKarung = parseInt(alloc.take_karung, 10);
+    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+
+    if (isNaN(cutWeight) || cutWeight <= 0) {
+      setToast({ message: 'Isi berat ambil (kg) untuk potong stok', type: 'error' });
+      return;
+    }
+    if (isNaN(cutKarung) || cutKarung <= 0) {
+      setToast({ message: 'Isi jumlah karung ambil untuk potong stok', type: 'error' });
+      return;
+    }
+    if (cutWeight > maxWeight) {
+      setToast({ message: `Berat ambil maksimal ${maxWeight} kg (stok tersedia)`, type: 'error' });
+      return;
+    }
+    if (cutKarung > maxKarung) {
+      setToast({ message: `Karung ambil maksimal ${maxKarung} (stok tersedia)`, type: 'error' });
+      return;
+    }
+
+    try {
+      await axios.post('/api/sales/potong-stok', {
+        product_name: item.product_name,
+        supplier_codes: [supplierCode],
+        weight: cutWeight,
+        quantity: cutKarung,
+        departure_date: formData.departure_date || getJakartaToday()
+      });
+
+      const response = await axios.get(`/api/sales/stock-info/${encodeURIComponent(item.product_name)}`);
+      const stockInfo = response.data.data || [];
+
+      const newItems = [...formData.items];
+      const stock = (stockOptions[rowIndex] || []).find(
+        (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+      );
+      const updatedAllocations = {
+        ...(newItems[rowIndex].code_allocations || {}),
+        [supplierCode]: {
+          ...alloc,
+          buy_price: alloc.buy_price || (stock?.buy_price != null ? String(stock.buy_price) : ''),
+          cut_done: true
+        }
+      };
+
+      newItems[rowIndex] = recalculateRowFromAllocations({
+        ...newItems[rowIndex],
+        code_allocations: updatedAllocations
+      }, stockInfo);
+
+      setStockOptions((prev) => {
+        const next = { ...prev };
+        newItems.forEach((row, idx) => {
+          if (row.product_name === item.product_name) {
+            next[idx] = stockInfo;
+          }
+        });
+        return next;
+      });
+
+      setFormData({ ...formData, items: newItems });
+      setToast({ message: `Stok ${supplierCode} berhasil dipotong`, type: 'success' });
+    } catch (error: any) {
+      setToast({
+        message: error.response?.data?.error || 'Error memotong stok',
+        type: 'error'
+      });
+    }
+  };
+
+  const handleCodeAllocationChange = (
+    rowIndex: number,
+    supplierCode: string,
+    field: 'take_weight' | 'take_karung',
+    value: string
+  ) => {
+    const newItems = [...formData.items];
+    const currentItem = newItems[rowIndex];
+    const currentAlloc = currentItem.code_allocations?.[supplierCode] || {
+      take_weight: '',
+      take_karung: '',
+      buy_price: '',
+      cut_done: false
+    };
+
+    if (currentAlloc.cut_done) return;
+
+    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+    const clampedValue = clampTakeValue(field, value, maxWeight, maxKarung);
+    const stock = (stockOptions[rowIndex] || []).find(
+      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+    );
+
+    if (clampedValue !== value && value !== '') {
+      const label = field === 'take_weight' ? `${maxWeight} kg` : `${maxKarung} karung`;
+      setToast({ message: `Maksimal ambil ${label} untuk kode ini`, type: 'error' });
+    }
+
+    newItems[rowIndex] = recalculateRowFromAllocations({
+      ...currentItem,
+      code_allocations: {
+        ...(currentItem.code_allocations || {}),
+        [supplierCode]: {
+          ...currentAlloc,
+          buy_price: currentAlloc.buy_price || (stock?.buy_price != null ? String(stock.buy_price) : ''),
+          [field]: clampedValue,
+          cut_done: false
+        }
+      },
+      stock_cut: false
+    }, stockOptions[rowIndex] || []);
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const handleItemChange = async (index: number, field: string, value: string) => {
+    // If product name changes, fetch stock info first
+    if (field === 'product_name' && value) {
+      await fetchStockInfo(value, index);
+      return; // fetchStockInfo will update the formData
+    }
+    
+    const newItems = [...formData.items];
+    newItems[index] = { ...newItems[index], [field]: value };
+    
+    // Auto-calculate revenue based on weight x sell price
+    if (field === 'sell_price') {
+      const weight = parseFloat(newItems[index].weight) || 0;
+      const sellPrice = parseFloat(value) || 0;
+      const revenueBeforeFee = weight * sellPrice;
+      newItems[index].revenue_before_fee = revenueBeforeFee.toString();
+      newItems[index].revenue_after_fee = revenueBeforeFee.toString();
+    }
+    
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const handleSaveNewStock = async () => {
+    if (editingItem) {
+      try {
+        const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
+        const sisaDpSave = computeAutoSisaDpNumber();
+        const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
+        const firstItem = syncedItems[0];
+        const dataToSend = {
+          customer_name: formData.customer_name,
+          customer_address: formData.customer_address || '',
+          departure_date: formData.departure_date,
+          account_name: formData.account_name,
+          nama_sopir: suratJalanData.nama_sopir || '',
+          jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
+          plat_nomor: suratJalanData.plat_nomor || '',
+          product_name: firstItem.product_name,
+          supplier_code: (firstItem.selected_supplier_codes && firstItem.selected_supplier_codes.length > 0)
+            ? firstItem.selected_supplier_codes.join(',')
+            : (firstItem.supplier_code || ''),
+          weight: parseFloat(firstItem.weight) || 0,
+          speleng: parseFloat(firstItem.speleng) || 0,
+          quantity: parseFloat(firstItem.quantity) || 0,
+          buy_price: parseFloat(firstItem.buy_price) || 0,
+          sell_price: parseFloat(firstItem.sell_price) || 0,
+          revenue_before_fee: parseFloat(firstItem.revenue_before_fee) || 0,
+          revenue_after_fee: parseFloat(firstItem.revenue_after_fee) || 0,
+          payment_status: firstItem.payment_status,
+          information: firstItem.information || '',
+          dp_awal: dpAwalSave,
+          sisa_dp: sisaDpSave
+        };
+
+        await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);
+        setToast({ message: 'Data berhasil diupdate!', type: 'success' });
+        setEditingItem(null);
+        setShowNewForm(false);
+        if (selectedDate && selectedCustomer) {
+          fetchCustomerItems(selectedDate, selectedCustomer);
+        }
+        if (selectedDate) {
+          fetchCustomersByDate(selectedDate);
+        }
+      } catch (error: any) {
+        setToast({ message: error.response?.data?.error || 'Error mengupdate data', type: 'error' });
+      }
+      return;
+    }
+
+    try {
+      const itemsWithProduct = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
+      for (const item of itemsWithProduct) {
+        const codes = (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+          ? item.selected_supplier_codes
+          : (item.supplier_code ? [item.supplier_code] : []);
+        if (codes.length > 0 && !item.stock_cut) {
+          setToast({ message: 'Potong stok setiap kode supplier di modal pemilihan kode', type: 'error' });
+          return;
+        }
+      }
+
+      const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
+      const sisaDpSave = computeAutoSisaDpNumber();
+      const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
+
+      const itemsToSave = syncedItems
+        .filter((item) => item.product_name && item.product_name.trim() !== '')
+        .map(item => ({
+        customer_name: formData.customer_name,
+        customer_address: formData.customer_address || '',
+        departure_date: formData.departure_date,
+        account_name: formData.account_name,
+        nama_sopir: suratJalanData.nama_sopir || '',
+        jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
+        plat_nomor: suratJalanData.plat_nomor || '',
+        product_name: item.product_name,
+        supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+          ? item.selected_supplier_codes.join(',')
+          : (item.supplier_code || ''),
+        weight: parseFloat(item.weight) || 0,
+        speleng: parseFloat(item.speleng) || 0,
+        quantity: parseFloat(item.quantity) || 0,
+        buy_price: parseFloat(item.buy_price) || 0,
+        sell_price: parseFloat(item.sell_price) || 0,
+        revenue_before_fee: parseFloat(item.revenue_before_fee) || 0,
+        revenue_after_fee: parseFloat(item.revenue_after_fee) || 0,
+        payment_status: item.payment_status,
+        information: item.information || '',
+        stock_already_cut: item.stock_cut || false,
+        dp_awal: dpAwalSave,
+        sisa_dp: sisaDpSave
+      }));
+
+      if (itemsToSave.length === 0) {
+        setToast({ message: 'Harap tambahkan minimal satu barang', type: 'error' });
+        return;
+      }
+
+      // Save all items
+      for (const item of itemsToSave) {
+        await axios.post('/api/sales/outgoing-stock', item);
+      }
+
+      incrementSavedNoteNumber(formData.departure_date);
+      setToast({ message: 'Data berhasil disimpan!', type: 'success' });
+      setShowNewForm(false);
+      setSuratJalanData({
+        nama_sopir: '',
+        jenis_kendaraan: '',
+        plat_nomor: ''
+      });
+      setFormData({
+        customer_name: '',
+        customer_address: '',
+        departure_date: '',
+        account_name: '',
+        dp_awal: '',
+        sisa_dp: '',
+        items: [emptyFormItem()]
+      });
+      setStockOptions({});
+      fetchDatesWithData();
+      if (selectedDate) {
+        fetchCustomersByDate(selectedDate);
+      }
+    } catch (error: any) {
+      console.error('Error saving stock:', error);
+      setToast({ message: error.response?.data?.error || 'Error menyimpan data', type: 'error' });
+    }
+  };
+
+  const handleEditItem = async (item: OutgoingStockItem) => {
+    setEditingItem(item);
+    setShowNewForm(true);
+
+    let dpAwal = formatIntegerRupiahInput(String(item.dp_awal || 0));
+    let sisaDp = formatIntegerRupiahInput(String(item.sisa_dp || 0));
+    if ((!item.dp_awal || item.dp_awal <= 0) && item.customer_name) {
+      try {
+        const response = await axios.get(
+          `/api/sales/customer-dp/total/${encodeURIComponent(item.customer_name)}`
+        );
+        const totalDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
+        if (totalDp > 0) {
+          const formatted = formatIntegerRupiahInput(String(Math.round(totalDp)));
+          dpAwal = formatted;
+          sisaDp = formatted;
+        }
+      } catch (error) {
+        console.error('Error fetching customer DP for edit:', error);
+      }
+    }
+
+    setFormData({
+      customer_name: item.customer_name,
+      customer_address: item.customer_address || '',
+      departure_date: item.departure_date,
+      account_name: item.account_name,
+      dp_awal: dpAwal,
+      sisa_dp: sisaDp,
+      items: [{
+        product_name: item.product_name,
+        supplier_code: '',
+        selected_supplier_codes: [],
+        code_allocations: {},
+        arrival_date: '',
+        weight: item.weight.toString(),
+        speleng: (item.speleng ?? 0).toString(),
+        quantity: item.quantity.toString(),
+        jumlah_karung: item.quantity.toString(),
+        buy_price: item.buy_price.toString(),
+        sell_price: item.sell_price.toString(),
+        revenue_before_fee: item.revenue_before_fee.toString(),
+        revenue_after_fee: item.revenue_after_fee.toString(),
+        payment_status: item.payment_status,
+        information: item.information || '',
+        stock_cut: true
+      }]
+    });
+    setSuratJalanData({
+      nama_sopir: item.nama_sopir || '',
+      jenis_kendaraan: item.jenis_kendaraan || '',
+      plat_nomor: item.plat_nomor || ''
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingItem) return;
+    
+    try {
+      const dataToSend = {
+        customer_name: editingItem.customer_name,
+        departure_date: editingItem.departure_date,
+        account_name: editingItem.account_name,
+        product_name: editFormData.product_name,
+        weight: parseFloat(editFormData.weight) || 0,
+        quantity: parseFloat(editFormData.quantity) || 0,
+        buy_price: parseFloat(editFormData.buy_price) || 0,
+        sell_price: parseFloat(editFormData.sell_price) || 0,
+        revenue_before_fee: parseFloat(editFormData.revenue_before_fee) || 0,
+        revenue_after_fee: parseFloat(editFormData.revenue_after_fee) || 0,
+        payment_status: editFormData.payment_status,
+        information: editFormData.information || ''
+      };
+
+      await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);
+      setEditingItem(null);
+      if (selectedDate && selectedCustomer) {
+        fetchCustomerItems(selectedDate, selectedCustomer);
+      }
+      alert('Data berhasil diupdate!');
+    } catch (error: any) {
+      alert(error.response?.data?.error || 'Error mengupdate data');
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setEditingItem(null);
+    setEditFormData({
+      product_name: '',
+      weight: '',
+      quantity: '',
+      buy_price: '',
+      sell_price: '',
+      revenue_before_fee: '',
+      revenue_after_fee: '',
+      payment_status: 'unpaid',
+      information: ''
+    });
+  };
+
+  const handleDeleteItem = async (id: number) => {
+    if (!window.confirm('Apakah Anda yakin ingin menghapus data ini?')) return;
+    try {
+      await axios.delete(`/api/sales/outgoing-stock/${id}`);
+      if (selectedDate && selectedCustomer) {
+        fetchCustomerItems(selectedDate, selectedCustomer);
+      }
+      fetchDatesWithData();
+    } catch (error: any) {
+      alert(error.response?.data?.error || 'Error menghapus data');
+    }
+  };
+
+  // Calendar component
+  const renderCalendar = () => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const days: (number | null)[] = [];
+
+    for (let i = 0; i < firstDay; i++) {
+      days.push(null);
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      days.push(day);
+    }
+
+    const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+    const prevMonth = () => {
+      setCurrentDate(new Date(year, month - 1, 1));
+    };
+
+    const nextMonth = () => {
+      setCurrentDate(new Date(year, month + 1, 1));
+    };
+
+    const jakartaToday = getJakartaToday();
+
+    const isDateWithData = (dateStr: string) => datesWithData.has(dateStr);
+
+    const isSelectedDate = (dateStr: string) => selectedDate === dateStr;
+
+    return (
+      <div className="calendar-container">
+        <div className="calendar-header">
+          <button onClick={prevMonth} className="calendar-nav-btn">‹</button>
+          <h2>{monthNames[month]} {year}</h2>
+          <button onClick={nextMonth} className="calendar-nav-btn">›</button>
+        </div>
+        <div className="calendar-grid">
+          {dayNames.map(day => (
+            <div key={day} className="calendar-day-header">{day.substring(0, 3)}</div>
+          ))}
+          {days.map((day, index) => {
+            if (!day) {
+              return <div key={`empty-${index}`} className="calendar-day empty"></div>;
+            }
+            const dateStr = buildCalendarDateStr(year, month, day);
+            const hasData = isDateWithData(dateStr);
+            const isSelected = isSelectedDate(dateStr);
+            const isToday = dateStr === jakartaToday;
+
+            return (
+              <div
+                key={dateStr}
+                className={`calendar-day ${hasData ? 'has-data' : ''} ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+                onClick={() => handleDateClick(dateStr)}
+              >
+                {day}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // Render customers list
+  const renderCustomersList = () => {
+    if (loading) {
+      return <div className="loading">Memuat...</div>;
+    }
+
+    return (
+      <div className="customers-container">
+        <button className="btn-back" onClick={handleBackToCalendar}>← Kembali ke Kalender</button>
+        <h2>Customer untuk tanggal {selectedDate}</h2>
+        {customers.length === 0 ? (
+          <p>Tidak ada customer untuk tanggal ini</p>
+        ) : (
+          <div className="customers-list">
+            {customers.map((customer, index) => (
+              <div key={index} className="customer-item">
+                <div 
+                  className="customer-name" 
+                  onClick={() => handleCustomerClick(customer.customer_name)}
+                >
+                  {customer.customer_name}
+                </div>
+                <div className="customer-info">
+                  <span>Total: {customer.total_weight} kg</span>
+                  <span>Revenue: Rp {customer.total_revenue.toLocaleString('id-ID')}</span>
+                </div>
+                <div className="customer-item-actions-left">
+                  <button
+                    type="button"
+                    className="customer-print-btn"
+                    onClick={() => handlePrintSuratJalanFromCustomer(customer, index + 1)}
+                    title="Cetak Surat Jalan"
+                  >
+                    🖨 SJ
+                  </button>
+                  <button
+                    type="button"
+                    className="customer-print-btn"
+                    onClick={() => handlePrintNotaPenjualanFromCustomer(customer, index + 1)}
+                    title="Unduh Nota Penjualan (PNG)"
+                  >
+                    🖨 NP
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Render customer items
+  const renderCustomerItems = () => {
+    if (loading) {
+      return <div className="loading">Memuat...</div>;
+    }
+
+    const notaDpInfo = getNotaDpFromItems(customerItems);
+
+    return (
+      <div className="customer-items-container">
+        <button className="btn-back" onClick={handleBackToCustomers}>← Kembali ke Daftar Customer</button>
+        <h2>Barang dari {selectedCustomer} - {selectedDate}</h2>
+        {notaDpInfo.dpUsed > 0 && (
+          <div className="nota-dp-banner">
+            DP dipakai: Rp {notaDpInfo.dpUsed.toLocaleString('id-ID')} |
+            Total dibayar customer: Rp {notaDpInfo.finalPayment.toLocaleString('id-ID')}
+          </div>
+        )}
+        <div className="items-table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>No</th>
+                <th>Nama Produk</th>
+                <th>Berat (kg)</th>
+                <th>Jumlah</th>
+                <th>Harga Beli</th>
+                <th>Harga Jual</th>
+                <th>Pendapatan (Sebelum)</th>
+                <th>Pendapatan (Sesudah)</th>
+                <th>Status</th>
+                <th>Keterangan</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customerItems.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="empty-state">Tidak ada data</td>
+                </tr>
+              ) : (
+                customerItems.map((item, index) => (
+                  editingItem && editingItem.id === item.id ? (
+                    <tr key={item.id} className="editing-row">
+                      <td>{index + 1}</td>
+                      <td>
+                        <select
+                          value={editFormData.product_name}
+                          onChange={(e) => setEditFormData({ ...editFormData, product_name: e.target.value })}
+                        >
+                          {GOODS_LIST.map(good => (
+                            <option key={good} value={good}>{good}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editFormData.weight}
+                          onChange={(e) => setEditFormData({ ...editFormData, weight: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          value={editFormData.quantity}
+                          onChange={(e) => setEditFormData({ ...editFormData, quantity: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editFormData.buy_price}
+                          onChange={(e) => setEditFormData({ ...editFormData, buy_price: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editFormData.sell_price}
+                          onChange={(e) => setEditFormData({ ...editFormData, sell_price: e.target.value })}
+                        />
+                      </td>
+                      <td>Rp {((parseFloat(editFormData.weight) || 0) * (parseFloat(editFormData.sell_price) || 0)).toLocaleString('id-ID')}</td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={editFormData.revenue_after_fee}
+                          onChange={(e) => setEditFormData({ ...editFormData, revenue_after_fee: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          value={editFormData.payment_status}
+                          onChange={(e) => setEditFormData({ ...editFormData, payment_status: e.target.value as 'paid' | 'unpaid' })}
+                        >
+                          <option value="unpaid">Belum Bayar</option>
+                          <option value="paid">Sudah Bayar</option>
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          value={editFormData.information}
+                          onChange={(e) => setEditFormData({ ...editFormData, information: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <button onClick={handleSaveEdit}>Simpan</button>
+                        <button onClick={handleCancelEdit}>Batal</button>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={item.id}>
+                      <td>{index + 1}</td>
+                      <td>{item.product_name}</td>
+                      <td>{item.weight}</td>
+                      <td>{item.quantity}</td>
+                      <td>Rp {item.buy_price.toLocaleString('id-ID')}</td>
+                      <td>Rp {item.sell_price.toLocaleString('id-ID')}</td>
+                      <td>Rp {item.revenue_before_fee.toLocaleString('id-ID')}</td>
+                      <td>Rp {getRevenueAfterDp(
+                        item.revenue_before_fee,
+                        notaDpInfo.totalGross,
+                        notaDpInfo.dpUsed
+                      ).toLocaleString('id-ID')}</td>
+                      <td>
+                        <span className={`status-badge ${item.payment_status}`}>
+                          {item.payment_status === 'paid' ? 'Sudah Bayar' : 'Belum Bayar'}
+                        </span>
+                      </td>
+                      <td>{item.information || '-'}</td>
+                      <td>
+                        <button onClick={() => handleEditItem(item)}>Edit</button>
+                        <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                      </td>
+                    </tr>
+                  )
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
+  // Render new form
+  const renderNewForm = () => {
+    return (
+      <div className="new-stock-form-container">
+        <button className="btn-back" onClick={() => { setShowNewForm(false); setEditingItem(null); }}>← Kembali</button>
+        <h2>{editingItem ? 'Edit Barang Keluar' : 'Catat Barang Keluar'}</h2>
+        <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
+          <div className="form-section">
+            <div className="form-row">
+              <div className="form-group">
+                <label>Nama Customer *</label>
+                <select
+                  value={formData.customer_name}
+                  onChange={(e) => handleCustomerSelect(e.target.value)}
+                  required
+                >
+                  <option value="">-- Pilih Customer --</option>
+                  {formData.customer_name &&
+                    !masterCustomers.some((c) => c.customer_name === formData.customer_name) && (
+                      <option value={formData.customer_name}>{formData.customer_name}</option>
+                    )}
+                  {masterCustomers.map((customer) => (
+                    <option key={customer.id} value={customer.customer_name}>
+                      {customer.customer_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Alamat Customer</label>
+                <input
+                  type="text"
+                  value={formData.customer_address}
+                  readOnly
+                  placeholder="Otomatis dari Daftar Customer"
+                />
+              </div>
+              <div className="form-group">
+                <label>Tanggal Keberangkatan *</label>
+                <input
+                  type="date"
+                  value={formData.departure_date}
+                  onChange={(e) => setFormData({ ...formData, departure_date: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label>Nama Akun Pembayaran *</label>
+                <select
+                  value={formData.account_name}
+                  onChange={(e) => setFormData({ ...formData, account_name: e.target.value })}
+                  required
+                >
+                  <option value="">-- Pilih Akun Pembayaran --</option>
+                  {formData.account_name &&
+                    !masterPaymentAccounts.some((a) => a.account_name === formData.account_name) && (
+                      <option value={formData.account_name}>{formData.account_name}</option>
+                    )}
+                  {masterPaymentAccounts.map((account) => (
+                    <option key={account.id} value={account.account_name}>
+                      {account.account_name} - {account.bank_name} ({account.account_number})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="dp-summary-box">
+              <div className="dp-grid">
+                <div className="form-group">
+                  <label>DP Awal</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formData.dp_awal}
+                    onChange={(e) => handleDpFieldChange('dp_awal', e.target.value)}
+                    placeholder="0"
+                    className="dp-money-input"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Sisa DP</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={formatIntegerRupiahInput(String(Math.round(computeAutoSisaDpNumber())))}
+                    readOnly
+                    placeholder="0"
+                    className="dp-money-input"
+                  />
+                </div>
+              </div>
+              <div className="payment-summary">
+                <div><strong>Total Pendapatan:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
+                <div><strong>Rumus:</strong> Total pendapatan - (DP awal - Sisa DP)</div>
+                <div><strong>Harga Akhir Dibayar Customer:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="form-section">
+            <h3>Tabel Barang</h3>
+            <div className="table-container outgoing-form-table-wrap">
+                <table className="outgoing-form-table">
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Produk</th>
+                      <th>Kode</th>
+                      <th>Berat</th>
+                      <th>Spl</th>
+                      <th>Karung</th>
+                      <th>H.Beli</th>
+                      <th>H.Jual</th>
+                      <th>Pendapatan</th>
+                      <th>Status</th>
+                      <th>Ket</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {formData.items.map((item, index) => (
+                      <tr key={index}>
+                        <td>{index + 1}</td>
+                        <td>
+                          <select
+                            value={item.product_name}
+                            onChange={(e) => handleItemChange(index, 'product_name', e.target.value)}
+                            required
+                          >
+                            <option value="">Pilih Produk</option>
+                            {GOODS_LIST.map(good => (
+                              <option key={good} value={good}>{good}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          {stockOptions[index] && stockOptions[index].length > 0 ? (
+                            <div className="multi-supplier-select">
+                              <button
+                                type="button"
+                                className="multi-supplier-trigger"
+                                onClick={() => {
+                                  const isOpen = openSupplierDropdown === index;
+                                  setOpenSupplierDropdown(isOpen ? null : index);
+                                  if (!isOpen) {
+                                    setSupplierSearchByRow({ ...supplierSearchByRow, [index]: '' });
+                                  }
+                                }}
+                              >
+                                {(item.selected_supplier_codes || []).length > 0
+                                  ? `${(item.selected_supplier_codes || []).length} kode dipilih`
+                                  : 'Pilih Kode Supplier'}
+                              </button>
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              value={item.supplier_code}
+                              onChange={(e) => {
+                                const code = e.target.value;
+                                handleItemChange(index, 'supplier_code', code);
+                                // If supplier code is entered manually, fetch stock info after a short delay
+                                if (code && code.trim() !== '') {
+                                  setTimeout(() => {
+                                    fetchStockInfoByCode(code, index);
+                                  }, 500);
+                                }
+                              }}
+                              onBlur={(e) => {
+                                // Also fetch when user leaves the field
+                                const code = e.target.value;
+                                if (code && code.trim() !== '') {
+                                  fetchStockInfoByCode(code, index);
+                                }
+                              }}
+                              placeholder="Kode Supplier"
+                            />
+                          )}
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={item.weight}
+                            readOnly
+                            className="fixed-field"
+                            required
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={item.speleng}
+                            onChange={(e) => handleItemChange(index, 'speleng', e.target.value)}
+                            placeholder="0"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            min="0"
+                            value={item.quantity}
+                            readOnly
+                            className="fixed-field"
+                            required
+                          />
+                        </td>
+                        <td className="price-cell">
+                          {parseFloat(item.buy_price) > 0
+                            ? `Rp ${parseFloat(item.buy_price).toLocaleString('id-ID')}`
+                            : '-'}
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={item.sell_price}
+                            onChange={(e) => handleItemChange(index, 'sell_price', e.target.value)}
+                            required
+                          />
+                        </td>
+                        <td className="revenue-cell">
+                          Rp {((parseFloat(item.weight) || 0) * (parseFloat(item.sell_price) || 0)).toLocaleString('id-ID')}
+                        </td>
+                        <td>
+                          <select
+                            value={item.payment_status}
+                            onChange={(e) => handleItemChange(index, 'payment_status', e.target.value)}
+                            required
+                          >
+                            <option value="unpaid">Belum</option>
+                            <option value="paid">Lunas</option>
+                          </select>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={item.information}
+                            onChange={(e) => handleItemChange(index, 'information', e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          {formData.items.length > 1 && (
+                            <button type="button" className="btn-row-delete" onClick={() => handleRemoveRow(index)}>×</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <button type="button" className="btn-add-row" onClick={handleAddRow}>
+                  + Add Row
+                </button>
+              </div>
+          </div>
+
+          {openSupplierDropdown !== null && formData.items[openSupplierDropdown] && (
+            (() => {
+              const rowIndex = openSupplierDropdown;
+              const currentItem = formData.items[rowIndex];
+              const usedByOtherRows = formData.items
+                .filter((it, j) => j !== rowIndex && it.product_name === currentItem.product_name)
+                .flatMap((it) => it.selected_supplier_codes || []);
+              const availableOptions = (stockOptions[rowIndex] || []).filter(
+                (opt: { supplier_code: string }) =>
+                  (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) || !usedByOtherRows.includes(opt.supplier_code)
+              );
+              return (
+                <div className="supplier-modal-overlay" onClick={() => setOpenSupplierDropdown(null)}>
+                  <div className="supplier-modal-window" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="supplier-modal-close"
+                      onClick={() => setOpenSupplierDropdown(null)}
+                    >
+                      ×
+                    </button>
+                    <div className="multi-supplier-tab">
+                      {currentItem.product_name || 'Pilih Produk Dulu'}
+                    </div>
+                    <div className="multi-supplier-search-wrap">
+                      <input
+                        type="text"
+                        className="multi-supplier-search"
+                        placeholder="Cari kode supplier..."
+                        value={supplierSearchByRow[rowIndex] || ''}
+                        onChange={(e) => setSupplierSearchByRow({ ...supplierSearchByRow, [rowIndex]: e.target.value })}
+                      />
+                    </div>
+                    <div className="supplier-cut-table-wrap">
+                      <table className="supplier-cut-table">
+                        <thead>
+                          <tr>
+                            <th className="col-check"></th>
+                            <th>Kode Barang</th>
+                            <th>Tgl Masuk</th>
+                            <th className="col-num">Stok (kg)</th>
+                            <th className="col-num">Stok Karung</th>
+                            <th className="col-ambil">Ambil (kg)</th>
+                            <th className="col-ambil">Ambil Karung</th>
+                            <th className="col-action">Potong</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {availableOptions
+                            .filter((stock: { supplier_code: string }) =>
+                              stock.supplier_code.toLowerCase().includes((supplierSearchByRow[rowIndex] || '').toLowerCase())
+                            )
+                            .map((stock: { supplier_code: string; arrival_date?: string; weight?: number; jumlah_karung?: number }, stockIndex: number) => {
+                              const isSelected = (currentItem.selected_supplier_codes || []).includes(stock.supplier_code);
+                              const alloc = currentItem.code_allocations?.[stock.supplier_code];
+                              return (
+                                <tr key={stockIndex} className={isSelected ? 'is-selected' : ''}>
+                                  <td className="col-check">
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={(e) => handleSupplierCodeToggle(rowIndex, stock.supplier_code, e.target.checked)}
+                                    />
+                                  </td>
+                                  <td className="col-code">{stock.supplier_code}</td>
+                                  <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>
+                                  <td className="col-num">{stock.weight || 0}</td>
+                                  <td className="col-num">{stock.jumlah_karung || 0}</td>
+                                  <td className="col-ambil">
+                                    <input
+                                      type="number"
+                                      className="supplier-cut-input"
+                                      min="0"
+                                      max={stock.weight || 0}
+                                      step="0.01"
+                                      disabled={!isSelected || alloc?.cut_done}
+                                      value={isSelected ? (alloc?.take_weight ?? '') : ''}
+                                      onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_weight', e.target.value)}
+                                      placeholder="0"
+                                      title={`Maks ${stock.weight || 0} kg`}
+                                    />
+                                  </td>
+                                  <td className="col-ambil">
+                                    <input
+                                      type="number"
+                                      className="supplier-cut-input"
+                                      min="0"
+                                      max={stock.jumlah_karung || 0}
+                                      disabled={!isSelected || alloc?.cut_done}
+                                      value={isSelected ? (alloc?.take_karung ?? '') : ''}
+                                      onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_karung', e.target.value)}
+                                      placeholder="0"
+                                      title={`Maks ${stock.jumlah_karung || 0} karung`}
+                                    />
+                                  </td>
+                                  <td className="col-action">
+                                    <button
+                                      type="button"
+                                      className={`btn-potong-stok btn-potong-stok-sm${alloc?.cut_done ? ' is-cut' : ''}`}
+                                      disabled={!isSelected || alloc?.cut_done || editingItem !== null}
+                                      onClick={() => handlePotongStokCode(rowIndex, stock.supplier_code)}
+                                    >
+                                      {alloc?.cut_done ? 'Sudah' : 'Potong'}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          )}
+
+          <div className="form-section">
+            <h3>Surat Jalan</h3>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Nama Sopir</label>
+                <input
+                  type="text"
+                  value={suratJalanData.nama_sopir}
+                  onChange={(e) => setSuratJalanData({ ...suratJalanData, nama_sopir: e.target.value })}
+                  placeholder="Nama Sopir"
+                />
+              </div>
+              <div className="form-group">
+                <label>Jenis Kendaraan</label>
+                <select
+                  value={suratJalanData.jenis_kendaraan}
+                  onChange={(e) => setSuratJalanData({ ...suratJalanData, jenis_kendaraan: e.target.value })}
+                >
+                  <option value="">Pilih Jenis Kendaraan</option>
+                  <option value="Colt Diesel">Colt Diesel</option>
+                  <option value="FUSO">FUSO</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Plat Nomor</label>
+                <input
+                  type="text"
+                  value={suratJalanData.plat_nomor}
+                  onChange={(e) => setSuratJalanData({ ...suratJalanData, plat_nomor: e.target.value })}
+                  placeholder="Plat Nomor"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="form-actions">
+            <button type="button" className="btn-print-surat-jalan" onClick={handlePrintSuratJalan}>
+              🖨 Cetak Surat Jalan
+            </button>
+            <button type="button" className="btn-print-nota-penjualan" onClick={handlePrintNotaPenjualan}>
+              🖼️ Unduh Nota Penjualan (PNG)
+            </button>
+            <button type="submit" className="btn-save-form">
+              {editingItem ? '💾 Update' : '💾 Simpan'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
+  // Main render
+  const renderContent = () => {
+    if (showNewForm) return renderNewForm();
+    if (selectedCustomer) return renderCustomerItems();
+    if (selectedDate) return renderCustomersList();
+    return renderCalendar();
+  };
+
+  return (
+    <>
+      {!showNewForm && !selectedDate && (
+        <button className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
+          + Catat Barang Keluar
+        </button>
+      )}
+      {toast && (
+        <div className={`outgoing-toast outgoing-toast-${toast.type}`} role="alert">
+          {toast.type === 'success' && <span className="outgoing-toast-icon">✓</span>}
+          {toast.type === 'error' && <span className="outgoing-toast-icon">!</span>}
+          {toast.message}
+        </div>
+      )}
+      {renderContent()}
+    </>
+  );
+};
+
+export default OutgoingStockCalendar;
+

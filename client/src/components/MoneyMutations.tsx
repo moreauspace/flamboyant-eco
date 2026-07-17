@@ -1,0 +1,325 @@
+import React, { useEffect, useState } from 'react';
+import axios from 'axios';
+import { formatCurrency, formatNumberDots, parseRupiahInput, INCOME_CATEGORIES, OUTCOME_CATEGORIES } from '../utils/accountingUtils';
+import RupiahInput from './RupiahInput';
+import './AccountingDashboard.css';
+
+interface Account {
+  id: number;
+  name: string;
+  type: string;
+  balance?: number;
+}
+
+interface Mutation {
+  id: number;
+  account_id: number;
+  account_name: string;
+  account_type: string;
+  direction: 'in' | 'out';
+  amount: number;
+  date: string;
+  category: string;
+  description: string;
+  plant_name?: string;
+  source_type: string;
+  created_by_name?: string;
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  manual: 'Manual',
+  cashflow: 'Cashflow',
+  tagihan_customer: 'Tagihan Customer',
+  tagihan_supplier: 'Tagihan Supplier',
+  payroll: 'Gaji',
+  transfer: 'Transfer',
+};
+
+const MoneyMutations: React.FC = () => {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [mutations, setMutations] = useState<Mutation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState({ accountId: '', startDate: '', endDate: '', direction: '' });
+  const [showForm, setShowForm] = useState(false);
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [form, setForm] = useState({
+    account_id: '',
+    direction: 'in' as 'in' | 'out',
+    amount: '',
+    date: new Date().toISOString().slice(0, 10),
+    category: 'Lain-lain',
+    description: '',
+  });
+  const [transfer, setTransfer] = useState({
+    from_account_id: '',
+    to_account_id: '',
+    amount: '',
+    date: new Date().toISOString().slice(0, 10),
+    description: '',
+  });
+
+  useEffect(() => {
+    axios.get('/api/accounting/money-accounts').then((r) => setAccounts(r.data.data || [])).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetchMutations();
+  }, [filters]);
+
+  const fetchMutations = async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (filters.accountId) params.append('accountId', filters.accountId);
+      if (filters.startDate) params.append('startDate', filters.startDate);
+      if (filters.endDate) params.append('endDate', filters.endDate);
+      if (filters.direction) params.append('direction', filters.direction);
+      const res = await axios.get(`/api/accounting/mutations?${params}`);
+      setMutations(res.data.data || []);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const categories = form.direction === 'in' ? INCOME_CATEGORIES : [...OUTCOME_CATEGORIES, 'Transfer'];
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await axios.post('/api/accounting/mutations', {
+        account_id: parseInt(form.account_id, 10),
+        direction: form.direction,
+        amount: parseRupiahInput(form.amount),
+        date: form.date,
+        category: form.category,
+        description: form.description,
+      });
+      setShowForm(false);
+      setForm({ ...form, amount: '', description: '' });
+      fetchMutations();
+      axios.get('/api/accounting/money-accounts').then((r) => setAccounts(r.data.data || []));
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Error menyimpan mutasi');
+    }
+  };
+
+  const handleTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await axios.post('/api/accounting/mutations/transfer', {
+        from_account_id: parseInt(transfer.from_account_id, 10),
+        to_account_id: parseInt(transfer.to_account_id, 10),
+        amount: parseRupiahInput(transfer.amount),
+        date: transfer.date,
+        description: transfer.description,
+      });
+      setShowTransfer(false);
+      fetchMutations();
+      axios.get('/api/accounting/money-accounts').then((r) => setAccounts(r.data.data || []));
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Error transfer');
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!window.confirm('Hapus mutasi manual ini?')) return;
+    try {
+      await axios.delete(`/api/accounting/mutations/${id}`);
+      fetchMutations();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Tidak bisa dihapus');
+    }
+  };
+
+  return (
+    <div className="dashboard">
+      <div className="dashboard-content">
+        <div className="section-header">
+          <div>
+            <h2>Mutasi Kas & Bank</h2>
+            <p className="section-desc">
+              Otomatis dari tagihan / gaji / cashflow · Atau input manual · Dasar laporan tanpa rekap ulang
+            </p>
+          </div>
+          <div className="section-actions">
+            <button className="btn-secondary" onClick={() => { setShowTransfer(true); setShowForm(false); }}>Transfer</button>
+            <button className="btn-primary" onClick={() => { setShowForm(true); setShowTransfer(false); }}>+ Mutasi Manual</button>
+          </div>
+        </div>
+
+        <div className="filters">
+          <div className="filter-group">
+            <label>Akun</label>
+            <select value={filters.accountId} onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}>
+              <option value="">Semua</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>{a.name} ({a.type})</option>
+              ))}
+            </select>
+          </div>
+          <div className="filter-group">
+            <label>Arah</label>
+            <select value={filters.direction} onChange={(e) => setFilters({ ...filters, direction: e.target.value })}>
+              <option value="">Semua</option>
+              <option value="in">Masuk</option>
+              <option value="out">Keluar</option>
+            </select>
+          </div>
+          <div className="filter-group">
+            <label>Dari</label>
+            <input type="date" value={filters.startDate} onChange={(e) => setFilters({ ...filters, startDate: e.target.value })} />
+          </div>
+          <div className="filter-group">
+            <label>Sampai</label>
+            <input type="date" value={filters.endDate} onChange={(e) => setFilters({ ...filters, endDate: e.target.value })} />
+          </div>
+        </div>
+
+        {showForm && (
+          <div className="form-container">
+            <h3 style={{ marginTop: 0 }}>Mutasi Manual</h3>
+            <form onSubmit={handleSubmit}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Akun Kas/Bank *</label>
+                  <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })} required>
+                    <option value="">Pilih akun</option>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Arah *</label>
+                  <select value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value as 'in' | 'out', category: e.target.value === 'in' ? 'Penjualan' : 'Operasional' })}>
+                    <option value="in">Masuk</option>
+                    <option value="out">Keluar</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Jumlah *</label>
+                  <RupiahInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} required />
+                </div>
+                <div className="form-group">
+                  <label>Tanggal *</label>
+                  <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Kategori</label>
+                  <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                    {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Keterangan</label>
+                  <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+              </div>
+              <div className="form-actions">
+                <button type="submit" className="btn-primary">Simpan</button>
+                <button type="button" className="btn-secondary" onClick={() => setShowForm(false)}>Batal</button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {showTransfer && (
+          <div className="form-container">
+            <h3 style={{ marginTop: 0 }}>Transfer antar Kas/Bank</h3>
+            <form onSubmit={handleTransfer}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Dari *</label>
+                  <select value={transfer.from_account_id} onChange={(e) => setTransfer({ ...transfer, from_account_id: e.target.value })} required>
+                    <option value="">Pilih</option>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Ke *</label>
+                  <select value={transfer.to_account_id} onChange={(e) => setTransfer({ ...transfer, to_account_id: e.target.value })} required>
+                    <option value="">Pilih</option>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Jumlah *</label>
+                  <RupiahInput value={transfer.amount} onChange={(v) => setTransfer({ ...transfer, amount: v })} required />
+                </div>
+                <div className="form-group">
+                  <label>Tanggal *</label>
+                  <input type="date" value={transfer.date} onChange={(e) => setTransfer({ ...transfer, date: e.target.value })} required />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Keterangan</label>
+                <input value={transfer.description} onChange={(e) => setTransfer({ ...transfer, description: e.target.value })} />
+              </div>
+              <div className="form-actions">
+                <button type="submit" className="btn-primary">Transfer</button>
+                <button type="button" className="btn-secondary" onClick={() => setShowTransfer(false)}>Batal</button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        <div className="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>Akun</th>
+                <th>Arah</th>
+                <th>Kategori</th>
+                <th>Jumlah</th>
+                <th>Keterangan</th>
+                <th>Sumber</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={8} className="empty-state">Memuat...</td></tr>
+              ) : mutations.length === 0 ? (
+                <tr><td colSpan={8} className="empty-state">Belum ada mutasi</td></tr>
+              ) : (
+                mutations.map((m) => (
+                  <tr key={m.id}>
+                    <td>{new Date(m.date).toLocaleDateString('id-ID')}</td>
+                    <td>{m.account_name}</td>
+                    <td>
+                      <span className={`type-badge ${m.direction === 'in' ? 'income' : 'outcome'}`}>
+                        {m.direction === 'in' ? 'Masuk' : 'Keluar'}
+                      </span>
+                    </td>
+                    <td>{m.category}</td>
+                    <td className={m.direction === 'in' ? 'amount-income' : 'amount-outcome'}>
+                      {m.direction === 'in' ? '+' : '-'} {formatCurrency(m.amount)}
+                    </td>
+                    <td>{m.description || '-'}</td>
+                    <td><small>{SOURCE_LABEL[m.source_type] || m.source_type}</small></td>
+                    <td>
+                      {(m.source_type === 'manual' || m.source_type === 'transfer') && (
+                        <button className="btn-delete" onClick={() => handleDelete(m.id)}>Hapus</button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default MoneyMutations;

@@ -1,0 +1,50 @@
+export const INCOME_CATEGORIES = ['Penjualan', 'Pendapatan Lain', 'Lain-lain'];
+export const OUTCOME_CATEGORIES = [
+  'Bahan Baku',
+  'Gaji & Upah',
+  'Operasional',
+  'Listrik & Utilitas',
+  'Perawatan & Mesin',
+  'Transportasi',
+  'Lain-lain',
+];
+
+export const CHART_COLORS = [
+  '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899',
+];
+
+export const formatCurrency = (value: number) => `Rp ${formatNumberDots(value)}`;
+
+/** Format angka dengan pemisah ribuan titik: 80000 → 80.000 */
+export function formatNumberDots(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  const num = typeof value === 'number' ? value : parseRupiahInput(String(value));
+  if (Number.isNaN(num)) return '';
+
+  const [intPart, decPart] = num.toFixed(2).split('.');
+  const formattedInt = parseInt(intPart, 10).toLocaleString('id-ID');
+  const dec = parseInt(decPart, 10);
+  if (dec === 0) return formattedInt;
+  return `${formattedInt},${decPart.replace(/0+$/, '') || '0'}`;
+}
+
+/** Parse input format Indonesia: 80.000 → 80000, 1.000,50 → 1000.5 */
+export function parseRupiahInput(value: string): number {
+  if (!value || !String(value).trim()) return 0;
+  const cleaned = String(value).replace(/\./g, '').replace(',', '.');
+  const parsed = parseFloat(cleaned);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/** Format saat mengetik (hanya digit, otomatis titik setiap 3 digit) */
+export function formatRupiahInput(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  if (!digits) return '';
+  return parseInt(digits, 10).toLocaleString('id-ID');
+}
+
+export const formatMonth = (month: string) => {
+  const [year, m] = month.split('-');
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return `${names[parseInt(m, 10) - 1]} ${year}`;
+};

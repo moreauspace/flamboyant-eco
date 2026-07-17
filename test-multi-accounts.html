@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Account Test Launcher - CV. Flamboyant Plastik</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            max-width: 600px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #1e3a8a;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        .subtitle {
+            color: #64748b;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .account-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        .account-card {
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            padding: 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: #f9f9f9;
+        }
+
+        .account-card:hover {
+            border-color: #3b82f6;
+            background: #f0f7ff;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.2);
+        }
+
+        .account-card.active {
+            border-color: #3b82f6;
+            background: #e0f2fe;
+        }
+
+        .account-card h3 {
+            color: #1e3a8a;
+            margin-bottom: 8px;
+            font-size: 18px;
+        }
+
+        .account-card p {
+            color: #64748b;
+            font-size: 12px;
+            margin-bottom: 5px;
+        }
+
+        .account-card .status {
+            margin-top: 10px;
+            font-size: 11px;
+            color: #10b981;
+            font-weight: bold;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        .btn {
+            flex: 1;
+            padding: 14px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 16px rgba(30, 58, 138, 0.4);
+        }
+
+        .btn-secondary {
+            background: #f0f0f0;
+            color: #333;
+        }
+
+        .btn-secondary:hover {
+            background: #e0e0e0;
+        }
+
+        .info {
+            background: #eff6ff;
+            border-left: 4px solid #3b82f6;
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 20px;
+            font-size: 13px;
+            color: #1e40af;
+        }
+
+        .info strong {
+            display: block;
+            margin-bottom: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>CV. Flamboyant Plastik</h1>
+        <p class="subtitle">Multi-Account Test Launcher</p>
+
+        <div class="account-grid" id="accountGrid">
+            <div class="account-card" data-account="purchasing" data-username="purchasing" data-password="purchasing123">
+                <h3>Purchasing</h3>
+                <p>Username: purchasing</p>
+                <p>Password: purchasing123</p>
+                <div class="status" style="display: none;">✓ Window Opened</div>
+            </div>
+
+            <div class="account-card" data-account="sales" data-username="sales" data-password="sales123">
+                <h3>Sales</h3>
+                <p>Username: sales</p>
+                <p>Password: sales123</p>
+                <div class="status" style="display: none;">✓ Window Opened</div>
+            </div>
+
+            <div class="account-card" data-account="accounting" data-username="accounting" data-password="accounting123">
+                <h3>Accounting</h3>
+                <p>Username: accounting</p>
+                <p>Password: accounting123</p>
+                <div class="status" style="display: none;">✓ Window Opened</div>
+            </div>
+
+            <div class="account-card" data-account="manager" data-username="manager" data-password="manager123">
+                <h3>Manager</h3>
+                <p>Username: manager</p>
+                <p>Password: manager123</p>
+                <div class="status" style="display: none;">✓ Window Opened</div>
+            </div>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn btn-primary" onclick="openAllAccounts()">Open All Accounts</button>
+            <button class="btn btn-secondary" onclick="closeAllWindows()">Close All Windows</button>
+        </div>
+
+        <div class="info">
+            <strong>💡 Tips:</strong>
+            <ul style="margin-left: 20px; margin-top: 8px;">
+                <li>Click individual account cards to open one window</li>
+                <li>Click "Open All Accounts" to open all 4 windows at once</li>
+                <li>Each window will auto-login with the respective account</li>
+                <li>Use this to test synchronization between accounts</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        const accounts = {
+            purchasing: { username: 'purchasing', password: 'purchasing123' },
+            sales: { username: 'sales', password: 'sales123' },
+            accounting: { username: 'accounting', password: 'accounting123' },
+            manager: { username: 'manager', password: 'manager123' }
+        };
+
+        const windows = {};
+
+        function openAccountWindow(accountName) {
+            // Close existing window if open
+            if (windows[accountName] && !windows[accountName].closed) {
+                windows[accountName].close();
+            }
+
+            const account = accounts[accountName];
+            const appUrl = 'http://localhost:3000';
+            
+            // Open new window
+            const newWindow = window.open(
+                appUrl,
+                `account_${accountName}`,
+                'width=1200,height=800,resizable=yes,scrollbars=yes'
+            );
+
+            if (!newWindow) {
+                alert('Please allow popups for this page to open multiple windows.');
+                return;
+            }
+
+            windows[accountName] = newWindow;
+
+            // Wait for window to load, then auto-login
+            const checkWindow = setInterval(() => {
+                try {
+                    if (newWindow.closed) {
+                        clearInterval(checkWindow);
+                        delete windows[accountName];
+                        updateCardStatus(accountName, false);
+                        return;
+                    }
+
+                    // Check if window is loaded
+                    if (newWindow.document && newWindow.document.readyState === 'complete') {
+                        clearInterval(checkWindow);
+                        
+                        // Wait a bit more for React to render
+                        setTimeout(() => {
+                            try {
+                                autoLogin(newWindow, account.username, account.password);
+                                updateCardStatus(accountName, true);
+                            } catch (e) {
+                                console.error('Auto-login error:', e);
+                                // Fallback: show credentials in console
+                                newWindow.console.log(`Auto-login credentials:\nUsername: ${account.username}\nPassword: ${account.password}`);
+                            }
+                        }, 2000);
+                    }
+                } catch (e) {
+                    // Cross-origin or not ready yet
+                }
+            }, 100);
+        }
+
+        function autoLogin(win, username, password) {
+            try {
+                // Try to find and fill login form
+                const usernameInput = win.document.querySelector('input[type="text"], input[placeholder*="username" i]');
+                const passwordInput = win.document.querySelector('input[type="password"]');
+                const submitButton = win.document.querySelector('button[type="submit"], .btn-primary');
+
+                if (usernameInput && passwordInput) {
+                    usernameInput.value = username;
+                    usernameInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    usernameInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+                    passwordInput.value = password;
+                    passwordInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    passwordInput.dispatchEvent(new Event('change', { bubbles: true }));
+
+                    // Wait a bit then submit
+                    setTimeout(() => {
+                        if (submitButton) {
+                            submitButton.click();
+                        } else if (usernameInput.form) {
+                            usernameInput.form.submit();
+                        }
+                    }, 500);
+                } else {
+                    // Form not found, log credentials
+                    win.console.log(`Please login manually:\nUsername: ${username}\nPassword: ${password}`);
+                }
+            } catch (e) {
+                // Cross-origin restriction - can't access window content
+                win.console.log(`Please login manually:\nUsername: ${username}\nPassword: ${password}`);
+            }
+        }
+
+        function updateCardStatus(accountName, isOpen) {
+            const card = document.querySelector(`[data-account="${accountName}"]`);
+            if (card) {
+                const status = card.querySelector('.status');
+                if (isOpen) {
+                    card.classList.add('active');
+                    status.style.display = 'block';
+                } else {
+                    card.classList.remove('active');
+                    status.style.display = 'none';
+                }
+            }
+        }
+
+        function openAllAccounts() {
+            Object.keys(accounts).forEach((accountName, index) => {
+                setTimeout(() => {
+                    openAccountWindow(accountName);
+                }, index * 500); // Stagger window opening
+            });
+        }
+
+        function closeAllWindows() {
+            Object.keys(windows).forEach(accountName => {
+                if (windows[accountName] && !windows[accountName].closed) {
+                    windows[accountName].close();
+                }
+            });
+            Object.keys(accounts).forEach(accountName => {
+                updateCardStatus(accountName, false);
+            });
+            Object.keys(windows).forEach(key => delete windows[key]);
+        }
+
+        // Add click handlers to account cards
+        document.querySelectorAll('.account-card').forEach(card => {
+            card.addEventListener('click', () => {
+                const accountName = card.dataset.account;
+                openAccountWindow(accountName);
+            });
+        });
+
+        // Check for closed windows periodically
+        setInterval(() => {
+            Object.keys(windows).forEach(accountName => {
+                if (windows[accountName].closed) {
+                    delete windows[accountName];
+                    updateCardStatus(accountName, false);
+                }
+            });
+        }, 1000);
+    </script>
+</body>
+</html>

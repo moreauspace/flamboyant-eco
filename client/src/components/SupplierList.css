@@ -1,0 +1,200 @@
+.supplier-list-page {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.supplier-table-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.supplier-table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.supplier-table-header h1 {
+  margin: 0;
+  font-size: 22px;
+  color: #111827;
+}
+
+.supplier-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.supplier-list-page .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.supplier-list-page .form-group input,
+.supplier-list-page .form-group textarea {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 14px;
+  text-transform: uppercase;
+}
+
+.supplier-list-page .form-group input:disabled,
+.supplier-list-page .form-group textarea:disabled {
+  background: #f3f4f6;
+  cursor: not-allowed;
+}
+
+.supplier-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.btn-add,
+.btn-save,
+.btn-cancel,
+.btn-edit,
+.btn-delete {
+  border: none;
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-add,
+.btn-save,
+.btn-edit {
+  background: #3b82f6;
+}
+
+.btn-add:hover,
+.btn-save:hover,
+.btn-edit:hover {
+  background: #2563eb;
+}
+
+.btn-cancel {
+  background: #6b7280;
+}
+
+.btn-cancel:hover {
+  background: #4b5563;
+}
+
+.btn-delete {
+  background: #ef4444;
+  margin-left: 8px;
+}
+
+.btn-delete:hover {
+  background: #dc2626;
+}
+
+.btn-add:disabled,
+.btn-save:disabled,
+.btn-cancel:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.action-cell {
+  white-space: nowrap;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+}
+
+.supplier-table-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.supplier-table-card th,
+.supplier-table-card td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 10px;
+  text-align: left;
+}
+
+.supplier-table-card th {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.empty-state {
+  text-align: center;
+  color: #6b7280;
+}
+
+.supplier-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  padding: 16px;
+}
+
+.supplier-modal {
+  width: 100%;
+  max-width: 720px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 10px;
+  padding: 18px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+}
+
+.supplier-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.supplier-modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #111827;
+}
+
+.supplier-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  color: #6b7280;
+  padding: 0 4px;
+}
+
+.supplier-modal-close:hover {
+  color: #111827;
+}
+
+@media (max-width: 720px) {
+  .supplier-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .supplier-table-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
