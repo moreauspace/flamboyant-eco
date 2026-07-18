@@ -144,6 +144,16 @@ db.serialize(() => {
     FOREIGN KEY (created_by) REFERENCES users(id)
   )`);
 
+  db.run(`CREATE TABLE IF NOT EXISTS product_types (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+
   db.run(`CREATE TABLE IF NOT EXISTS supplier_dp (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     supplier_name TEXT NOT NULL,
@@ -293,6 +303,36 @@ db.serialize(() => {
     FOREIGN KEY (plant_id) REFERENCES plants(id),
     FOREIGN KEY (created_by) REFERENCES users(id),
     UNIQUE(employee_id, week_start)
+  )`);
+
+  // Utang karyawan
+  db.run(`CREATE TABLE IF NOT EXISTS employee_debts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    remaining_amount REAL NOT NULL,
+    description TEXT,
+    debt_date DATE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'partial', 'paid')),
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS employee_debt_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    debt_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    payment_date DATE NOT NULL,
+    method TEXT NOT NULL DEFAULT 'manual' CHECK(method IN ('manual', 'salary')),
+    weekly_payroll_id INTEGER,
+    notes TEXT,
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (debt_id) REFERENCES employee_debts(id) ON DELETE CASCADE,
+    FOREIGN KEY (weekly_payroll_id) REFERENCES weekly_payroll(id) ON DELETE SET NULL,
+    FOREIGN KEY (created_by) REFERENCES users(id)
   )`);
 
   // Kas & Rekening Bank (wallet perusahaan)

@@ -1,4 +1,5 @@
 const { formatDateId } = require('./dateUtils');
+const { toNumber } = require('./numberFormat');
 
 const buildOngkosLines = (params) => {
   const modes = new Set(
@@ -38,15 +39,21 @@ const buildOngkosLines = (params) => {
   return lines;
 };
 
-const formatRupiah = (value) => `Rp ${Math.round(value).toLocaleString('id-ID')}`;
+const formatRupiah = (value) => `Rp ${Math.round(toNumber(value)).toLocaleString('id-ID')}`;
+
+const formatQty = (value) => {
+  const n = toNumber(value);
+  if (n === 0) return '';
+  return n.toLocaleString('id-ID', { maximumFractionDigits: 3 });
+};
 
 const buildNotaPembelianHtml = (data) => {
   const formattedDate = formatDateId(data.date);
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
 
-  const ongkosTotal = (data.ongkos_lines || []).reduce((sum, line) => sum + line.total, 0);
-  const netJumlah = data.total_amount - ongkosTotal;
+  const ongkosTotal = (data.ongkos_lines || []).reduce((sum, line) => sum + toNumber(line.total), 0);
+  const netJumlah = toNumber(data.total_amount) - ongkosTotal;
 
   const itemRowsHtml = data.items
     .map(
@@ -55,7 +62,7 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-no">${index + 1}</td>
         <td class="col-name">${item.goods_name}</td>
         <td class="col-num">${item.bal || ''}</td>
-        <td class="col-num">${item.kg ? item.kg.toLocaleString('id-ID') : ''}</td>
+        <td class="col-num">${formatQty(item.kg)}</td>
         <td class="col-num">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
@@ -245,7 +252,7 @@ const buildNotaPembelianHtml = (data) => {
       <tr class="summary-row">
         <td colspan="2">Jumlah</td>
         <td class="col-num">${data.total_bal}</td>
-        <td class="col-num">${data.total_kg.toLocaleString('id-ID')}</td>
+        <td class="col-num">${formatQty(data.total_kg)}</td>
         <td></td>
         <td></td>
         <td class="col-money">${formatRupiah(netJumlah)}</td>

@@ -9,6 +9,14 @@ import {
 } from '../utils/dateUtils';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
 import { buildNotaPembelianHtml, buildOngkosLines } from '../utils/notaPembelianHtml';
+import {
+  formatThousandsInput,
+  parseThousandsNumber,
+  parseThousandsInteger,
+  parseMoneyDisplayToNumber,
+  formatIntegerRupiahInput,
+  parseDecimalPercent,
+} from '../utils/numberFormat';
 import './IncomingStockCalendar.css';
 
 interface IncomingStockItem {
@@ -72,17 +80,10 @@ interface SupplierMaster {
   supplier_code?: string | null;
 }
 
-const GOODS_LIST = [
-  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
-  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
-  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
-  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
-  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
-  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
-  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
-  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
-  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
-];
+interface ProductType {
+  id: number;
+  name: string;
+}
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
@@ -117,6 +118,7 @@ const IncomingStockCalendar: React.FC = () => {
   const [showSuccessNotification, setShowSuccessNotification] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
+  const [productTypes, setProductTypes] = useState<ProductType[]>([]);
 
   const showNotification = (message: string) => {
     setSuccessMessage(message);
@@ -159,6 +161,7 @@ const IncomingStockCalendar: React.FC = () => {
   useEffect(() => {
     fetchDatesWithData();
     fetchSupplierMasterList();
+    fetchProductTypes();
   }, []);
 
   useEffect(() => {
@@ -235,6 +238,16 @@ const IncomingStockCalendar: React.FC = () => {
     } catch (error) {
       console.error('Error fetching supplier master list:', error);
       setSupplierMasterList([]);
+    }
+  };
+
+  const fetchProductTypes = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/product-types');
+      setProductTypes(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching product types:', error);
+      setProductTypes([]);
     }
   };
 
@@ -544,24 +557,6 @@ const IncomingStockCalendar: React.FC = () => {
     setFormData({ ...formData, items: newItems });
   };
 
-  const formatThousandsInput = (raw: string): string => {
-    const digits = raw.replace(/\D/g, '');
-    if (!digits) return '';
-    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  };
-
-  const parseThousandsNumber = (value: string): number => {
-    const cleaned = value.replace(/\./g, '').replace(',', '.');
-    const parsed = Number(cleaned);
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-
-  const parseThousandsInteger = (value: string): number => {
-    const digits = value.replace(/\D/g, '');
-    if (!digits) return 0;
-    return parseInt(digits, 10);
-  };
-
   const handleItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
     handleItemChange(index, field, formatThousandsInput(value));
   };
@@ -601,12 +596,7 @@ const IncomingStockCalendar: React.FC = () => {
     return weight * pricePerKg;
   };
 
-  const parsePotonganPercent = (value: string): number => {
-    const cleaned = value.replace(',', '.').replace(/[^\d.]/g, '');
-    const parsed = parseFloat(cleaned);
-    if (!Number.isFinite(parsed) || parsed < 0) return 0;
-    return Math.min(100, parsed);
-  };
+  const parsePotonganPercent = (value: string): number => parseDecimalPercent(value);
 
   const calculateItemTotal = (index: number) => {
     const item = formData.items[index];
@@ -623,22 +613,6 @@ const IncomingStockCalendar: React.FC = () => {
     const subtotal = weight * pricePerKg;
     const potongan = parsePotonganPercent(editFormData.potongan || '0');
     return subtotal * (1 - potongan / 100);
-  };
-
-  /** Tampilan rupiah tanpa desimal: hanya digit + titik pemisah ribuan (id-ID). */
-  const formatIntegerRupiahInput = (raw: string): string => {
-    const digits = raw.replace(/\D/g, '');
-    if (!digits) return '';
-    const trimmed = digits.replace(/^0+(?=\d)/, '');
-    const core = trimmed || '0';
-    return core.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  };
-
-  const parseMoneyDisplayToNumber = (value: string): number => {
-    const digits = value.replace(/\D/g, '');
-    if (!digits) return 0;
-    const n = Number(digits);
-    return Number.isFinite(n) ? n : 0;
   };
 
   const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
@@ -1043,8 +1017,12 @@ const IncomingStockCalendar: React.FC = () => {
                   value={editFormData.goods_name}
                   onChange={(e) => setEditFormData({ ...editFormData, goods_name: e.target.value })}
                 >
-                  {GOODS_LIST.map(good => (
-                    <option key={good} value={good}>{good}</option>
+                  {editFormData.goods_name &&
+                    !productTypes.some((productType) => productType.name === editFormData.goods_name) && (
+                      <option value={editFormData.goods_name}>{editFormData.goods_name}</option>
+                    )}
+                  {productTypes.map((productType) => (
+                    <option key={productType.id} value={productType.name}>{productType.name}</option>
                   ))}
                 </select>
               </div>
@@ -1554,8 +1532,12 @@ const IncomingStockCalendar: React.FC = () => {
                               required
                             >
                               <option value="">Pilih Barang</option>
-                              {GOODS_LIST.map(good => (
-                                <option key={good} value={good}>{good}</option>
+                              {item.goods_name &&
+                                !productTypes.some((productType) => productType.name === item.goods_name) && (
+                                  <option value={item.goods_name}>{item.goods_name}</option>
+                                )}
+                              {productTypes.map((productType) => (
+                                <option key={productType.id} value={productType.name}>{productType.name}</option>
                               ))}
                             </select>
                           </td>
@@ -1667,8 +1649,12 @@ const IncomingStockCalendar: React.FC = () => {
                               onChange={(e) => handleReturnItemChange(index, 'goods_name', e.target.value)}
                             >
                               <option value="">Pilih Barang</option>
-                              {GOODS_LIST.map(good => (
-                                <option key={good} value={good}>{good}</option>
+                              {item.goods_name &&
+                                !productTypes.some((productType) => productType.name === item.goods_name) && (
+                                  <option value={item.goods_name}>{item.goods_name}</option>
+                                )}
+                              {productTypes.map((productType) => (
+                                <option key={productType.id} value={productType.name}>{productType.name}</option>
                               ))}
                             </select>
                           </td>

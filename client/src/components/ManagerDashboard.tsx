@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { toNumber } from '../utils/numberFormat';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import AccountManagement from './AccountManagement';
@@ -117,8 +118,8 @@ const ManagerDashboard: React.FC = () => {
       if (groupedMap.has(key)) {
         const existing = groupedMap.get(key)!;
         existing.items.push(stock);
-        existing.total_weight += stock.weight;
-        existing.total_price += (stock.total_price || stock.price || 0);
+        existing.total_weight += toNumber(stock.weight);
+        existing.total_price += toNumber(stock.total_price || stock.price);
         
         // Update goods list
         const goodsCount = new Map<string, number>();
@@ -137,13 +138,13 @@ const ManagerDashboard: React.FC = () => {
         });
         existing.goods_list = goodsList.join(', ');
       } else {
-        const price = stock.total_price || stock.price || 0;
+        const price = toNumber(stock.total_price || stock.price);
         groupedMap.set(key, {
           date: dateKey,
           supplier_name: stock.supplier_name,
           code: stock.code,
           goods_list: stock.goods_name,
-          total_weight: stock.weight,
+          total_weight: toNumber(stock.weight),
           total_price: price,
           items: [stock],
           created_by_name: stock.created_by_name,
@@ -164,7 +165,7 @@ const ManagerDashboard: React.FC = () => {
       if (groupedMap.has(key)) {
         const existing = groupedMap.get(key)!;
         existing.items.push(stock);
-        existing.total_revenue += stock.revenue_after_fee;
+        existing.total_revenue += toNumber(stock.revenue_after_fee);
         // If any item is unpaid, the group status should be unpaid
         // Only if all items are paid, the group status is paid
         if (stock.payment_status !== 'paid') {
@@ -175,7 +176,7 @@ const ManagerDashboard: React.FC = () => {
           date: dateKey,
           customer_name: stock.customer_name,
           product_name: stock.product_name,
-          total_revenue: stock.revenue_after_fee,
+          total_revenue: toNumber(stock.revenue_after_fee),
           items: [stock],
           payment_status: stock.payment_status || 'unpaid',
           created_by_name: stock.created_by_name,

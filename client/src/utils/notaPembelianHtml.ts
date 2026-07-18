@@ -1,3 +1,6 @@
+import { toNumber } from './numberFormat';
+import { formatDateDisplayId } from './dateUtils';
+
 export interface NotaItemRow {
   goods_name: string;
   bal: number;
@@ -72,13 +75,6 @@ export const buildOngkosLines = (params: {
   return lines;
 };
 
-const formatDateDisplayId = (dateStr: string) => {
-  if (!dateStr) return '';
-  const [year, month, day] = dateStr.split('-');
-  if (!year || !month || !day) return dateStr;
-  return `${day}/${month}/${year}`;
-};
-
 const formatRupiah = (value: number) => `Rp ${Math.round(value).toLocaleString('id-ID')}`;
 
 export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
@@ -86,8 +82,14 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
 
-  const ongkosTotal = data.ongkos_lines.reduce((sum, line) => sum + line.total, 0);
-  const netJumlah = data.total_amount - ongkosTotal;
+  const ongkosTotal = data.ongkos_lines.reduce((sum, line) => sum + toNumber(line.total), 0);
+  const netJumlah = toNumber(data.total_amount) - ongkosTotal;
+
+  const formatQty = (value: number) => {
+    const n = toNumber(value);
+    if (n === 0) return '';
+    return n.toLocaleString('id-ID', { maximumFractionDigits: 3 });
+  };
 
   const itemRowsHtml = data.items
     .map(
@@ -96,7 +98,7 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
         <td class="col-no">${index + 1}</td>
         <td class="col-name">${item.goods_name}</td>
         <td class="col-num">${item.bal || ''}</td>
-        <td class="col-num">${item.kg ? item.kg.toLocaleString('id-ID') : ''}</td>
+        <td class="col-num">${formatQty(item.kg)}</td>
         <td class="col-num">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
@@ -286,7 +288,7 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
       <tr class="summary-row">
         <td colspan="2">Jumlah</td>
         <td class="col-num">${data.total_bal}</td>
-        <td class="col-num">${data.total_kg.toLocaleString('id-ID')}</td>
+        <td class="col-num">${formatQty(data.total_kg)}</td>
         <td></td>
         <td></td>
         <td class="col-money">${formatRupiah(netJumlah)}</td>

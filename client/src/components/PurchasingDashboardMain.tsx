@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer, Cell } from 'recharts';
+import { toNumber, sumNumbers } from '../utils/numberFormat';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import './PurchasingDashboard.css';
 
@@ -46,8 +47,8 @@ const PurchasingDashboardMain: React.FC = () => {
         .filter((item: StockSummary) => (item.total_quantity || 0) > 0)
         .map((item: StockSummary): ChartData => ({
           goods_name: item.goods_name,
-          weight: parseFloat(item.total_quantity.toString()) || 0,
-          color: getStockColor(parseFloat(item.total_quantity.toString()) || 0)
+          weight: toNumber(item.total_quantity),
+          color: getStockColor(toNumber(item.total_quantity))
         }))
         .sort((a: ChartData, b: ChartData) => b.weight - a.weight); // Sort by weight descending
       setStockSummary(filteredData);
@@ -69,7 +70,7 @@ const PurchasingDashboardMain: React.FC = () => {
       const totalWeight = response.data.totalWeight || 0;
       setStats(prev => ({
         ...prev,
-        totalWeight
+        totalWeight: toNumber(totalWeight)
       }));
       console.log('Dashboard: Updated total weight:', totalWeight, 'kg');
     } catch (error) {
@@ -82,9 +83,11 @@ const PurchasingDashboardMain: React.FC = () => {
       const response = await axios.get('/api/purchasing/incoming-stock');
       const allStocks = response.data.data || [];
       // Calculate total value (only for new goods, excluding return goods)
-      const totalValue = allStocks
-        .filter((stock: any) => !stock.is_return_goods)
-        .reduce((sum: number, stock: any) => sum + (stock.total_price || 0), 0);
+      const totalValue = sumNumbers(
+        allStocks
+          .filter((stock: any) => !stock.is_return_goods)
+          .map((stock: any) => stock.total_price)
+      );
       setStats(prev => ({
         ...prev,
         totalValue

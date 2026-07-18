@@ -54,7 +54,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/product-types') ? 'active' : ''}
                 >
                   📥 Stok Masuk
                 </Link>
@@ -73,6 +73,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   className={isActive(`${basePath}/suppliers`) ? 'active' : ''}
                 >
                   🏢 Daftar Supplier
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/product-types`}
+                  className={isActive(`${basePath}/product-types`) ? 'active' : ''}
+                >
+                  🏷️ Jenis Barang
                 </Link>
               </li>
             </>
@@ -181,6 +189,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               </li>
               <li>
                 <Link
+                  to={`${basePath}/utang-karyawan`}
+                  className={isActive(`${basePath}/utang-karyawan`) ? 'active' : ''}
+                >
+                  🧾 Utang Karyawan
+                </Link>
+              </li>
+              <li>
+                <Link
                   to={`${basePath}/karyawan`}
                   className={isActive(`${basePath}/karyawan`) ? 'active' : ''}
                 >
@@ -195,6 +211,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     !location.pathname.includes('/dashboard') &&
                     !location.pathname.includes('/presensi') &&
                     !location.pathname.includes('/gaji') &&
+                    !location.pathname.includes('/utang-karyawan') &&
                     !location.pathname.includes('/karyawan') &&
                     !location.pathname.includes('/akun-uang') &&
                     !location.pathname.includes('/mutasi') &&

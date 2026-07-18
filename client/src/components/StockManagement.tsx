@@ -10,25 +10,13 @@ interface ChartData {
   color?: string;
 }
 
-const GOODS_LIST = [
-  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
-  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
-  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
-  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
-  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
-  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
-  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
-  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
-  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
-];
-
-const mergeWithAllProducts = (apiItems: any[]) => {
+const mergeWithAllProducts = (apiItems: any[], productNames: string[]) => {
   const stockMap = new Map(
     apiItems.map((item) => [item.goods_name, item])
   );
 
   const allNames = new Set<string>([
-    ...GOODS_LIST,
+    ...productNames,
     ...apiItems.map((item) => item.goods_name)
   ]);
 
@@ -58,22 +46,43 @@ const StockManagement: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [chartDataNewGoods, setChartDataNewGoods] = useState<ChartData[]>([]);
   const [chartDataReturnGoods, setChartDataReturnGoods] = useState<ChartData[]>([]);
+  const [productNames, setProductNames] = useState<string[]>([]);
+
+  const fetchProductTypes = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/product-types');
+      const names = (response.data.data || []).map((item: { name: string }) => item.name);
+      setProductNames(names);
+      return names as string[];
+    } catch (error) {
+      console.error('Error fetching product types:', error);
+      setProductNames([]);
+      return [] as string[];
+    }
+  };
 
   useEffect(() => {
-    fetchSummary();
-    fetchSummaryReturn();
-    fetchTotal();
-    fetchTotalReturn();
-    setLoading(false);
-    
+    const load = async () => {
+      const names = await fetchProductTypes();
+      await Promise.all([
+        fetchSummary(names),
+        fetchSummaryReturn(names),
+        fetchTotal(),
+        fetchTotalReturn()
+      ]);
+      setLoading(false);
+    };
+    load();
+
     // Auto-refresh summary and total every 3 seconds to stay synchronized with dashboard
-    const interval = setInterval(() => {
-      fetchSummary();
-      fetchSummaryReturn();
+    const interval = setInterval(async () => {
+      const names = await fetchProductTypes();
+      fetchSummary(names);
+      fetchSummaryReturn(names);
       fetchTotal();
       fetchTotalReturn();
     }, 3000);
-    
+
     return () => clearInterval(interval);
   }, []);
 
@@ -97,11 +106,11 @@ const StockManagement: React.FC = () => {
     return '#10b981'; // Green - safe
   };
 
-  const fetchSummary = async () => {
+  const fetchSummary = async (names: string[] = productNames) => {
     try {
       const response = await axios.get('/api/purchasing/stock/summary');
       const data = response.data.data || [];
-      const sortedData = mergeWithAllProducts(data);
+      const sortedData = mergeWithAllProducts(data, names);
       setSummary(sortedData);
       
       // Convert to chart data format with color coding (same as dashboard)
@@ -145,11 +154,11 @@ const StockManagement: React.FC = () => {
     }
   };
 
-  const fetchSummaryReturn = async () => {
+  const fetchSummaryReturn = async (names: string[] = productNames) => {
     try {
       const response = await axios.get('/api/purchasing/stock/summary-return');
       const data = response.data.data || [];
-      const sortedData = mergeWithAllProducts(data);
+      const sortedData = mergeWithAllProducts(data, names);
       setSummaryReturn(sortedData);
       
       // Convert to chart data format (normal bar chart, no color coding)

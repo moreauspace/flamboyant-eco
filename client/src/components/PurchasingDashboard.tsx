@@ -6,6 +6,7 @@ import IncomingStockCalendar from './IncomingStockCalendar';
 import StockManagement from './StockManagement';
 import SupplierList from './SupplierList';
 import SupplierDP from './SupplierDP';
+import ProductTypeList from './ProductTypeList';
 
 const PurchasingDashboard: React.FC = () => {
   return (
@@ -16,6 +17,7 @@ const PurchasingDashboard: React.FC = () => {
         <Route path="/stock" element={<StockManagement />} />
         <Route path="/dp-supplier" element={<SupplierDP />} />
         <Route path="/suppliers" element={<SupplierList />} />
+        <Route path="/product-types" element={<ProductTypeList />} />
       </Routes>
     </Layout>
   );

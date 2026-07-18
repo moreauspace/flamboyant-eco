@@ -1,6 +1,8 @@
 const express = require('express');
+const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
+const { listProductTypes } = require('../utils/productTypes');
 
 const router = express.Router();
 
@@ -17,6 +19,17 @@ const {
 } = require('../utils/customerDp');
 const { computeNotaPayment } = require('../utils/notaPayment');
 const { postTagihanCustomerPayment } = require('../utils/moneyMutation');
+
+// Read-only product types for Stok Keluar dropdowns (managed in Purchasing)
+router.get('/product-types', (req, res) => {
+  listProductTypes((err, rows) => {
+    if (err) {
+      console.error('Error fetching product types for sales:', err);
+      return res.status(500).json({ error: 'Error mengambil jenis barang' });
+    }
+    res.json({ data: rows || [] });
+  });
+});
 
 // Helper function to sync outgoing stock to stock management (subtract from stock)
 const syncOutgoingStockToStock = (goods_name, weight, departure_date, callback) => {
@@ -217,12 +230,11 @@ router.get('/outgoing-stock', (req, res) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
-      res.json({ data: rows });
+      res.json({ data: (rows || []).map((row) => normalizeOutgoingStockRow(row)) });
     }
   );
 });
 
-// Add outgoing stock
 router.post('/outgoing-stock', (req, res) => {
   const {
     customer_name,
@@ -724,9 +736,9 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
         }
         const group = customerMap.get(customer);
         group.items.push(row);
-        group.total_weight += (row.weight || 0);
-        group.total_quantity += (row.quantity || 0);
-        group.total_revenue += (row.revenue_after_fee || 0);
+        group.total_weight += toNumber(row.weight);
+        group.total_quantity += toNumber(row.quantity);
+        group.total_revenue += toNumber(row.revenue_after_fee);
       });
       
       const customers = Array.from(customerMap.values());

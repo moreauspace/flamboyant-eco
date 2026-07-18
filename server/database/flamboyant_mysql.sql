@@ -17,6 +17,8 @@ DROP TABLE IF EXISTS stock;
 DROP TABLE IF EXISTS otp_codes;
 DROP TABLE IF EXISTS money_mutations;
 DROP TABLE IF EXISTS money_accounts;
+DROP TABLE IF EXISTS employee_debt_payments;
+DROP TABLE IF EXISTS employee_debts;
 DROP TABLE IF EXISTS weekly_payroll;
 DROP TABLE IF EXISTS attendance;
 DROP TABLE IF EXISTS salary_records;
@@ -27,6 +29,7 @@ DROP TABLE IF EXISTS customers;
 DROP TABLE IF EXISTS payment_accounts;
 DROP TABLE IF EXISTS supplier_dp;
 DROP TABLE IF EXISTS suppliers;
+DROP TABLE IF EXISTS product_types;
 DROP TABLE IF EXISTS outgoing_stock;
 DROP TABLE IF EXISTS incoming_stock;
 DROP TABLE IF EXISTS user_roles;
@@ -135,6 +138,20 @@ CREATE TABLE outgoing_stock (
   PRIMARY KEY (id),
   CONSTRAINT fk_outgoing_stock_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE product_types (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(255) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_product_types_name (name),
+  CONSTRAINT fk_product_types_created_by
+    FOREIGN KEY (created_by) REFERENCES users(id)
+    ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE customers (
@@ -325,6 +342,42 @@ CREATE TABLE weekly_payroll (
   CONSTRAINT fk_weekly_payroll_plant
     FOREIGN KEY (plant_id) REFERENCES plants(id),
   CONSTRAINT fk_weekly_payroll_created_by
+    FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE employee_debts (
+  id INT NOT NULL AUTO_INCREMENT,
+  employee_id INT NOT NULL,
+  amount DECIMAL(18,3) NOT NULL,
+  remaining_amount DECIMAL(18,3) NOT NULL,
+  description TEXT,
+  debt_date DATE NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'open',
+  created_by INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_employee_debts_employee
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  CONSTRAINT fk_employee_debts_created_by
+    FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE employee_debt_payments (
+  id INT NOT NULL AUTO_INCREMENT,
+  debt_id INT NOT NULL,
+  amount DECIMAL(18,3) NOT NULL,
+  payment_date DATE NOT NULL,
+  method VARCHAR(20) NOT NULL DEFAULT 'manual',
+  weekly_payroll_id INT NULL,
+  notes TEXT,
+  created_by INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  CONSTRAINT fk_employee_debt_payments_debt
+    FOREIGN KEY (debt_id) REFERENCES employee_debts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_employee_debt_payments_payroll
+    FOREIGN KEY (weekly_payroll_id) REFERENCES weekly_payroll(id) ON DELETE SET NULL,
+  CONSTRAINT fk_employee_debt_payments_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
 

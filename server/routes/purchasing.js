@@ -9,6 +9,12 @@ const { buildNotaPembelianHtml, buildOngkosLines } = require('../utils/notaPembe
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
+const { toNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
+const {
+  ensureProductTypesTable,
+  listProductTypes,
+  isDuplicateError
+} = require('../utils/productTypes');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -148,6 +154,112 @@ const removeStockFromIncomingStock = (goods_name, weight, arrival_date, isReturn
 // All routes require authentication and purchasing role (or manager)
 router.use(authenticateToken);
 router.use(checkRole('purchasing'));
+
+// =========================
+// Product Type Master CRUD
+// =========================
+
+router.get('/product-types', (req, res) => {
+  listProductTypes((err, rows) => {
+    if (err) {
+      console.error('Error fetching product types:', err);
+      return res.status(500).json({ error: 'Error mengambil jenis barang' });
+    }
+    res.json({ data: rows || [] });
+  });
+});
+
+router.post('/product-types', (req, res) => {
+  const name = String(req.body.name || '').trim().toUpperCase();
+  if (!name) {
+    return res.status(400).json({ error: 'Nama jenis barang wajib diisi' });
+  }
+
+  ensureProductTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data jenis barang' });
+    }
+    db.get('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM product_types', [], (orderErr, row) => {
+      if (orderErr) {
+        return res.status(500).json({ error: 'Error menentukan urutan jenis barang' });
+      }
+      db.run(
+        'INSERT INTO product_types (name, sort_order, created_by) VALUES (?, ?, ?)',
+        [name, toNumber(row?.max_order) + 1, req.user.id],
+        function(err) {
+          if (err) {
+            if (isDuplicateError(err)) {
+              return res.status(400).json({ error: 'Jenis barang sudah ada' });
+            }
+            console.error('Error adding product type:', err);
+            return res.status(500).json({ error: 'Error menambah jenis barang' });
+          }
+          res.status(201).json({
+            message: 'Jenis barang berhasil ditambahkan',
+            id: this.lastID
+          });
+        }
+      );
+    });
+  });
+});
+
+router.put('/product-types/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const name = String(req.body.name || '').trim().toUpperCase();
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID jenis barang tidak valid' });
+  }
+  if (!name) {
+    return res.status(400).json({ error: 'Nama jenis barang wajib diisi' });
+  }
+
+  ensureProductTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data jenis barang' });
+    }
+    db.run(
+      'UPDATE product_types SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [name, id],
+      function(err) {
+        if (err) {
+          if (isDuplicateError(err)) {
+            return res.status(400).json({ error: 'Jenis barang sudah ada' });
+          }
+          console.error('Error updating product type:', err);
+          return res.status(500).json({ error: 'Error mengubah jenis barang' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Jenis barang tidak ditemukan' });
+        }
+        res.json({ message: 'Jenis barang berhasil diubah' });
+      }
+    );
+  });
+});
+
+router.delete('/product-types/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID jenis barang tidak valid' });
+  }
+
+  ensureProductTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data jenis barang' });
+    }
+    db.run('DELETE FROM product_types WHERE id = ?', [id], function(err) {
+      if (err) {
+        console.error('Error deleting product type:', err);
+        return res.status(500).json({ error: 'Error menghapus jenis barang' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Jenis barang tidak ditemukan' });
+      }
+      res.json({ message: 'Jenis barang berhasil dihapus' });
+    });
+  });
+});
 
 // =========================
 // Supplier Master CRUD
@@ -731,11 +843,7 @@ router.get('/incoming-stock', (req, res) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
-      // Convert is_return_goods from integer to boolean
-      const formattedRows = rows.map(row => ({
-        ...row,
-        is_return_goods: row.is_return_goods === 1
-      }));
+      const formattedRows = rows.map((row) => normalizeIncomingStockRow(row));
       res.json({ data: formattedRows });
     }
   );
@@ -844,13 +952,12 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
           });
         }
         const group = supplierMap.get(supplier);
-        group.items.push({
+        group.items.push(normalizeIncomingStockRow({
           ...row,
-          is_return_goods: row.is_return_goods === 1
-        });
-        group.total_bal += (row.jumlah_karung || 0);
-        group.total_kg += row.weight;
-        group.total_amount += row.total_price;
+        }));
+        group.total_bal += toNumber(row.jumlah_karung);
+        group.total_kg += toNumber(row.weight);
+        group.total_amount += toNumber(row.total_price);
       });
       
       const suppliers = Array.from(supplierMap.values());
@@ -875,11 +982,7 @@ router.get('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
-      // Convert is_return_goods from integer to boolean
-      const formattedRows = rows.map(row => ({
-        ...row,
-        is_return_goods: row.is_return_goods === 1
-      }));
+      const formattedRows = rows.map((row) => normalizeIncomingStockRow(row));
       res.json({ data: formattedRows });
     }
   );
@@ -1449,18 +1552,18 @@ router.get('/print-nota', (req, res) => {
       const code = rows[0].code;
       
       const items = rows.map((row, index) => {
-        totalBal += (row.jumlah_karung || 0);
-        totalKg += row.weight;
-        totalAmount += row.total_price;
+        totalBal += toNumber(row.jumlah_karung);
+        totalKg += toNumber(row.weight);
+        totalAmount += toNumber(row.total_price);
         
         return {
           no: index + 1,
           goods_name: row.goods_name,
-          bal: row.jumlah_karung || 0,
-          kg: row.weight,
-          potongan: row.potongan_persen || 0,
-          price: row.price_per_kg,
-          total: row.total_price
+          bal: toNumber(row.jumlah_karung),
+          kg: toNumber(row.weight),
+          potongan: toNumber(row.potongan_persen),
+          price: toNumber(row.price_per_kg),
+          total: toNumber(row.total_price)
         };
       });
 

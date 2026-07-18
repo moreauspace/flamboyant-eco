@@ -59,17 +59,10 @@ interface PaymentAccountMaster {
   account_number: string;
 }
 
-const GOODS_LIST = [
-  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
-  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
-  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
-  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
-  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
-  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
-  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
-  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
-  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
-];
+interface ProductType {
+  id: number;
+  name: string;
+}
 
 const getTonaseForDocument = (
   weight: number | string | undefined,
@@ -326,6 +319,7 @@ const OutgoingStockCalendar: React.FC = () => {
   });
   const [masterCustomers, setMasterCustomers] = useState<CustomerMaster[]>([]);
   const [masterPaymentAccounts, setMasterPaymentAccounts] = useState<PaymentAccountMaster[]>([]);
+  const [productTypes, setProductTypes] = useState<ProductType[]>([]);
 
   // Form state for new input
   const [formData, setFormData] = useState({
@@ -341,6 +335,7 @@ const OutgoingStockCalendar: React.FC = () => {
   useEffect(() => {
     fetchDatesWithData();
     fetchMasterData();
+    fetchProductTypes();
   }, []);
 
   useEffect(() => {
@@ -390,6 +385,16 @@ const OutgoingStockCalendar: React.FC = () => {
       setMasterPaymentAccounts(accountsRes.data.data || []);
     } catch (error) {
       console.error('Error fetching master data:', error);
+    }
+  };
+
+  const fetchProductTypes = async () => {
+    try {
+      const response = await axios.get('/api/sales/product-types');
+      setProductTypes(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching product types:', error);
+      setProductTypes([]);
     }
   };
 
@@ -1563,8 +1568,12 @@ const OutgoingStockCalendar: React.FC = () => {
                           value={editFormData.product_name}
                           onChange={(e) => setEditFormData({ ...editFormData, product_name: e.target.value })}
                         >
-                          {GOODS_LIST.map(good => (
-                            <option key={good} value={good}>{good}</option>
+                          {editFormData.product_name &&
+                            !productTypes.some((productType) => productType.name === editFormData.product_name) && (
+                              <option value={editFormData.product_name}>{editFormData.product_name}</option>
+                            )}
+                          {productTypes.map((productType) => (
+                            <option key={productType.id} value={productType.name}>{productType.name}</option>
                           ))}
                         </select>
                       </td>
@@ -1796,8 +1805,12 @@ const OutgoingStockCalendar: React.FC = () => {
                             required
                           >
                             <option value="">Pilih Produk</option>
-                            {GOODS_LIST.map(good => (
-                              <option key={good} value={good}>{good}</option>
+                            {item.product_name &&
+                              !productTypes.some((productType) => productType.name === item.product_name) && (
+                                <option value={item.product_name}>{item.product_name}</option>
+                              )}
+                            {productTypes.map((productType) => (
+                              <option key={productType.id} value={productType.name}>{productType.name}</option>
                             ))}
                           </select>
                         </td>

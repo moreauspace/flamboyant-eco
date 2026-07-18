@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer, Cell } from 'recharts';
 import { isSameMonthJakarta } from '../utils/dateUtils';
+import { toNumber, sumNumbers } from '../utils/numberFormat';
 import './SalesDashboard.css';
 
 interface OutgoingStock {
@@ -108,8 +109,8 @@ const SalesDashboardMain: React.FC = () => {
       setStocks(stocks);
       
       // Calculate stats
-      const totalWeight = stocks.reduce((sum: number, stock: any) => sum + (stock.weight || 0), 0);
-      const totalRevenue = stocks.reduce((sum: number, stock: any) => sum + (stock.revenue_after_fee || 0), 0);
+      const totalWeight = sumNumbers(stocks.map((stock: any) => stock.weight));
+      const totalRevenue = sumNumbers(stocks.map((stock: any) => stock.revenue_after_fee));
       const thisMonth = stocks.filter((stock: any) =>
         isSameMonthJakarta(stock.departure_date)
       ).length;

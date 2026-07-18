@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplayId } from '../utils/dateUtils';
+import { parseThousandsNumber } from '../utils/numberFormat';
 import './PurchasingDashboard.css';
 
 interface IncomingStock {
@@ -20,21 +21,15 @@ interface IncomingStock {
   created_by_name: string;
 }
 
-const GOODS_LIST = [
-  'PPW MERAH', 'PPW HIJAU', 'PPW BIRU', 'PPW MERAH MAMBO', 'PPW HIJAU MAMBO', 'PPW BIRU MAMBO',
-  'PP BENING', 'PP KUNING', 'PP MAMBO', 'PP MAMBO BLEJIT', 'PPH', 'P3',
-  'GELAS A', 'GELAS B', 'GINASTEL', 'MONTY',
-  'BLW MERAH', 'BLW HIJAU/KUNING', 'BLW BIRU', 'BLW HITAM', 'BLP', 'NASO',
-  'MESRAN MERAH', 'MESRAN HIJAU/KUNIN', 'MESRAN BIRU', 'MESRAN HITAM',
-  'ABU', 'TUTUP', 'DECOLID', 'TUTUP GALON', 'LD GALON', 'LDH',
-  'LD MERAH', 'LD ORANGE', 'LD HIJAU', 'LD MAMBO',
-  'CINCIN', 'KELEMAN PK', 'KELEMAN HITAM', 'KELEMAN MAMBO', 'KELEMAN PUTIH',
-  'KELEMAN HIJAU', 'KELEMAN BIRU', 'KELEMAN MERAH', 'INFUS', 'RUM', 'PP ABU'
-];
+interface ProductType {
+  id: number;
+  name: string;
+}
 
 const PurchasingDashboardPage: React.FC = () => {
   const { t } = useLanguage();
   const [stocks, setStocks] = useState<IncomingStock[]>([]);
+  const [productTypes, setProductTypes] = useState<ProductType[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -53,6 +48,7 @@ const PurchasingDashboardPage: React.FC = () => {
 
   useEffect(() => {
     fetchStocks();
+    fetchProductTypes();
   }, []);
 
   const fetchStocks = async () => {
@@ -66,9 +62,19 @@ const PurchasingDashboardPage: React.FC = () => {
     }
   };
 
+  const fetchProductTypes = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/product-types');
+      setProductTypes(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching product types:', error);
+      setProductTypes([]);
+    }
+  };
+
   const calculateTotal = () => {
-    const weight = parseFloat(formData.weight) || 0;
-    const pricePerKg = parseFloat(formData.price_per_kg) || 0;
+    const weight = parseThousandsNumber(formData.weight);
+    const pricePerKg = parseThousandsNumber(formData.price_per_kg);
     return weight * pricePerKg;
   };
 
@@ -79,8 +85,8 @@ const PurchasingDashboardPage: React.FC = () => {
       const dataToSend = {
         supplier_name: formData.supplier_name,
         goods_name: formData.goods_name,
-        weight: parseFloat(formData.weight.replace(',', '.')) || 0,
-        price_per_kg: parseFloat(formData.price_per_kg.replace(',', '.')) || 0,
+        weight: parseThousandsNumber(formData.weight),
+        price_per_kg: parseThousandsNumber(formData.price_per_kg),
         code: formData.code,
         arrival_date: formData.arrival_date,
         information: formData.information || '',
@@ -198,8 +204,12 @@ const PurchasingDashboardPage: React.FC = () => {
                     required
                   >
                     <option value="">-- Pilih Barang --</option>
-                    {GOODS_LIST.map((good) => (
-                      <option key={good} value={good}>{good}</option>
+                    {formData.goods_name &&
+                      !productTypes.some((productType) => productType.name === formData.goods_name) && (
+                        <option value={formData.goods_name}>{formData.goods_name}</option>
+                      )}
+                    {productTypes.map((productType) => (
+                      <option key={productType.id} value={productType.name}>{productType.name}</option>
                     ))}
                   </select>
                 </div>
