@@ -308,6 +308,23 @@ const OutgoingStockCalendar: React.FC = () => {
     payment_status: 'unpaid' as 'paid' | 'unpaid',
     information: ''
   });
+
+  const openRekapStok = async () => {
+    try {
+      const month = currentDate.getMonth() + 1;
+      const year = currentDate.getFullYear();
+      const response = await axios.get('/api/purchasing/rekap-stok', {
+        params: { month, year },
+        responseType: 'text',
+      });
+
+      const monthLabel = String(month).padStart(2, '0');
+      await exportHtmlAsImage(response.data, `rekap-stok-${year}-${monthLabel}`);
+    } catch (error) {
+      console.error('Error downloading rekap stok:', error);
+      setToast({ message: 'Gagal mengunduh PNG rekap stok', type: 'error' });
+    }
+  };
   const [stockOptions, setStockOptions] = useState<{ [key: number]: any[] }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [openSupplierDropdown, setOpenSupplierDropdown] = useState<number | null>(null);
@@ -2117,9 +2134,17 @@ const OutgoingStockCalendar: React.FC = () => {
   return (
     <>
       {!showNewForm && !selectedDate && (
-        <button className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
-          + Catat Barang Keluar
-        </button>
+        <>
+          <button
+            className="btn-rekap-floating btn-rekap-stok-floating"
+            onClick={openRekapStok}
+          >
+            Rekap Stok
+          </button>
+          <button className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
+            + Catat Barang Keluar
+          </button>
+        </>
       )}
       {toast && (
         <div className={`outgoing-toast outgoing-toast-${toast.type}`} role="alert">

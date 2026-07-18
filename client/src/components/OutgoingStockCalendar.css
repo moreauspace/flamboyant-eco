@@ -96,6 +96,33 @@
   border: none;
 }
 
+.btn-rekap-floating {
+  position: fixed;
+  top: 16px;
+  left: 270px;
+  width: auto;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 4px;
+  background: #3b82f6;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 1200;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+  transition: background 0.3s;
+}
+
+.btn-rekap-floating:hover {
+  background: #2563eb;
+}
+
+.btn-rekap-stok-floating {
+  top: 66px;
+}
+
 .btn-new-stock {
   width: 100%;
   padding: 15px;
@@ -717,6 +744,26 @@
 
 .supplier-cut-table tbody tr.is-selected {
   background: #eff6ff;
+}
+
+@media (max-width: 720px) {
+  .btn-rekap-floating {
+    left: 16px;
+    top: 12px;
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+
+  .btn-rekap-stok-floating {
+    top: 52px;
+  }
+
+  .btn-new-stock-floating {
+    right: 16px;
+    top: 12px;
+    font-size: 12px;
+    padding: 8px 10px;
+  }
 }
 
 .supplier-cut-table .col-check {
