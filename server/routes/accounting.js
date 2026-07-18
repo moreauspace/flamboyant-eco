@@ -440,6 +440,306 @@ router.delete('/employees/:id', (req, res) => {
   });
 });
 
+function debtStatusFromRemaining(amount, remaining) {
+  if (remaining <= 0) return 'paid';
+  if (remaining < amount) return 'partial';
+  return 'open';
+}
+
+function applyPaymentToDebt(debtId, payAmount, paymentDate, method, weeklyPayrollId, notes, createdBy, callback) {
+  db.get('SELECT * FROM employee_debts WHERE id = ?', [debtId], (err, debt) => {
+    if (err || !debt) return callback(err || new Error('Utang tidak ditemukan'));
+    if (debt.remaining_amount <= 0) return callback(new Error('Utang sudah lunas'));
+
+    const amount = Math.min(parseFloat(payAmount) || 0, parseFloat(debt.remaining_amount));
+    if (amount <= 0) return callback(new Error('Jumlah pembayaran tidak valid'));
+
+    const newRemaining = Math.round((parseFloat(debt.remaining_amount) - amount) * 1000) / 1000;
+    const newStatus = debtStatusFromRemaining(parseFloat(debt.amount), newRemaining);
+
+    db.run(
+      `INSERT INTO employee_debt_payments (debt_id, amount, payment_date, method, weekly_payroll_id, notes, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [debtId, amount, paymentDate, method, weeklyPayrollId || null, notes || '', createdBy],
+      function (insErr) {
+        if (insErr) return callback(insErr);
+        const paymentId = this.lastID;
+        db.run(
+          `UPDATE employee_debts SET remaining_amount = ?, status = ? WHERE id = ?`,
+          [newRemaining, newStatus, debtId],
+          (updErr) => {
+            if (updErr) return callback(updErr);
+            callback(null, { payment_id: paymentId, amount, remaining_amount: newRemaining, status: newStatus });
+          }
+        );
+      }
+    );
+  });
+}
+
+/** Alokasi potongan gaji ke utang terbuka (FIFO). Skip jika payroll sudah punya payment salary. */
+function applySalaryDebtDeduction(payrollId, employeeId, amount, paymentDate, createdBy, callback) {
+  const cut = parseFloat(amount) || 0;
+  if (cut <= 0) return callback(null, { applied: 0, skipped: true });
+
+  db.get(
+    `SELECT COALESCE(SUM(amount), 0) as total FROM employee_debt_payments
+     WHERE weekly_payroll_id = ? AND method = 'salary'`,
+    [payrollId],
+    (err, row) => {
+      if (err) return callback(err);
+      if (parseFloat(row.total) > 0) {
+        return callback(null, { applied: 0, skipped: true, reason: 'already_applied' });
+      }
+
+      db.all(
+        `SELECT * FROM employee_debts
+         WHERE employee_id = ? AND remaining_amount > 0 AND status IN ('open', 'partial')
+         ORDER BY debt_date ASC, id ASC`,
+        [employeeId],
+        (listErr, debts) => {
+          if (listErr) return callback(listErr);
+          if (!debts || debts.length === 0) {
+            return callback(null, { applied: 0, skipped: true, reason: 'no_open_debts' });
+          }
+
+          let remaining = cut;
+          let applied = 0;
+          let index = 0;
+
+          const next = () => {
+            if (remaining <= 0 || index >= debts.length) {
+              return callback(null, { applied, skipped: false });
+            }
+            const debt = debts[index++];
+            const pay = Math.min(remaining, parseFloat(debt.remaining_amount));
+            applyPaymentToDebt(
+              debt.id,
+              pay,
+              paymentDate,
+              'salary',
+              payrollId,
+              `Potongan gaji (payroll #${payrollId})`,
+              createdBy,
+              (payErr, result) => {
+                if (payErr) return callback(payErr);
+                applied += result.amount;
+                remaining = Math.round((remaining - result.amount) * 1000) / 1000;
+                next();
+              }
+            );
+          };
+          next();
+        }
+      );
+    }
+  );
+}
+
+// --- Utang Karyawan ---
+
+router.get('/employee-debts', (req, res) => {
+  const { employeeId, status, plantId } = req.query;
+  let query = `SELECT d.*, e.name as employee_name, e.position, e.plant_id,
+                      p.name as plant_name, p.code as plant_code
+               FROM employee_debts d
+               JOIN employees e ON e.id = d.employee_id
+               LEFT JOIN plants p ON e.plant_id = p.id
+               WHERE 1=1`;
+  const params = [];
+
+  if (employeeId) {
+    query += ' AND d.employee_id = ?';
+    params.push(employeeId);
+  }
+  if (status) {
+    query += ' AND d.status = ?';
+    params.push(status);
+  } else {
+    // Default: sembunyikan utang yang sudah lunas
+    query += " AND d.status != 'paid'";
+  }
+  if (plantId) {
+    query += ' AND e.plant_id = ?';
+    params.push(plantId);
+  }
+
+  query += ' ORDER BY d.debt_date DESC, d.id DESC';
+
+  db.all(query, params, (err, rows) => {
+    if (err) return res.status(500).json({ error: 'Error mengambil data utang' });
+    const data = (rows || []).map((r) => ({
+      ...r,
+      amount: parseFloat(r.amount) || 0,
+      remaining_amount: parseFloat(r.remaining_amount) || 0,
+    }));
+    const totalRemaining = data.reduce((s, r) => s + r.remaining_amount, 0);
+    res.json({ data, total_remaining: totalRemaining });
+  });
+});
+
+router.get('/employee-debts/summaries', (req, res) => {
+  const { plantId } = req.query;
+  let query = `SELECT d.employee_id, e.name as employee_name,
+                      COALESCE(SUM(d.remaining_amount), 0) as remaining_total
+               FROM employee_debts d
+               JOIN employees e ON e.id = d.employee_id
+               WHERE d.remaining_amount > 0`;
+  const params = [];
+  if (plantId) {
+    query += ' AND e.plant_id = ?';
+    params.push(plantId);
+  }
+  query += ' GROUP BY d.employee_id, e.name';
+
+  db.all(query, params, (err, rows) => {
+    if (err) return res.status(500).json({ error: 'Error mengambil ringkasan utang' });
+    res.json({ data: rows || [] });
+  });
+});
+
+router.get('/employees/:id/debt-summary', (req, res) => {
+  const { id } = req.params;
+  db.get(
+    `SELECT COALESCE(SUM(remaining_amount), 0) as remaining_total,
+            COUNT(*) as open_count
+     FROM employee_debts
+     WHERE employee_id = ? AND remaining_amount > 0`,
+    [id],
+    (err, row) => {
+      if (err) return res.status(500).json({ error: 'Error mengambil ringkasan utang' });
+      res.json({
+        employee_id: parseInt(id, 10),
+        remaining_total: parseFloat(row?.remaining_total) || 0,
+        open_count: row?.open_count || 0,
+      });
+    }
+  );
+});
+
+router.post('/employee-debts', (req, res) => {
+  const { employee_id, amount, description, debt_date } = req.body;
+  const amt = parseFloat(amount);
+
+  if (!employee_id || !amt || amt <= 0 || !debt_date) {
+    return res.status(400).json({ error: 'Karyawan, jumlah (>0), dan tanggal utang diperlukan' });
+  }
+
+  db.get('SELECT id FROM employees WHERE id = ?', [employee_id], (err, emp) => {
+    if (err || !emp) return res.status(400).json({ error: 'Karyawan tidak valid' });
+
+    db.run(
+      `INSERT INTO employee_debts (employee_id, amount, remaining_amount, description, debt_date, status, created_by)
+       VALUES (?, ?, ?, ?, ?, 'open', ?)`,
+      [employee_id, amt, amt, description || '', debt_date, req.user.id],
+      function (insErr) {
+        if (insErr) {
+          console.error('Error INSERT employee_debts:', insErr.message);
+          return res.status(500).json({
+            error: insErr.message.includes("doesn't exist") || insErr.message.includes('no such table')
+              ? 'Tabel utang belum siap. Restart server lalu coba lagi.'
+              : `Error menyimpan utang: ${insErr.message}`,
+          });
+        }
+        res.json({ message: 'Utang berhasil dicatat', id: this.lastID });
+      }
+    );
+  });
+});
+
+router.put('/employee-debts/:id', (req, res) => {
+  const { id } = req.params;
+  const { description, debt_date, amount } = req.body;
+
+  db.get('SELECT * FROM employee_debts WHERE id = ?', [id], (err, debt) => {
+    if (err || !debt) return res.status(404).json({ error: 'Utang tidak ditemukan' });
+
+    db.get(
+      'SELECT COUNT(*) as cnt FROM employee_debt_payments WHERE debt_id = ?',
+      [id],
+      (pErr, pRow) => {
+        if (pErr) return res.status(500).json({ error: 'Error memeriksa pembayaran' });
+        const hasPayments = (pRow?.cnt || 0) > 0;
+
+        if (hasPayments) {
+          db.run(
+            `UPDATE employee_debts SET description = ?, debt_date = ? WHERE id = ?`,
+            [description != null ? description : debt.description, debt_date || debt.debt_date, id],
+            function (updErr) {
+              if (updErr) return res.status(500).json({ error: 'Error mengupdate utang' });
+              res.json({ message: 'Utang berhasil diupdate (jumlah tidak diubah karena sudah ada pembayaran)' });
+            }
+          );
+          return;
+        }
+
+        const newAmount = amount != null ? parseFloat(amount) : parseFloat(debt.amount);
+        if (!newAmount || newAmount <= 0) {
+          return res.status(400).json({ error: 'Jumlah utang harus lebih dari 0' });
+        }
+
+        db.run(
+          `UPDATE employee_debts SET description = ?, debt_date = ?, amount = ?, remaining_amount = ?, status = 'open'
+           WHERE id = ?`,
+          [
+            description != null ? description : debt.description,
+            debt_date || debt.debt_date,
+            newAmount,
+            newAmount,
+            id,
+          ],
+          function (updErr) {
+            if (updErr) return res.status(500).json({ error: 'Error mengupdate utang' });
+            res.json({ message: 'Utang berhasil diupdate' });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.delete('/employee-debts/:id', (req, res) => {
+  const { id } = req.params;
+  db.get('SELECT * FROM employee_debts WHERE id = ?', [id], (err, debt) => {
+    if (err || !debt) return res.status(404).json({ error: 'Utang tidak ditemukan' });
+
+    db.get(
+      'SELECT COUNT(*) as cnt FROM employee_debt_payments WHERE debt_id = ?',
+      [id],
+      (pErr, pRow) => {
+        if (pErr) return res.status(500).json({ error: 'Error memeriksa pembayaran' });
+        if ((pRow?.cnt || 0) > 0) {
+          return res.status(400).json({ error: 'Tidak dapat menghapus utang yang sudah ada pembayaran' });
+        }
+        db.run('DELETE FROM employee_debts WHERE id = ?', [id], function (delErr) {
+          if (delErr) return res.status(500).json({ error: 'Error menghapus utang' });
+          res.json({ message: 'Utang berhasil dihapus' });
+        });
+      }
+    );
+  });
+});
+
+router.post('/employee-debts/:id/payments', (req, res) => {
+  const { id } = req.params;
+  const { amount, payment_date, notes } = req.body;
+  const payAmount = parseFloat(amount);
+  const payDate = payment_date || new Date().toISOString().slice(0, 10);
+
+  if (!payAmount || payAmount <= 0) {
+    return res.status(400).json({ error: 'Jumlah pembayaran harus lebih dari 0' });
+  }
+
+  applyPaymentToDebt(id, payAmount, payDate, 'manual', null, notes || '', req.user.id, (err, result) => {
+    if (err) {
+      const msg = err.message || 'Error mencatat pembayaran';
+      const status = msg.includes('tidak ditemukan') ? 404 : 400;
+      return res.status(status).json({ error: msg });
+    }
+    res.json({ message: 'Pembayaran berhasil dicatat', ...result });
+  });
+});
+
 function sumAttendanceDays(records) {
   return records.reduce((sum, r) => sum + attendanceToDays(r.status), 0);
 }
@@ -796,7 +1096,7 @@ router.post('/salary/generate', (req, res) => {
 
 router.put('/salary/:id', (req, res) => {
   const { id } = req.params;
-  const { bonus, deduction, notes } = req.body;
+  const { bonus, deduction, notes, apply_debt_deduction } = req.body;
 
   db.get('SELECT * FROM weekly_payroll WHERE id = ?', [id], (err, record) => {
     if (err || !record) return res.status(404).json({ error: 'Data gaji tidak ditemukan' });
@@ -806,13 +1106,48 @@ router.put('/salary/:id', (req, res) => {
     const dailyRate = record.daily_rate || record.weekly_salary || 0;
     const totalPay = calcPeriodPay(dailyRate, record.days_present, newBonus, newDeduction);
 
+    let finalNotes = notes != null ? notes : (record.notes || '');
+    if (apply_debt_deduction && parseFloat(newDeduction) > 0) {
+      const tag = `Potong utang: ${newDeduction}`;
+      if (!finalNotes.includes('Potong utang')) {
+        finalNotes = finalNotes ? `${finalNotes} | ${tag}` : tag;
+      }
+    }
+
     db.run(
       `UPDATE weekly_payroll SET bonus = ?, deduction = ?, earned_amount = ?, total_amount = ?, notes = ?
        WHERE id = ?`,
-      [newBonus, newDeduction, totalPay.earnedAmount, totalPay.totalAmount, notes || record.notes || '', id],
+      [newBonus, newDeduction, totalPay.earnedAmount, totalPay.totalAmount, finalNotes, id],
       function (updateErr) {
         if (updateErr) return res.status(500).json({ error: 'Error mengupdate gaji' });
-        res.json({ message: 'Data gaji berhasil diupdate' });
+
+        if (!apply_debt_deduction || parseFloat(newDeduction) <= 0) {
+          return res.json({ message: 'Data gaji berhasil diupdate' });
+        }
+
+        const payDate = record.payment_date || record.week_end || new Date().toISOString().slice(0, 10);
+        applySalaryDebtDeduction(
+          id,
+          record.employee_id,
+          newDeduction,
+          payDate,
+          req.user.id,
+          (debtErr, result) => {
+            if (debtErr) {
+              console.error('Error alokasi potongan utang:', debtErr);
+              return res.json({
+                message: 'Data gaji diupdate, tetapi alokasi utang gagal',
+                debt_error: debtErr.message,
+              });
+            }
+            res.json({
+              message: result?.skipped
+                ? 'Data gaji berhasil diupdate'
+                : `Data gaji diupdate & potongan utang Rp ${result.applied} dialokasikan`,
+              debt_allocation: result,
+            });
+          }
+        );
       }
     );
   });
@@ -839,21 +1174,39 @@ router.put('/salary/:id/mark-paid', (req, res) => {
         function (updErr) {
           if (updErr) return res.status(500).json({ error: 'Error update status pembayaran' });
 
-          postPayrollPayment(
-            {
-              payrollId: id,
-              employeeName: record.employee_name,
-              amount: record.total_amount,
-              date: paymentDate,
-              plantId: record.plant_id,
-              createdBy: req.user.id,
-              moneyAccountId,
-            },
-            (mErr) => {
-              if (mErr) console.error('Error post mutasi gaji:', mErr.message);
-              res.json({ message: 'Gaji dibayar & tercatat di mutasi kas/bank' });
-            }
-          );
+          const finish = () => {
+            postPayrollPayment(
+              {
+                payrollId: id,
+                employeeName: record.employee_name,
+                amount: record.total_amount,
+                date: paymentDate,
+                plantId: record.plant_id,
+                createdBy: req.user.id,
+                moneyAccountId,
+              },
+              (mErr) => {
+                if (mErr) console.error('Error post mutasi gaji:', mErr.message);
+                res.json({ message: 'Gaji dibayar & tercatat di mutasi kas/bank' });
+              }
+            );
+          };
+
+          if (parseFloat(record.deduction) > 0) {
+            applySalaryDebtDeduction(
+              id,
+              record.employee_id,
+              record.deduction,
+              paymentDate,
+              req.user.id,
+              (debtErr) => {
+                if (debtErr) console.error('Error alokasi potongan utang saat bayar gaji:', debtErr);
+                finish();
+              }
+            );
+          } else {
+            finish();
+          }
         }
       );
     }

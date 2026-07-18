@@ -1,0 +1,182 @@
+/* Utang Karyawan — modal & action buttons (dedicated so styles always apply) */
+
+.utang-action-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.utang-btn-bayar,
+.utang-btn-edit,
+.utang-btn-hapus {
+  display: inline-block;
+  width: auto !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 6px 12px !important;
+  font-size: 13px !important;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: Arial, Helvetica, sans-serif;
+  white-space: nowrap;
+}
+
+.utang-btn-bayar {
+  background: #4caf50;
+  color: #fff;
+}
+
+.utang-btn-bayar:hover {
+  background: #45a049;
+}
+
+.utang-btn-edit {
+  background: #e5e7eb;
+  color: #111827;
+}
+
+.utang-btn-edit:hover {
+  background: #d1d5db;
+}
+
+.utang-btn-hapus {
+  background: #f44336;
+  color: #fff;
+}
+
+.utang-btn-hapus:hover {
+  background: #da190b;
+}
+
+.utang-modal-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  background: rgba(15, 23, 42, 0.5) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  z-index: 9999 !important;
+  padding: 16px;
+}
+
+.utang-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 12px;
+  padding: 22px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+}
+
+.utang-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.utang-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  color: #111827;
+}
+
+.utang-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  color: #6b7280;
+  padding: 0 4px;
+}
+
+.utang-modal-close:hover {
+  color: #111827;
+}
+
+.utang-modal-hint {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: #666;
+}
+
+.utang-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.utang-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.utang-form-group label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.utang-form-group input,
+.utang-form-group select {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 14px;
+  font-family: Arial, Helvetica, sans-serif;
+  box-sizing: border-box;
+}
+
+.utang-field-hint {
+  font-size: 12px;
+  color: #888;
+}
+
+.utang-modal-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.utang-btn-primary,
+.utang-btn-secondary {
+  flex: 1;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.utang-btn-primary {
+  background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
+  color: #fff;
+}
+
+.utang-btn-secondary {
+  background: #f3f4f6;
+  color: #333;
+}
+
+@media (max-width: 560px) {
+  .utang-form-row {
+    grid-template-columns: 1fr;
+  }
+}

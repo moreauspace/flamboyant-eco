@@ -18,7 +18,21 @@ export const formatCurrency = (value: number) => `Rp ${formatNumberDots(value)}`
 /** Format angka dengan pemisah ribuan titik: 80000 → 80.000 */
 export function formatNumberDots(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '';
-  const num = typeof value === 'number' ? value : parseRupiahInput(String(value));
+
+  let num: number;
+  if (typeof value === 'number') {
+    num = value;
+  } else {
+    const raw = String(value).trim();
+    // Angka murni / DECIMAL MySQL ("1000000.000") — jangan treat titik sebagai ribuan
+    if (/^-?\d+(\.\d+)?$/.test(raw)) {
+      num = parseFloat(raw);
+    } else {
+      // Input Indonesia: "1.000.000" atau "1.000,50"
+      num = parseRupiahInput(raw);
+    }
+  }
+
   if (Number.isNaN(num)) return '';
 
   const [intPart, decPart] = num.toFixed(2).split('.');

@@ -59,10 +59,11 @@ const SalaryMonitor: React.FC = () => {
   const [weekEnd, setWeekEnd] = useState('');
   const [rows, setRows] = useState<SalaryRow[]>([]);
   const [summary, setSummary] = useState<SalarySummary | null>(null);
+  const [debtByEmployee, setDebtByEmployee] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [selectedPlantId, setSelectedPlantId] = useState('');
   const [editingRow, setEditingRow] = useState<SalaryRow | null>(null);
-  const [editForm, setEditForm] = useState({ bonus: '0', deduction: '0', notes: '' });
+  const [editForm, setEditForm] = useState({ bonus: '0', deduction: '0', debt_cut: '0', notes: '' });
 
   useEffect(() => {
     fetchPlants();
@@ -89,13 +90,23 @@ const SalaryMonitor: React.FC = () => {
       const params = new URLSearchParams({ weekStart });
       if (selectedPlantId) params.append('plantId', selectedPlantId);
 
-      const [monitorRes, summaryRes] = await Promise.all([
+      const debtParams = new URLSearchParams();
+      if (selectedPlantId) debtParams.append('plantId', selectedPlantId);
+
+      const [monitorRes, summaryRes, debtRes] = await Promise.all([
         axios.get(`/api/accounting/salary/monitor?${params.toString()}`),
         axios.get(`/api/accounting/salary/summary?${params.toString()}`),
+        axios.get(`/api/accounting/employee-debts/summaries?${debtParams.toString()}`),
       ]);
       setRows(monitorRes.data.data);
       setWeekEnd(monitorRes.data.week_end);
       setSummary(summaryRes.data.summary);
+
+      const map: Record<number, number> = {};
+      (debtRes.data.data || []).forEach((d: { employee_id: number; remaining_total: number }) => {
+        map[d.employee_id] = parseFloat(String(d.remaining_total)) || 0;
+      });
+      setDebtByEmployee(map);
     } catch (error) {
       console.error('Error fetching salary data:', error);
     } finally {
@@ -126,24 +137,52 @@ const SalaryMonitor: React.FC = () => {
     }
   };
 
+  const getDaysPresent = (row: SalaryRow) =>
+    row.salary_id ? (row.days_present ?? 0) : (row.live_days_present ?? 0);
+
+  const getDailyRate = (row: SalaryRow) => row.daily_rate ?? row.daily_salary;
+
+  const getRemainingDebt = (employeeId: number) => debtByEmployee[employeeId] || 0;
+
   const openEdit = (row: SalaryRow) => {
     if (!row.salary_id) return;
+    const remainingDebt = getRemainingDebt(row.employee_id);
+    const daysPresent = getDaysPresent(row);
+    const dailyRate = getDailyRate(row);
+    const earned = row.earned_amount ?? dailyRate * daysPresent;
+    const bonus = row.bonus ?? 0;
+    const maxCut = Math.max(0, Math.min(remainingDebt, earned + bonus));
+    const existingDeduction = row.deduction ?? 0;
+    const suggestedCut = existingDeduction > 0 ? existingDeduction : maxCut;
+
     setEditingRow(row);
     setEditForm({
-      bonus: formatNumberDots(row.bonus ?? 0),
-      deduction: formatNumberDots(row.deduction ?? 0),
+      bonus: formatNumberDots(bonus),
+      deduction: formatNumberDots(suggestedCut),
+      debt_cut: formatNumberDots(remainingDebt > 0 ? suggestedCut : 0),
       notes: row.notes || '',
     });
+  };
+
+  const handleDebtCutChange = (value: string) => {
+    setEditForm((prev) => ({
+      ...prev,
+      debt_cut: value,
+      deduction: value,
+    }));
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRow?.salary_id) return;
     try {
+      const debtCut = parseRupiahInput(editForm.debt_cut);
+      const deduction = parseRupiahInput(editForm.deduction);
       await axios.put(`/api/accounting/salary/${editingRow.salary_id}`, {
         bonus: parseRupiahInput(editForm.bonus),
-        deduction: parseRupiahInput(editForm.deduction),
+        deduction,
         notes: editForm.notes,
+        apply_debt_deduction: debtCut > 0,
       });
       setEditingRow(null);
       fetchData();
@@ -151,11 +190,6 @@ const SalaryMonitor: React.FC = () => {
       alert(error.response?.data?.error || 'Error update gaji');
     }
   };
-
-  const getDaysPresent = (row: SalaryRow) =>
-    row.salary_id ? (row.days_present ?? 0) : (row.live_days_present ?? 0);
-
-  const getDailyRate = (row: SalaryRow) => row.daily_rate ?? row.daily_salary;
 
   return (
     <div className="dashboard">
@@ -226,6 +260,8 @@ const SalaryMonitor: React.FC = () => {
             <h3 style={{ marginTop: 0 }}>Edit Gaji — {editingRow.name}</h3>
             <p className="section-desc">
               Hadir: {getDaysPresent(editingRow)}/6 · Tarif/hari: {formatCurrency(getDailyRate(editingRow))}
+              {' · '}
+              Sisa utang: <strong className="outcome-text">{formatCurrency(getRemainingDebt(editingRow.employee_id))}</strong>
             </p>
             <form onSubmit={handleSaveEdit}>
               <div className="form-row">
@@ -234,13 +270,22 @@ const SalaryMonitor: React.FC = () => {
                   <RupiahInput value={editForm.bonus} onChange={(value) => setEditForm({ ...editForm, bonus: value })} />
                 </div>
                 <div className="form-group">
-                  <label>Potongan</label>
-                  <RupiahInput value={editForm.deduction} onChange={(value) => setEditForm({ ...editForm, deduction: value })} />
+                  <label>Potong Utang</label>
+                  <RupiahInput value={editForm.debt_cut} onChange={handleDebtCutChange} />
+                  <small className="field-hint">
+                    Mengisi potongan gaji &amp; mengurangi sisa utang (FIFO). Maks: {formatCurrency(getRemainingDebt(editingRow.employee_id))}
+                  </small>
                 </div>
               </div>
-              <div className="form-group">
-                <label>Catatan</label>
-                <textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} rows={2} />
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Potongan (total)</label>
+                  <RupiahInput value={editForm.deduction} onChange={(value) => setEditForm({ ...editForm, deduction: value })} />
+                </div>
+                <div className="form-group">
+                  <label>Catatan</label>
+                  <textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} rows={2} />
+                </div>
               </div>
               <div className="form-actions">
                 <button type="submit" className="btn-primary">Simpan</button>
@@ -263,6 +308,7 @@ const SalaryMonitor: React.FC = () => {
                 <th>Subtotal</th>
                 <th>Bonus</th>
                 <th>Potongan</th>
+                <th>Sisa Utang</th>
                 <th>Total</th>
                 <th>Status</th>
                 <th>Tgl Bayar</th>
@@ -271,14 +317,15 @@ const SalaryMonitor: React.FC = () => {
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
-                <tr><td colSpan={13} className="empty-state">Memuat data...</td></tr>
+                <tr><td colSpan={14} className="empty-state">Memuat data...</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={13} className="empty-state">Belum ada karyawan. Isi presensi lalu hitung gaji.</td></tr>
+                <tr><td colSpan={14} className="empty-state">Belum ada karyawan. Isi presensi lalu hitung gaji.</td></tr>
               ) : (
                 rows.map((row, i) => {
                   const daysPresent = getDaysPresent(row);
                   const dailyRate = getDailyRate(row);
                   const earned = row.earned_amount ?? dailyRate * daysPresent;
+                  const remainingDebt = getRemainingDebt(row.employee_id);
                   return (
                     <tr key={row.employee_id}>
                       <td>{i + 1}</td>
@@ -294,6 +341,9 @@ const SalaryMonitor: React.FC = () => {
                       <td>{row.salary_id ? formatCurrency(earned) : formatCurrency(getDailyRate(row) * daysPresent)}</td>
                       <td>{formatCurrency(row.bonus ?? 0)}</td>
                       <td>{formatCurrency(row.deduction ?? 0)}</td>
+                      <td className={remainingDebt > 0 ? 'amount-outcome' : ''}>
+                        {remainingDebt > 0 ? formatCurrency(remainingDebt) : '-'}
+                      </td>
                       <td className="amount-outcome">
                         {row.salary_id ? formatCurrency(row.total_amount ?? 0) : '-'}
                       </td>
