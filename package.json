@@ -9,7 +9,9 @@
     "client": "cd client && npm start",
     "install-all": "npm install && cd client && npm install",
     "migrate-to-mysql": "node server/database/migrate-sqlite-to-mysql.js",
-    "db:mysql-init": "node server/database/migrate-sqlite-to-mysql.js --init-schema"
+    "db:mysql-init": "node server/database/migrate-sqlite-to-mysql.js --init-schema",
+    "build:client": "cd client && npm run build",
+    "lan": "npm run build:client && cross-env SERVE_CLIENT=true node server/index.js"
   },
   "keywords": [],
   "author": "",
@@ -23,15 +25,18 @@
     "jsonwebtoken": "^9.0.2",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
+    "mysql2": "^3.12.0",
+    "nodemailer": "^9.0.3",
     "qrcode": "^1.5.3",
+    "resend": "^6.17.2",
     "speakeasy": "^2.0.0",
     "sqlite3": "^5.1.6",
-    "mysql2": "^3.12.0",
     "twilio": "^4.19.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",
+    "cross-env": "^7.0.3",
     "nodemon": "^3.0.1"
   }
 }

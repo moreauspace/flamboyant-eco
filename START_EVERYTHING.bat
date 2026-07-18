@@ -1,16 +1,56 @@
 @echo off
-title Flamboyant Plastik - Auto Start Everything
+setlocal EnableDelayedExpansion
+title Flamboyant Plastik - Launcher
 color 0A
 cd /d "%~dp0"
 
 cls
 echo.
 echo ================================================================
-echo       FLAMBOYANT PLASTIK - AUTO START ALL SERVICES
+echo       FLAMBOYANT PLASTIK - LAUNCHER
 echo ================================================================
 echo.
 
-REM Check Node.js
+REM Selalu pull update dari GitHub dulu sebelum start
+echo [0] Pull update dari GitHub...
+echo.
+if exist "PULL_GITHUB.bat" (
+    call "%~dp0PULL_GITHUB.bat" nopause
+    if %ERRORLEVEL% NEQ 0 (
+        echo.
+        echo [ERROR] Pull dari GitHub gagal. Perbaiki dulu sebelum menjalankan aplikasi.
+        pause
+        exit /b 1
+    )
+) else (
+    echo [INFO] PULL_GITHUB.bat tidak ditemukan — lanjut tanpa pull.
+)
+echo.
+
+cls
+echo.
+echo ================================================================
+echo       FLAMBOYANT PLASTIK - LAUNCHER
+echo ================================================================
+echo.
+echo   Pilih mode:
+echo.
+echo   [1] Development  - coding di komputer ini (port 3000 + 5000)
+echo   [2] LAN / WiFi   - akses dari komputer lain di WiFi sama (port 5000)
+echo.
+set /p MODE="Masukkan pilihan (1 atau 2): "
+if "%MODE%"=="1" goto DEV_MODE
+if "%MODE%"=="2" goto LAN_MODE
+echo.
+echo [ERROR] Pilihan tidak valid. Masukkan 1 atau 2.
+pause
+exit /b 1
+
+REM ================================================================
+REM  Pemeriksaan umum
+REM ================================================================
+:COMMON_CHECKS
+echo.
 echo [1/4] Checking Node.js...
 node --version >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
@@ -24,7 +64,6 @@ node --version
 echo [OK] Node.js found
 echo.
 
-REM Check/Install dependencies
 echo [2/4] Checking dependencies...
 if not exist "node_modules\" (
     echo [INFO] Backend dependencies not found. Installing...
@@ -56,13 +95,19 @@ if not exist "client\node_modules\" (
 )
 echo.
 
-REM Check database
 echo [3/4] Checking database...
 if exist ".env" (
     findstr /I "DB_TYPE=mysql DB_HOST=" .env >nul 2>&1
     if %ERRORLEVEL% EQU 0 (
         echo [OK] Mode MySQL / phpMyAdmin ^(.env^)
-        echo      Pastikan MySQL/XAMPP berjalan sebelum input data.
+        call :ENSURE_MYSQL
+        if %ERRORLEVEL% NEQ 0 (
+            echo [ERROR] MySQL tidak berjalan di port 3306.
+            echo         Buka Laragon lalu Start All, atau jalankan MySQL manual.
+            pause
+            exit /b 1
+        )
+        echo      Pastikan MySQL/XAMPP/Laragon tetap berjalan saat pakai aplikasi.
     ) else (
         echo [INFO] Mode SQLite ^(flamboyant.db^)
         echo      Untuk phpMyAdmin, jalankan SETUP_MYSQL.bat
@@ -72,39 +117,146 @@ if exist ".env" (
     echo      Untuk phpMyAdmin, jalankan SETUP_MYSQL.bat
 )
 echo.
+exit /b 0
 
-REM Start services
-echo [4/4] Starting all services...
+REM ================================================================
+REM  Pastikan MySQL (Laragon/XAMPP) listening di 3306
+REM ================================================================
+:ENSURE_MYSQL
+powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',3306); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    echo [OK] MySQL sudah berjalan di port 3306
+    exit /b 0
+)
+
+echo [INFO] MySQL belum aktif. Mencoba menyalakan...
+
+REM Laragon MySQL 8.4
+if exist "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe" (
+    start "" /B "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe" --defaults-file="C:\laragon\bin\mysql\mysql-8.4.3-winx64\my.ini"
+    goto WAIT_MYSQL
+)
+
+REM Laragon MySQL generic (folder versi apa pun)
+for /d %%D in ("C:\laragon\bin\mysql\mysql-*") do (
+    if exist "%%D\bin\mysqld.exe" if exist "%%D\my.ini" (
+        start "" /B "%%D\bin\mysqld.exe" --defaults-file="%%D\my.ini"
+        goto WAIT_MYSQL
+    )
+)
+
+REM XAMPP
+if exist "C:\xampp\mysql_start.bat" (
+    call "C:\xampp\mysql_start.bat"
+    goto WAIT_MYSQL
+)
+if exist "D:\xampp\mysql_start.bat" (
+    call "D:\xampp\mysql_start.bat"
+    goto WAIT_MYSQL
+)
+
+echo [ERROR] Laragon/XAMPP MySQL tidak ditemukan.
+exit /b 1
+
+:WAIT_MYSQL
+echo       Menunggu MySQL siap...
+for /L %%I in (1,1,30) do (
+    powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',3306); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+    if !ERRORLEVEL! EQU 0 (
+        echo [OK] MySQL siap di port 3306
+        exit /b 0
+    )
+    timeout /t 1 /nobreak >nul
+)
+echo [ERROR] Timeout menunggu MySQL di port 3306
+exit /b 1
+
+REM ================================================================
+REM  Mode 1: Development
+REM ================================================================
+:DEV_MODE
+call :COMMON_CHECKS
+if %ERRORLEVEL% NEQ 0 exit /b 1
+
+echo [4/4] Starting development mode...
 echo.
 echo ================================================================
-echo          Starting Backend Server + Frontend Client
+echo          MODE DEVELOPMENT - Backend + Frontend
 echo ================================================================
 echo.
 echo Backend:  http://localhost:5000
 echo Frontend: http://localhost:3000
 echo.
-echo Services will start in a new window.
-echo You can close this window after they start.
+echo Akses dari komputer lain ^(kurang stabil, gunakan mode 2^):
+node -e "const {getLanIpv4Addresses}=require('./server/utils/lan');getLanIpv4Addresses().forEach(ip=>console.log('  http://'+ip+':3000'));"
 echo.
 echo Starting in 3 seconds...
 timeout /t 3 /nobreak >nul
 
-REM Start using npm run dev (concurrently)
-start "Flamboyant - Server + Client" cmd /k "npm run dev"
+start "Flamboyant - Dev Server + Client" cmd /k "npm run dev"
 
 echo.
 echo ================================================================
 echo          Services Starting...
 echo ================================================================
 echo.
-echo Both services are starting in a new window.
-echo.
-echo Please wait for:
 echo   - Backend:  http://localhost:5000/api/health
 echo   - Frontend: http://localhost:3000
 echo.
-echo The browser should open automatically for the frontend.
-echo.
-echo You can close this window now.
+echo Browser akan terbuka otomatis. Anda bisa menutup jendela ini.
 echo.
 timeout /t 5 /nobreak >nul
+exit /b 0
+
+REM ================================================================
+REM  Mode 2: LAN / WiFi
+REM ================================================================
+:LAN_MODE
+call :COMMON_CHECKS
+if %ERRORLEVEL% NEQ 0 exit /b 1
+
+echo [4/4] Starting LAN mode...
+echo.
+echo ================================================================
+echo          MODE LAN - Akses WiFi (satu port: 5000)
+echo ================================================================
+echo.
+
+echo Mengizinkan Node.js di Windows Firewall...
+for /f "delims=" %%N in ('where node 2^>nul') do set NODE_EXE=%%N
+if defined NODE_EXE (
+    netsh advfirewall firewall add rule name="Flamboyant Node.js LAN" dir=in action=allow program="%NODE_EXE%" enable=yes profile=private >nul 2>&1
+)
+netsh advfirewall firewall add rule name="Flamboyant Port 5000 TCP" dir=in action=allow protocol=TCP localport=5000 enable=yes profile=private >nul 2>&1
+echo [OK] Firewall rule ditambahkan ^(jika belum ada^)
+echo.
+
+echo Build frontend...
+call npm run build:client
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Build gagal!
+    pause
+    exit /b 1
+)
+echo.
+
+echo ================================================================
+echo   Buka di komputer LAIN ^(WiFi sama^):
+node -e "const {getLanIpv4Addresses}=require('./server/utils/lan');getLanIpv4Addresses().forEach(ip=>console.log('    http://'+ip+':5000'));"
+echo.
+echo   Di komputer server sendiri:
+echo     http://localhost:5000
+echo.
+echo   Jika masih tidak bisa:
+echo   - Pastikan kedua PC di WiFi yang SAMA ^(bukan guest WiFi^)
+echo   - Matikan AP Isolation / Client Isolation di router
+echo   - Coba ping IP server dari komputer lain
+echo ================================================================
+echo.
+
+set SERVE_CLIENT=true
+set HOST=0.0.0.0
+node server/index.js
+
+pause
+exit /b 0

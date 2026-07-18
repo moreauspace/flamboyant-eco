@@ -15,8 +15,6 @@ const ForgotPassword: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const navigate = useNavigate();
 
-  const API_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
-
   const handleRequestOTP = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -29,25 +27,26 @@ const ForgotPassword: React.FC = () => {
     }
 
     try {
-      const response = await axios.post(`${API_URL}/auth/forgot-password/request`, {
+      const response = await axios.post('/api/auth/forgot-password/request', {
         username
       });
       
-      setSuccess(response.data.message || 'OTP telah dikirim ke nomor telepon Anda');
+      setSuccess(response.data.message || 'OTP telah dikirim ke email admin');
       setOtpSent(true);
       setStep('otp');
-      
-      // For development - show OTP in console/alert
-      if (response.data.otp) {
-        console.log(`OTP untuk reset password: ${response.data.otp}`);
-        alert(`OTP (untuk development): ${response.data.otp}`);
-      }
     } catch (err: any) {
       console.error('Request OTP error:', err);
       let errorMessage = 'Error meminta OTP';
       
       if (err.response) {
-        errorMessage = err.response.data?.error || err.response.data?.message || 'Error meminta OTP';
+        const data = err.response.data;
+        if (typeof data === 'string') {
+          errorMessage = data.includes('Cannot POST')
+            ? 'Proxy API salah. Restart React (npm run client) lalu coba lagi.'
+            : data.slice(0, 200);
+        } else {
+          errorMessage = data?.error || data?.message || 'Error meminta OTP';
+        }
       } else if (err.request) {
         errorMessage = 'Tidak dapat terhubung ke server. Pastikan server sedang berjalan di port 5000.';
       } else {
@@ -70,7 +69,7 @@ const ForgotPassword: React.FC = () => {
     }
 
     try {
-      const response = await axios.post(`${API_URL}/auth/forgot-password/verify-otp`, {
+      const response = await axios.post('/api/auth/forgot-password/verify-otp', {
         username,
         otp
       });
@@ -118,7 +117,7 @@ const ForgotPassword: React.FC = () => {
     }
 
     try {
-      const response = await axios.post(`${API_URL}/auth/forgot-password/reset`, {
+      const response = await axios.post('/api/auth/forgot-password/reset', {
         username,
         otp,
         newPassword
@@ -194,7 +193,7 @@ const ForgotPassword: React.FC = () => {
                 placeholder="Masukkan OTP yang diterima"
                 maxLength={6}
               />
-              <small>OTP telah dikirim ke nomor telepon terdaftar</small>
+              <small>OTP telah dikirim ke email admin (admflamboyantplastik@gmail.com)</small>
             </div>
             {error && <div className="error-message">{error}</div>}
             {success && <div className="success-message">{success}</div>}
