@@ -151,9 +151,17 @@ const removeStockFromIncomingStock = (goods_name, weight, arrival_date, isReturn
   );
 };
 
-// All routes require authentication and purchasing role (or manager)
+// All routes require authentication. Rekap Stok is shared with Sales;
+// every other purchasing route remains restricted to Purchasing.
 router.use(authenticateToken);
-router.use(checkRole('purchasing'));
+router.use((req, res, next) => {
+  const isSharedRekapStok = req.method === 'GET' && req.path === '/rekap-stok';
+  const roleGuard = isSharedRekapStok
+    ? checkRole('purchasing', 'sales')
+    : checkRole('purchasing');
+
+  return roleGuard(req, res, next);
+});
 
 // =========================
 // Product Type Master CRUD
@@ -1663,21 +1671,27 @@ router.get('/print-nota', (req, res) => {
 
 // Rekap pembelian spreadsheet data
 const fetchRekapPembelianData = (month, year, callback) => {
+  // Use date range (works on both SQLite and MySQL; avoid SQLite-only strftime)
+  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+  const nextMonth = month === 12
+    ? `${year + 1}-01-01`
+    : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+
   db.all(
     `SELECT i.*, u.username as created_by_name
      FROM incoming_stock i
      LEFT JOIN users u ON i.created_by = u.id
-     WHERE strftime('%m', i.arrival_date) = ? AND strftime('%Y', i.arrival_date) = ?
+     WHERE i.arrival_date >= ? AND i.arrival_date < ?
      ORDER BY i.arrival_date ASC, i.supplier_name ASC, i.is_return_goods ASC, i.created_at ASC`,
-    [String(month).padStart(2, '0'), String(year)],
+    [monthStart, nextMonth],
     (err, rows) => {
       if (err) {
         return callback(err);
       }
 
-      const formattedRows = rows.map((row) => ({
+      const formattedRows = (rows || []).map((row) => ({
         ...row,
-        is_return_goods: row.is_return_goods === 1
+        is_return_goods: row.is_return_goods === 1 || row.is_return_goods === true
       }));
 
       callback(null, buildRekapPembelian(formattedRows, month, year));

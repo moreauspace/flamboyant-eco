@@ -190,6 +190,23 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const openRekapSpreadsheet = async () => {
+    const previewWindow = window.open('', '_blank');
+    if (!previewWindow) {
+      alert('Browser memblokir jendela pratinjau. Izinkan pop-up untuk aplikasi ini.');
+      return;
+    }
+
+    previewWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head><title>Menyiapkan Rekap Pembelian...</title></head>
+        <body style="font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f3f4f6;color:#374151;">
+          <p>Menyiapkan pratinjau PDF...</p>
+        </body>
+      </html>
+    `);
+    previewWindow.document.close();
+
     try {
       const month = currentDate.getMonth() + 1;
       const year = currentDate.getFullYear();
@@ -201,16 +218,59 @@ const IncomingStockCalendar: React.FC = () => {
       const monthLabel = String(month).padStart(2, '0');
       const filename = `rekap-pembelian-${year}-${monthLabel}.pdf`;
       const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+
+      previewWindow.document.open();
+      previewWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8" />
+            <title>Pratinjau Rekap Pembelian</title>
+            <style>
+              * { box-sizing: border-box; }
+              body { margin: 0; height: 100vh; overflow: hidden; font-family: Arial, sans-serif; background: #e5e7eb; }
+              .toolbar {
+                height: 56px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 18px;
+                background: #1f2937;
+                color: #fff;
+              }
+              .toolbar h1 { margin: 0; font-size: 16px; }
+              .download {
+                padding: 9px 16px;
+                border-radius: 6px;
+                background: #3b82f6;
+                color: #fff;
+                font-size: 14px;
+                font-weight: 700;
+                text-decoration: none;
+              }
+              .download:hover { background: #2563eb; }
+              iframe { display: block; width: 100%; height: calc(100vh - 56px); border: 0; background: #fff; }
+            </style>
+          </head>
+          <body>
+            <div class="toolbar">
+              <h1>Pratinjau Rekap Pembelian ${monthLabel}/${year}</h1>
+              <a class="download" href="${url}" download="${filename}">Download PDF</a>
+            </div>
+            <iframe src="${url}" title="Pratinjau Rekap Pembelian"></iframe>
+          </body>
+        </html>
+      `);
+      previewWindow.document.close();
+
+      // Keep the Blob URL alive while the preview tab is open.
+      previewWindow.addEventListener('beforeunload', () => {
+        window.URL.revokeObjectURL(url);
+      });
     } catch (error) {
-      console.error('Error downloading rekap pembelian:', error);
-      alert('Gagal mengunduh PDF rekap pembelian');
+      console.error('Error previewing rekap pembelian:', error);
+      previewWindow.close();
+      alert('Gagal membuka pratinjau PDF rekap pembelian');
     }
   };
 

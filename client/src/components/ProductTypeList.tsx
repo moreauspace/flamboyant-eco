@@ -8,6 +8,22 @@ interface ProductType {
   sort_order: number;
 }
 
+const getApiErrorMessage = (error: any, fallback: string) => {
+  const status = error?.response?.status;
+  const serverMessage = error?.response?.data?.error;
+  if (serverMessage) return serverMessage;
+  if (status === 404) {
+    return 'Endpoint jenis barang belum aktif. Restart server, lalu coba lagi.';
+  }
+  if (status === 401 || status === 403) {
+    return 'Sesi login tidak valid. Silakan login ulang.';
+  }
+  if (!error?.response) {
+    return 'Tidak terhubung ke server. Pastikan server sudah dijalankan.';
+  }
+  return fallback;
+};
+
 const ProductTypeList: React.FC = () => {
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
   const [loading, setLoading] = useState(true);
@@ -22,7 +38,7 @@ const ProductTypeList: React.FC = () => {
       setProductTypes(response.data.data || []);
     } catch (error: any) {
       console.error('Error fetching product types:', error);
-      alert(error.response?.data?.error || 'Gagal mengambil jenis barang');
+      alert(getApiErrorMessage(error, 'Gagal mengambil jenis barang'));
     } finally {
       setLoading(false);
     }
@@ -72,7 +88,7 @@ const ProductTypeList: React.FC = () => {
       setEditingItem(null);
       setName('');
     } catch (error: any) {
-      alert(error.response?.data?.error || 'Gagal menyimpan jenis barang');
+      alert(getApiErrorMessage(error, 'Gagal menyimpan jenis barang'));
     } finally {
       setSubmitting(false);
     }
@@ -88,7 +104,7 @@ const ProductTypeList: React.FC = () => {
       await axios.delete(`/api/purchasing/product-types/${item.id}`);
       await fetchProductTypes();
     } catch (error: any) {
-      alert(error.response?.data?.error || 'Gagal menghapus jenis barang');
+      alert(getApiErrorMessage(error, 'Gagal menghapus jenis barang'));
     }
   };
 
