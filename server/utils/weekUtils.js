@@ -45,9 +45,10 @@ function attendanceToDays(status) {
 }
 
 function calcPeriodPay(dailySalary, daysPresent, bonus = 0, deduction = 0) {
-  const dailyRate = parseFloat(dailySalary) || 0;
-  const earnedAmount = dailyRate * daysPresent;
-  const total = earnedAmount + (parseFloat(bonus) || 0) - (parseFloat(deduction) || 0);
+  const dailyRate = Number(dailySalary) || 0;
+  const days = Number(daysPresent) || 0;
+  const earnedAmount = dailyRate * days;
+  const total = earnedAmount + (Number(bonus) || 0) - (Number(deduction) || 0);
   return {
     dailyRate,
     earnedAmount,

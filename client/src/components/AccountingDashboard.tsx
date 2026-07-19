@@ -22,7 +22,26 @@ const AccountingDashboard: React.FC = () => {
         <Route path="/utang-karyawan" element={<UtangKaryawan />} />
         <Route path="/karyawan" element={<EmployeeList />} />
         <Route path="/akun-uang" element={<MoneyAccounts />} />
-        <Route path="/mutasi" element={<MoneyMutations />} />
+        <Route
+          path="/mutasi"
+          element={
+            <MoneyMutations
+              accountType="bank"
+              title="Mutasi Bank"
+              description="Semua transaksi lewat rekening bank · Otomatis dari tagihan / gaji / cashflow · Atau input manual"
+            />
+          }
+        />
+        <Route
+          path="/kas-tunai"
+          element={
+            <MoneyMutations
+              accountType="kas"
+              title="Kas (Tunai)"
+              description="Semua transaksi uang tunai · Otomatis dari tagihan / gaji / cashflow · Atau input manual"
+            />
+          }
+        />
         <Route path="/laporan" element={<FinancialReport />} />
       </Routes>
     </Layout>

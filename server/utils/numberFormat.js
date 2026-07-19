@@ -1,6 +1,8 @@
-/** Parse & normalisasi angka — MySQL sering mengembalikan DECIMAL sebagai string */
+/** Parse & normalisasi angka — MySQL sering mengembalikan DECIMAL sebagai string "80000.000" */
 
-const isIndonesianThousands = (value) => /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(String(value).trim());
+/** Format ketikan Indonesia: 80.000 atau 1.000.000 atau 1.000,50 */
+const isIndonesianThousands = (value) =>
+  /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(String(value).trim());
 
 const parseThousandsNumber = (value) => {
   if (value === null || value === undefined || value === '') return 0;
@@ -15,28 +17,78 @@ const parseThousandsNumber = (value) => {
     return Number.isFinite(n) ? n : 0;
   }
 
-  if (/^\d+[.,]\d+$/.test(str)) {
-    const normalized = str.includes(',')
-      ? str.replace(/\./g, '').replace(',', '.')
-      : str;
-    const n = parseFloat(normalized);
+  if (/^-?\d+,\d+$/.test(str)) {
+    const n = parseFloat(str.replace(',', '.'));
     return Number.isFinite(n) ? n : 0;
   }
 
-  const digits = str.replace(/\D/g, '');
-  if (!digits) return 0;
+  // DECIMAL MySQL / plain: "6.000", "80000.000"
+  if (/^-?\d+(\.\d+)?$/.test(str)) {
+    const n = parseFloat(str);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  const digits = str.replace(/[^\d-]/g, '');
+  if (!digits || digits === '-') return 0;
   const n = Number(digits);
   return Number.isFinite(n) ? n : 0;
 };
 
+/** Untuk nilai dari DB / API — jangan treat "6.000" sebagai 6000 */
 const toNumber = (value, fallback = 0) => {
   if (value === null || value === undefined || value === '') return fallback;
   if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
-  const n = parseFloat(String(value).replace(/,/g, '.'));
+  const str = String(value).trim();
+  if (!str) return fallback;
+
+  // MySQL DECIMAL / plain decimal: selalu parseFloat (titik = desimal)
+  if (/^-?\d+(\.\d+)?$/.test(str)) {
+    const n = parseFloat(str);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  if (/^-?\d+,\d+$/.test(str)) {
+    const n = parseFloat(str.replace(',', '.'));
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  // Format Indonesia multi-grup: 1.000.000
+  if (/^\d{1,3}(\.\d{3}){2,}(,\d+)?$/.test(str) || /^\d{1,3}(\.\d{3})+(,\d+)$/.test(str)) {
+    const n = parseFloat(str.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  const n = parseFloat(str);
   return Number.isFinite(n) ? n : fallback;
 };
 
 const sumNumbers = (values) => values.reduce((sum, v) => sum + toNumber(v), 0);
+
+const NUMERIC_FIELD_HINT =
+  /amount|balance|total|price|weight|salary|rate|bonus|deduction|earned|opening|remaining|days_|daily_|weekly_|base_|payment_paid|quantity|speleng|revenue_|dp_|sisa_|ongkos_|potongan_|count|max_order/i;
+
+const normalizeRowNumbers = (row, extraKeys = []) => {
+  if (!row || typeof row !== 'object') return row;
+  const out = { ...row };
+  Object.keys(out).forEach((key) => {
+    if (extraKeys.length && !extraKeys.includes(key) && !NUMERIC_FIELD_HINT.test(key)) return;
+    const val = out[key];
+    if (val === null || val === undefined) return;
+    if (typeof val === 'number') {
+      out[key] = Number.isFinite(val) ? val : 0;
+      return;
+    }
+    if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val.trim())) {
+      out[key] = toNumber(val);
+    } else if (typeof val === 'string' && NUMERIC_FIELD_HINT.test(key)) {
+      out[key] = toNumber(val);
+    }
+  });
+  return out;
+};
+
+const normalizeRows = (rows, extraKeys = []) =>
+  (rows || []).map((row) => normalizeRowNumbers(row, extraKeys));
 
 /** Normalisasi baris incoming_stock dari MySQL */
 const normalizeIncomingStockRow = (row) => {
@@ -83,6 +135,8 @@ module.exports = {
   parseThousandsNumber,
   toNumber,
   sumNumbers,
+  normalizeRowNumbers,
+  normalizeRows,
   normalizeIncomingStockRow,
   normalizeOutgoingStockRow,
 };

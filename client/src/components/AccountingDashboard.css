@@ -392,7 +392,19 @@ tbody tr:hover {
 }
 
 .plant-badge-pet {
-  background-color: #f59e0b;
+  background-color: #92400e;
+}
+
+.plant-badge-all {
+  background-color: #6b7280;
+}
+
+.status-badge.acct-type-bank {
+  background-color: #3b82f6;
+}
+
+.status-badge.acct-type-kas {
+  background-color: #ec4899;
 }
 
 .amount-income {
@@ -506,7 +518,7 @@ tbody tr:hover {
   margin-right: 0;
 }
 
-.debt-modal-overlay {
+.acct-modal-overlay {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
@@ -517,7 +529,7 @@ tbody tr:hover {
   padding: 16px;
 }
 
-.debt-modal {
+.acct-modal {
   width: 100%;
   max-width: 560px;
   max-height: 90vh;
@@ -528,20 +540,20 @@ tbody tr:hover {
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
 }
 
-.debt-modal-header {
+.acct-modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
 }
 
-.debt-modal-header h3 {
+.acct-modal-header h3 {
   margin: 0;
   font-size: 18px;
   color: #111827;
 }
 
-.debt-modal-close {
+.acct-modal-close {
   border: none;
   background: transparent;
   font-size: 24px;
@@ -551,8 +563,14 @@ tbody tr:hover {
   padding: 0 4px;
 }
 
-.debt-modal-close:hover {
+.acct-modal-close:hover {
   color: #111827;
+}
+
+.acct-modal-hint {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: #666;
 }
 
 .week-nav {

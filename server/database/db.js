@@ -28,6 +28,8 @@ if (!forceSqlite && hasMySqlEnv) {
     connectionLimit: 10,
     queueLimit: 0,
     dateStrings: true,
+    // DECIMAL MySQL → number (hindari string "6.000" / "80000.000" di API & UI)
+    decimalNumbers: true,
   });
 
   const get = (sql, params, cb) => {

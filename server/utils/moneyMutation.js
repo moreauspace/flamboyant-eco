@@ -1,4 +1,5 @@
 const db = require('../database/db');
+const { toNumber } = require('./numberFormat');
 
 /**
  * Post a money mutation (idempotent via source_type + source_key).
@@ -90,12 +91,14 @@ function getAccountBalance(accountId, callback) {
       [accountId],
       (mErr, sums) => {
         if (mErr) return callback(mErr);
-        const balance = (acc.opening_balance || 0) + (sums.total_in || 0) - (sums.total_out || 0);
+        const opening = toNumber(acc.opening_balance);
+        const totalIn = toNumber(sums.total_in);
+        const totalOut = toNumber(sums.total_out);
         callback(null, {
-          opening_balance: acc.opening_balance || 0,
-          total_in: sums.total_in || 0,
-          total_out: sums.total_out || 0,
-          balance,
+          opening_balance: opening,
+          total_in: totalIn,
+          total_out: totalOut,
+          balance: opening + totalIn - totalOut,
         });
       }
     );

@@ -14,7 +14,7 @@ import {
   AttendanceStatus,
   parseDateLocal,
 } from '../utils/weekUtils';
-import { formatCurrency } from '../utils/accountingUtils';
+import { formatCurrency, formatDaysPresent } from '../utils/accountingUtils';
 import './AccountingDashboard.css';
 
 interface Plant {
@@ -249,7 +249,7 @@ const AttendancePresensi: React.FC = () => {
                         </button>
                       </td>
                     ))}
-                    <td><strong>{row.days_present}/6</strong></td>
+                    <td><strong>{formatDaysPresent(row.days_present)}/6</strong></td>
                     <td>{formatCurrency(row.daily_salary)}</td>
                   </tr>
                 ))

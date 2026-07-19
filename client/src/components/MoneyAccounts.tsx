@@ -18,6 +18,7 @@ interface MoneyAccount {
   account_number?: string;
   plant_id?: number | null;
   plant_name?: string;
+  plant_code?: string;
   opening_balance: number;
   balance: number;
   total_in: number;
@@ -38,11 +39,21 @@ const MoneyAccounts: React.FC = () => {
   const [accounts, setAccounts] = useState<MoneyAccount[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     axios.get('/api/accounting/plants').then((r) => setPlants(r.data.data || [])).catch(() => {});
     fetchAccounts();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchAccounts();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', fetchAccounts);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', fetchAccounts);
+    };
   }, []);
 
   const fetchAccounts = async () => {
@@ -60,6 +71,13 @@ const MoneyAccounts: React.FC = () => {
   const reset = () => {
     setForm(emptyForm);
     setEditingId(null);
+    setShowForm(false);
+  };
+
+  const openAdd = () => {
+    setForm(emptyForm);
+    setEditingId(null);
+    setShowForm(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -95,6 +113,7 @@ const MoneyAccounts: React.FC = () => {
       plant_id: acc.plant_id ? String(acc.plant_id) : '',
       opening_balance: formatNumberDots(acc.opening_balance || 0),
     });
+    setShowForm(true);
   };
 
   const handleDeactivate = async (id: number) => {
@@ -119,6 +138,7 @@ const MoneyAccounts: React.FC = () => {
             <h2>Kas & Rekening Bank</h2>
             <p className="section-desc">Dompet perusahaan — sumber mutasi & laporan keuangan otomatis</p>
           </div>
+          <button type="button" className="btn-primary" onClick={openAdd}>+ Tambah Akun</button>
         </div>
 
         <div className="stats-grid">
@@ -142,55 +162,70 @@ const MoneyAccounts: React.FC = () => {
           </div>
         </div>
 
-        <div className="form-container">
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Update Akun' : 'Tambah Kas / Rekening'}</h3>
-          <form onSubmit={handleSubmit}>
-            <div className="form-row">
-              <div className="form-group">
-                <label>Nama *</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder="Kas Gilingan / BCA Operasional" />
+        {showForm && (
+          <div className="acct-modal-overlay" onClick={reset}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>{editingId ? 'Update Akun' : 'Tambah Kas / Rekening'}</h3>
+                <button type="button" className="acct-modal-close" onClick={reset} aria-label="Tutup">×</button>
               </div>
-              <div className="form-group">
-                <label>Tipe *</label>
-                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as 'kas' | 'bank' })}>
-                  <option value="kas">Kas (tunai)</option>
-                  <option value="bank">Bank</option>
-                </select>
-              </div>
-            </div>
-            {form.type === 'bank' && (
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Nama Bank</label>
-                  <input value={form.bank_name} onChange={(e) => setForm({ ...form, bank_name: e.target.value })} />
+              <form onSubmit={handleSubmit}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Nama *</label>
+                    <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder="Kas Gilingan / BCA Operasional" />
+                  </div>
+                  <div className="form-group">
+                    <label>Tipe *</label>
+                    <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as 'kas' | 'bank' })}>
+                      <option value="kas">Kas (tunai)</option>
+                      <option value="bank">Bank</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>No. Rekening</label>
-                  <input value={form.account_number} onChange={(e) => setForm({ ...form, account_number: e.target.value })} />
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Nama Bank{form.type === 'bank' ? ' *' : ''}</label>
+                    <input
+                      value={form.bank_name}
+                      onChange={(e) => setForm({ ...form, bank_name: e.target.value })}
+                      placeholder={form.type === 'bank' ? 'BCA, Mandiri, BRI…' : 'Opsional untuk kas'}
+                      required={form.type === 'bank'}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>No. Rekening{form.type === 'bank' ? ' *' : ''}</label>
+                    <input
+                      value={form.account_number}
+                      onChange={(e) => setForm({ ...form, account_number: e.target.value })}
+                      placeholder={form.type === 'bank' ? 'Nomor rekening' : 'Opsional untuk kas'}
+                      required={form.type === 'bank'}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
-            <div className="form-row">
-              <div className="form-group">
-                <label>Pabrik (opsional)</label>
-                <select value={form.plant_id} onChange={(e) => setForm({ ...form, plant_id: e.target.value })}>
-                  <option value="">Semua / Perusahaan</option>
-                  {plants.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label>Saldo Awal</label>
-                <RupiahInput value={form.opening_balance} onChange={(v) => setForm({ ...form, opening_balance: v })} />
-              </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Pabrik (opsional)</label>
+                    <select value={form.plant_id} onChange={(e) => setForm({ ...form, plant_id: e.target.value })}>
+                      <option value="">Semua / Perusahaan</option>
+                      {plants.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Saldo Awal</label>
+                    <RupiahInput value={form.opening_balance} onChange={(v) => setForm({ ...form, opening_balance: v })} />
+                  </div>
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
+                  <button type="button" className="btn-secondary" onClick={reset}>Batal</button>
+                </div>
+              </form>
             </div>
-            <div className="form-actions">
-              <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
-              {editingId && <button type="button" className="btn-secondary" onClick={reset}>Batal</button>}
-            </div>
-          </form>
-        </div>
+          </div>
+        )}
 
         <div className="table-container">
           <table>
@@ -219,12 +254,20 @@ const MoneyAccounts: React.FC = () => {
                     <td>{i + 1}</td>
                     <td><strong>{acc.name}</strong></td>
                     <td>
-                      <span className={`status-badge ${acc.type === 'kas' ? 'pending' : 'active'}`}>
+                      <span className={`status-badge acct-type-${acc.type}`}>
                         {acc.type === 'kas' ? 'Kas' : 'Bank'}
                       </span>
                     </td>
                     <td>{acc.type === 'bank' ? `${acc.bank_name || '-'} / ${acc.account_number || '-'}` : '-'}</td>
-                    <td>{acc.plant_name || 'Semua'}</td>
+                    <td>
+                      {acc.plant_code ? (
+                        <span className={`plant-badge plant-badge-${acc.plant_code}`}>
+                          {acc.plant_code === 'gilingan' ? 'GILINGAN' : 'PET'}
+                        </span>
+                      ) : (
+                        <span className="plant-badge plant-badge-all">SEMUA</span>
+                      )}
+                    </td>
                     <td>{formatCurrency(acc.opening_balance || 0)}</td>
                     <td className="amount-income">{formatCurrency(acc.total_in || 0)}</td>
                     <td className="amount-outcome">{formatCurrency(acc.total_out || 0)}</td>

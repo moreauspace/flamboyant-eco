@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { formatCurrency, formatNumberDots, parseRupiahInput, INCOME_CATEGORIES, OUTCOME_CATEGORIES } from '../utils/accountingUtils';
+import { formatCurrency, parseRupiahInput, INCOME_CATEGORIES, OUTCOME_CATEGORIES } from '../utils/accountingUtils';
 import RupiahInput from './RupiahInput';
 import './AccountingDashboard.css';
 
@@ -33,15 +33,26 @@ const SOURCE_LABEL: Record<string, string> = {
   tagihan_supplier: 'Tagihan Supplier',
   payroll: 'Gaji',
   transfer: 'Transfer',
+  klikbca: 'KlikBCA',
 };
 
-const MoneyMutations: React.FC = () => {
+interface MoneyMutationsProps {
+  accountType?: 'kas' | 'bank';
+  title?: string;
+  description?: string;
+}
+
+const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, description }) => {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [mutations, setMutations] = useState<Mutation[]>([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ accountId: '', startDate: '', endDate: '', direction: '' });
   const [showForm, setShowForm] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importAccountId, setImportAccountId] = useState('');
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [form, setForm] = useState({
     account_id: '',
     direction: 'in' as 'in' | 'out',
@@ -64,13 +75,16 @@ const MoneyMutations: React.FC = () => {
 
   useEffect(() => {
     fetchMutations();
-  }, [filters]);
+  }, [filters, accountType]);
+
+  const typedAccounts = accountType ? accounts.filter((a) => a.type === accountType) : accounts;
 
   const fetchMutations = async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (filters.accountId) params.append('accountId', filters.accountId);
+      if (accountType) params.append('accountType', accountType);
       if (filters.startDate) params.append('startDate', filters.startDate);
       if (filters.endDate) params.append('endDate', filters.endDate);
       if (filters.direction) params.append('direction', filters.direction);
@@ -123,6 +137,35 @@ const MoneyMutations: React.FC = () => {
     }
   };
 
+  const handleImportKlikBca = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importAccountId || !importFile) return;
+    if (importFile.size > 2 * 1024 * 1024) {
+      alert('Ukuran CSV maksimal 2 MB');
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const content = await importFile.text();
+      const response = await axios.post('/api/accounting/mutations/import-klikbca', {
+        account_id: Number(importAccountId),
+        filename: importFile.name,
+        content,
+      });
+      alert(response.data.message);
+      setShowImport(false);
+      setImportFile(null);
+      setImportAccountId('');
+      fetchMutations();
+      axios.get('/api/accounting/money-accounts').then((r) => setAccounts(r.data.data || []));
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'CSV KlikBCA gagal diimpor');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     if (!window.confirm('Hapus mutasi manual ini?')) return;
     try {
@@ -138,23 +181,101 @@ const MoneyMutations: React.FC = () => {
       <div className="dashboard-content">
         <div className="section-header">
           <div>
-            <h2>Mutasi Kas & Bank</h2>
+            <h2>{title || 'Mutasi Kas & Bank'}</h2>
             <p className="section-desc">
-              Otomatis dari tagihan / gaji / cashflow · Atau input manual · Dasar laporan tanpa rekap ulang
+              {description || 'Otomatis dari tagihan / gaji / cashflow · Atau input manual · Dasar laporan tanpa rekap ulang'}
             </p>
           </div>
           <div className="section-actions">
-            <button className="btn-secondary" onClick={() => { setShowTransfer(true); setShowForm(false); }}>Transfer</button>
-            <button className="btn-primary" onClick={() => { setShowForm(true); setShowTransfer(false); }}>+ Mutasi Manual</button>
+            {accountType === 'bank' && (
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  setShowImport(true);
+                  setShowTransfer(false);
+                  setShowForm(false);
+                }}
+              >
+                Import CSV KlikBCA
+              </button>
+            )}
+            <button className="btn-secondary" onClick={() => { setShowTransfer(true); setShowForm(false); setShowImport(false); }}>Transfer</button>
+            <button className="btn-primary" onClick={() => { setShowForm(true); setShowTransfer(false); setShowImport(false); }}>+ Mutasi Manual</button>
           </div>
         </div>
+
+        {showImport && (
+          <div className="acct-modal-overlay" onClick={() => !importing && setShowImport(false)}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>Import Mutasi KlikBCA</h3>
+                <button
+                  type="button"
+                  className="acct-modal-close"
+                  onClick={() => setShowImport(false)}
+                  disabled={importing}
+                  aria-label="Tutup"
+                >
+                  ×
+                </button>
+              </div>
+              <p className="acct-modal-hint">
+                Pilih rekening tujuan dan CSV hasil unduhan mutasi rekening KlikBCA. Transaksi yang pernah diimpor akan dilewati.
+              </p>
+              <form onSubmit={handleImportKlikBca}>
+                <div className="form-group">
+                  <label>Rekening Bank *</label>
+                  <select value={importAccountId} onChange={(e) => setImportAccountId(e.target.value)} required>
+                    <option value="">Pilih rekening</option>
+                    {typedAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>{account.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group" style={{ marginTop: 16 }}>
+                  <label>File CSV KlikBCA *</label>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(e) => setImportFile(e.target.files?.[0] || null)}
+                    required
+                  />
+                  <small className="field-hint">
+                    Maksimal 2 MB. File hanya dibaca di browser dan tidak disimpan di server.
+                  </small>
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary" disabled={importing}>
+                    {importing ? 'Mengimpor…' : 'Import Sekarang'}
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => setShowImport(false)} disabled={importing}>
+                    Batal
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {typedAccounts.length > 0 && (
+          <div className="stats-grid" style={{ marginBottom: 16 }}>
+            {typedAccounts.map((a) => (
+              <div className="stat-card" key={a.id}>
+                <div className="stat-info">
+                  <h3>{a.name}</h3>
+                  <p className="stat-value">{formatCurrency(a.balance || 0)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="filters">
           <div className="filter-group">
             <label>Akun</label>
             <select value={filters.accountId} onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}>
               <option value="">Semua</option>
-              {accounts.map((a) => (
+              {typedAccounts.map((a) => (
                 <option key={a.id} value={a.id}>{a.name} ({a.type})</option>
               ))}
             </select>
@@ -178,96 +299,106 @@ const MoneyMutations: React.FC = () => {
         </div>
 
         {showForm && (
-          <div className="form-container">
-            <h3 style={{ marginTop: 0 }}>Mutasi Manual</h3>
-            <form onSubmit={handleSubmit}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Akun Kas/Bank *</label>
-                  <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })} required>
-                    <option value="">Pilih akun</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>{a.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label>Arah *</label>
-                  <select value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value as 'in' | 'out', category: e.target.value === 'in' ? 'Penjualan' : 'Operasional' })}>
-                    <option value="in">Masuk</option>
-                    <option value="out">Keluar</option>
-                  </select>
-                </div>
+          <div className="acct-modal-overlay" onClick={() => setShowForm(false)}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>Mutasi Manual</h3>
+                <button type="button" className="acct-modal-close" onClick={() => setShowForm(false)} aria-label="Tutup">×</button>
               </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Jumlah *</label>
-                  <RupiahInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} required />
+              <form onSubmit={handleSubmit}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Akun Kas/Bank *</label>
+                    <select value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })} required>
+                      <option value="">Pilih akun</option>
+                      {typedAccounts.map((a) => (
+                        <option key={a.id} value={a.id}>{a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Arah *</label>
+                    <select value={form.direction} onChange={(e) => setForm({ ...form, direction: e.target.value as 'in' | 'out', category: e.target.value === 'in' ? 'Penjualan' : 'Operasional' })}>
+                      <option value="in">Masuk</option>
+                      <option value="out">Keluar</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>Tanggal *</label>
-                  <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Jumlah *</label>
+                    <RupiahInput value={form.amount} onChange={(v) => setForm({ ...form, amount: v })} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Tanggal *</label>
+                    <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+                  </div>
                 </div>
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Kategori</label>
-                  <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                    {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Kategori</label>
+                    <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                      {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Keterangan</label>
+                    <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>Keterangan</label>
-                  <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">Simpan</button>
+                  <button type="button" className="btn-secondary" onClick={() => setShowForm(false)}>Batal</button>
                 </div>
-              </div>
-              <div className="form-actions">
-                <button type="submit" className="btn-primary">Simpan</button>
-                <button type="button" className="btn-secondary" onClick={() => setShowForm(false)}>Batal</button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
         )}
 
         {showTransfer && (
-          <div className="form-container">
-            <h3 style={{ marginTop: 0 }}>Transfer antar Kas/Bank</h3>
-            <form onSubmit={handleTransfer}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Dari *</label>
-                  <select value={transfer.from_account_id} onChange={(e) => setTransfer({ ...transfer, from_account_id: e.target.value })} required>
-                    <option value="">Pilih</option>
-                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
+          <div className="acct-modal-overlay" onClick={() => setShowTransfer(false)}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>Transfer antar Kas/Bank</h3>
+                <button type="button" className="acct-modal-close" onClick={() => setShowTransfer(false)} aria-label="Tutup">×</button>
+              </div>
+              <form onSubmit={handleTransfer}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Dari *</label>
+                    <select value={transfer.from_account_id} onChange={(e) => setTransfer({ ...transfer, from_account_id: e.target.value })} required>
+                      <option value="">Pilih</option>
+                      {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Ke *</label>
+                    <select value={transfer.to_account_id} onChange={(e) => setTransfer({ ...transfer, to_account_id: e.target.value })} required>
+                      <option value="">Pilih</option>
+                      {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Jumlah *</label>
+                    <RupiahInput value={transfer.amount} onChange={(v) => setTransfer({ ...transfer, amount: v })} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Tanggal *</label>
+                    <input type="date" value={transfer.date} onChange={(e) => setTransfer({ ...transfer, date: e.target.value })} required />
+                  </div>
                 </div>
                 <div className="form-group">
-                  <label>Ke *</label>
-                  <select value={transfer.to_account_id} onChange={(e) => setTransfer({ ...transfer, to_account_id: e.target.value })} required>
-                    <option value="">Pilih</option>
-                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
+                  <label>Keterangan</label>
+                  <input value={transfer.description} onChange={(e) => setTransfer({ ...transfer, description: e.target.value })} />
                 </div>
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Jumlah *</label>
-                  <RupiahInput value={transfer.amount} onChange={(v) => setTransfer({ ...transfer, amount: v })} required />
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">Transfer</button>
+                  <button type="button" className="btn-secondary" onClick={() => setShowTransfer(false)}>Batal</button>
                 </div>
-                <div className="form-group">
-                  <label>Tanggal *</label>
-                  <input type="date" value={transfer.date} onChange={(e) => setTransfer({ ...transfer, date: e.target.value })} required />
-                </div>
-              </div>
-              <div className="form-group">
-                <label>Keterangan</label>
-                <input value={transfer.description} onChange={(e) => setTransfer({ ...transfer, description: e.target.value })} />
-              </div>
-              <div className="form-actions">
-                <button type="submit" className="btn-primary">Transfer</button>
-                <button type="button" className="btn-secondary" onClick={() => setShowTransfer(false)}>Batal</button>
-              </div>
-            </form>
+              </form>
+            </div>
           </div>
         )}
 

@@ -15,6 +15,15 @@ export const CHART_COLORS = [
 
 export const formatCurrency = (value: number) => `Rp ${formatNumberDots(value)}`;
 
+/** Hari hadir: 6 atau 5,5 — tanpa trailing .000 dari DECIMAL MySQL */
+export function formatDaysPresent(value: number | string | null | undefined): string {
+  const n = typeof value === 'number' ? value : parseFloat(String(value ?? '').trim());
+  if (!Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  if (Number.isInteger(rounded)) return String(rounded);
+  return String(rounded).replace('.', ',');
+}
+
 /** Format angka dengan pemisah ribuan titik: 80000 → 80.000 */
 export function formatNumberDots(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '';

@@ -253,88 +253,94 @@ const CashflowManagement: React.FC = () => {
         </div>
 
         {showForm && (
-          <div className="form-container">
-            <form onSubmit={handleSubmit}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Pabrik *</label>
-                  <select
-                    value={formData.plant_id}
-                    onChange={(e) => setFormData({ ...formData, plant_id: e.target.value })}
-                    required
-                  >
-                    {plants.map((plant) => (
-                      <option key={plant.id} value={plant.id}>{plant.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label>Tipe *</label>
-                  <select
-                    value={formData.type}
-                    onChange={(e) => handleTypeChange(e.target.value as 'income' | 'outcome')}
-                    required
-                  >
-                    <option value="income">Pemasukan</option>
-                    <option value="outcome">Pengeluaran</option>
-                  </select>
-                </div>
+          <div className="acct-modal-overlay" onClick={resetForm}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>{editingId ? 'Update Cashflow' : 'Tambah Cashflow'}</h3>
+                <button type="button" className="acct-modal-close" onClick={resetForm} aria-label="Tutup">×</button>
               </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Kategori *</label>
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    required
-                  >
-                    {categoryOptions.map((cat) => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
+              <form onSubmit={handleSubmit}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Pabrik *</label>
+                    <select
+                      value={formData.plant_id}
+                      onChange={(e) => setFormData({ ...formData, plant_id: e.target.value })}
+                      required
+                    >
+                      {plants.map((plant) => (
+                        <option key={plant.id} value={plant.id}>{plant.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Tipe *</label>
+                    <select
+                      value={formData.type}
+                      onChange={(e) => handleTypeChange(e.target.value as 'income' | 'outcome')}
+                      required
+                    >
+                      <option value="income">Pemasukan</option>
+                      <option value="outcome">Pengeluaran</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Kategori *</label>
+                    <select
+                      value={formData.category}
+                      onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                      required
+                    >
+                      {categoryOptions.map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Jumlah *</label>
+                    <RupiahInput
+                      value={formData.amount}
+                      onChange={(value) => setFormData({ ...formData, amount: value })}
+                      required
+                    />
+                  </div>
                 </div>
                 <div className="form-group">
-                  <label>Jumlah *</label>
-                  <RupiahInput
-                    value={formData.amount}
-                    onChange={(value) => setFormData({ ...formData, amount: value })}
-                    required
-                  />
-                </div>
-              </div>
-              <div className="form-group">
-                <label>Deskripsi *</label>
-                <input
-                  type="text"
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Tanggal *</label>
+                  <label>Deskripsi *</label>
                   <input
-                    type="date"
-                    value={formData.date}
-                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                    type="text"
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     required
                   />
                 </div>
-              </div>
-              <div className="form-group">
-                <label>Keterangan</label>
-                <textarea
-                  value={formData.information}
-                  onChange={(e) => setFormData({ ...formData, information: e.target.value })}
-                  rows={3}
-                />
-              </div>
-              <div className="form-actions">
-                <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
-                <button type="button" onClick={resetForm} className="btn-secondary">Batal</button>
-              </div>
-            </form>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Tanggal *</label>
+                    <input
+                      type="date"
+                      value={formData.date}
+                      onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label>Keterangan</label>
+                  <textarea
+                    value={formData.information}
+                    onChange={(e) => setFormData({ ...formData, information: e.target.value })}
+                    rows={3}
+                  />
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
+                  <button type="button" onClick={resetForm} className="btn-secondary">Batal</button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 

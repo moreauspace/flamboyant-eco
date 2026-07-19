@@ -38,6 +38,7 @@ const EmployeeList: React.FC = () => {
   const [filterPlant, setFilterPlant] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [showForm, setShowForm] = useState(false);
   const [formData, setFormData] = useState(initialForm);
 
   useEffect(() => {
@@ -75,6 +76,16 @@ const EmployeeList: React.FC = () => {
   const resetForm = () => {
     setFormData(initialForm);
     setEditingId(null);
+    setShowForm(false);
+  };
+
+  const openAdd = () => {
+    setFormData({
+      ...initialForm,
+      plant_id: plants[0]?.id?.toString() || '1',
+    });
+    setEditingId(null);
+    setShowForm(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -107,6 +118,7 @@ const EmployeeList: React.FC = () => {
       phone: emp.phone || '',
       status: emp.status,
     });
+    setShowForm(true);
   };
 
   const handleDelete = async (id: number) => {
@@ -129,59 +141,67 @@ const EmployeeList: React.FC = () => {
       <div className="dashboard-content">
         <div className="section-header">
           <h2>Daftar Karyawan</h2>
+          <button type="button" className="btn-primary" onClick={openAdd}>+ Tambah Karyawan</button>
         </div>
 
-        <div className="form-container">
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Update Karyawan' : 'Tambah Karyawan'}</h3>
-          <form onSubmit={handleSubmit}>
-            <div className="form-row">
-              <div className="form-group">
-                <label>Nama *</label>
-                <input type="text" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
+        {showForm && (
+          <div className="acct-modal-overlay" onClick={resetForm}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>{editingId ? 'Update Karyawan' : 'Tambah Karyawan'}</h3>
+                <button type="button" className="acct-modal-close" onClick={resetForm} aria-label="Tutup">×</button>
               </div>
-              <div className="form-group">
-                <label>Jabatan *</label>
-                <input type="text" value={formData.position} onChange={(e) => setFormData({ ...formData, position: e.target.value })} required />
-              </div>
+              <form onSubmit={handleSubmit}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Nama *</label>
+                    <input type="text" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Jabatan *</label>
+                    <input type="text" value={formData.position} onChange={(e) => setFormData({ ...formData, position: e.target.value })} required />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Pabrik *</label>
+                    <select value={formData.plant_id} onChange={(e) => setFormData({ ...formData, plant_id: e.target.value })} required>
+                      {plants.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label>Gaji Per Hari *</label>
+                    <RupiahInput
+                      value={formData.base_salary}
+                      onChange={(value) => setFormData({ ...formData, base_salary: value })}
+                      required
+                    />
+                    <small className="field-hint">Dihitung per hari kerja · Dibayar setiap Sabtu (akumulasi Sen–Sab)</small>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>No. Telepon</label>
+                    <input type="text" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Status</label>
+                    <select value={formData.status} onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}>
+                      <option value="active">Aktif</option>
+                      <option value="inactive">Nonaktif</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
+                  <button type="button" onClick={resetForm} className="btn-secondary">Batal</button>
+                </div>
+              </form>
             </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label>Pabrik *</label>
-                <select value={formData.plant_id} onChange={(e) => setFormData({ ...formData, plant_id: e.target.value })} required>
-                  {plants.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label>Gaji Per Hari *</label>
-                <RupiahInput
-                  value={formData.base_salary}
-                  onChange={(value) => setFormData({ ...formData, base_salary: value })}
-                  required
-                />
-                <small className="field-hint">Dihitung per hari kerja · Dibayar setiap Sabtu (akumulasi Sen–Sab)</small>
-              </div>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label>No. Telepon</label>
-                <input type="text" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
-              </div>
-              <div className="form-group">
-                <label>Status</label>
-                <select value={formData.status} onChange={(e) => setFormData({ ...formData, status: e.target.value as 'active' | 'inactive' })}>
-                  <option value="active">Aktif</option>
-                  <option value="inactive">Nonaktif</option>
-                </select>
-              </div>
-            </div>
-            <div className="form-actions">
-              <button type="submit" className="btn-primary">{editingId ? 'Update' : 'Simpan'}</button>
-              {editingId && <button type="button" onClick={resetForm} className="btn-secondary">Batal</button>}
-            </div>
-          </form>
-        </div>
+          </div>
+        )}
 
         <div className="filters">
           <div className="filter-group">

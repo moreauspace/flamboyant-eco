@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
-import { formatCurrency, formatNumberDots, parseRupiahInput } from '../utils/accountingUtils';
+import { formatCurrency, formatDaysPresent, formatNumberDots, parseRupiahInput } from '../utils/accountingUtils';
 import RupiahInput from './RupiahInput';
 import {
   getWeekMonday,
@@ -138,9 +138,9 @@ const SalaryMonitor: React.FC = () => {
   };
 
   const getDaysPresent = (row: SalaryRow) =>
-    row.salary_id ? (row.days_present ?? 0) : (row.live_days_present ?? 0);
+    Number(row.salary_id ? (row.days_present ?? 0) : (row.live_days_present ?? 0)) || 0;
 
-  const getDailyRate = (row: SalaryRow) => row.daily_rate ?? row.daily_salary;
+  const getDailyRate = (row: SalaryRow) => Number(row.daily_rate ?? row.daily_salary) || 0;
 
   const getRemainingDebt = (employeeId: number) => debtByEmployee[employeeId] || 0;
 
@@ -256,42 +256,47 @@ const SalaryMonitor: React.FC = () => {
         )}
 
         {editingRow && (
-          <div className="form-container">
-            <h3 style={{ marginTop: 0 }}>Edit Gaji — {editingRow.name}</h3>
-            <p className="section-desc">
-              Hadir: {getDaysPresent(editingRow)}/6 · Tarif/hari: {formatCurrency(getDailyRate(editingRow))}
-              {' · '}
-              Sisa utang: <strong className="outcome-text">{formatCurrency(getRemainingDebt(editingRow.employee_id))}</strong>
-            </p>
-            <form onSubmit={handleSaveEdit}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Bonus</label>
-                  <RupiahInput value={editForm.bonus} onChange={(value) => setEditForm({ ...editForm, bonus: value })} />
-                </div>
-                <div className="form-group">
-                  <label>Potong Utang</label>
-                  <RupiahInput value={editForm.debt_cut} onChange={handleDebtCutChange} />
-                  <small className="field-hint">
-                    Mengisi potongan gaji &amp; mengurangi sisa utang (FIFO). Maks: {formatCurrency(getRemainingDebt(editingRow.employee_id))}
-                  </small>
-                </div>
+          <div className="acct-modal-overlay" onClick={() => setEditingRow(null)}>
+            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+              <div className="acct-modal-header">
+                <h3>Edit Gaji — {editingRow.name}</h3>
+                <button type="button" className="acct-modal-close" onClick={() => setEditingRow(null)} aria-label="Tutup">×</button>
               </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Potongan (total)</label>
-                  <RupiahInput value={editForm.deduction} onChange={(value) => setEditForm({ ...editForm, deduction: value })} />
+              <p className="acct-modal-hint">
+                Hadir: {formatDaysPresent(getDaysPresent(editingRow))}/6 · Tarif/hari: {formatCurrency(getDailyRate(editingRow))}
+                {' · '}
+                Sisa utang: <strong className="outcome-text">{formatCurrency(getRemainingDebt(editingRow.employee_id))}</strong>
+              </p>
+              <form onSubmit={handleSaveEdit}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Bonus</label>
+                    <RupiahInput value={editForm.bonus} onChange={(value) => setEditForm({ ...editForm, bonus: value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Potong Utang</label>
+                    <RupiahInput value={editForm.debt_cut} onChange={handleDebtCutChange} />
+                    <small className="field-hint">
+                      Mengisi potongan gaji &amp; mengurangi sisa utang (FIFO). Maks: {formatCurrency(getRemainingDebt(editingRow.employee_id))}
+                    </small>
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label>Catatan</label>
-                  <textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} rows={2} />
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Potongan (total)</label>
+                    <RupiahInput value={editForm.deduction} onChange={(value) => setEditForm({ ...editForm, deduction: value })} />
+                  </div>
+                  <div className="form-group">
+                    <label>Catatan</label>
+                    <textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} rows={2} />
+                  </div>
                 </div>
-              </div>
-              <div className="form-actions">
-                <button type="submit" className="btn-primary">Simpan</button>
-                <button type="button" onClick={() => setEditingRow(null)} className="btn-secondary">Batal</button>
-              </div>
-            </form>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary">Simpan</button>
+                  <button type="button" onClick={() => setEditingRow(null)} className="btn-secondary">Batal</button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 
@@ -337,7 +342,7 @@ const SalaryMonitor: React.FC = () => {
                         </span>
                       </td>
                       <td>{formatCurrency(getDailyRate(row))}</td>
-                      <td><strong>{daysPresent}/6</strong></td>
+                      <td><strong>{formatDaysPresent(daysPresent)}/6</strong></td>
                       <td>{row.salary_id ? formatCurrency(earned) : formatCurrency(getDailyRate(row) * daysPresent)}</td>
                       <td>{formatCurrency(row.bonus ?? 0)}</td>
                       <td>{formatCurrency(row.deduction ?? 0)}</td>

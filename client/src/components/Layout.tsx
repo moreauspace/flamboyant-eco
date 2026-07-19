@@ -160,7 +160,15 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   to={`${basePath}/mutasi`}
                   className={isActive(`${basePath}/mutasi`) ? 'active' : ''}
                 >
-                  🔁 Mutasi Kas/Bank
+                  🏦 Mutasi Bank
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/kas-tunai`}
+                  className={isActive(`${basePath}/kas-tunai`) ? 'active' : ''}
+                >
+                  💵 Kas (Tunai)
                 </Link>
               </li>
               <li>
@@ -168,7 +176,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   to={`${basePath}/akun-uang`}
                   className={isActive(`${basePath}/akun-uang`) ? 'active' : ''}
                 >
-                  🏦 Kas & Rekening
+                  ⚙️ Kas & Rekening
                 </Link>
               </li>
               <li>
@@ -215,6 +223,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     !location.pathname.includes('/karyawan') &&
                     !location.pathname.includes('/akun-uang') &&
                     !location.pathname.includes('/mutasi') &&
+                    !location.pathname.includes('/kas-tunai') &&
                     !location.pathname.includes('/laporan')
                       ? 'active'
                       : ''

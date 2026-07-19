@@ -18,6 +18,8 @@ const {
   postPayrollPayment,
   transferBetweenAccounts,
 } = require('../utils/moneyMutation');
+const { toNumber, normalizeRowNumbers, normalizeRows } = require('../utils/numberFormat');
+const { parseKlikBcaCsv } = require('../utils/klikBcaCsv');
 
 const router = express.Router();
 
@@ -76,7 +78,7 @@ router.get('/plants', (req, res) => {
     if (err) {
       return res.status(500).json({ error: 'Error mengambil data pabrik' });
     }
-    res.json({ data: rows });
+    res.json({ data: normalizeRows(rows) });
   });
 });
 
@@ -103,7 +105,7 @@ router.get('/cashflow', (req, res) => {
     if (err) {
       return res.status(500).json({ error: 'Error mengambil data' });
     }
-    res.json({ data: rows });
+    res.json({ data: normalizeRows(rows) });
   });
 });
 
@@ -386,7 +388,7 @@ router.get('/employees', (req, res) => {
 
   db.all(query, params, (err, rows) => {
     if (err) return res.status(500).json({ error: 'Error mengambil data karyawan' });
-    res.json({ data: rows });
+    res.json({ data: normalizeRows(rows) });
   });
 });
 
@@ -809,7 +811,12 @@ router.get('/attendance/week', (req, res) => {
           attendance_id: empAtt[date]?.id || null,
         }));
         const daysPresent = days.reduce((s, d) => s + attendanceToDays(d.status), 0);
-        return { ...emp, days, days_present: daysPresent, days_expected: 6 };
+        return {
+          ...normalizeRowNumbers(emp),
+          days,
+          days_present: daysPresent,
+          days_expected: 6,
+        };
       });
 
       res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data });
@@ -849,10 +856,13 @@ router.put('/attendance', (req, res) => {
     db.run(
       `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
        VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status`,
+       ON DUPLICATE KEY UPDATE status = VALUES(status), plant_id = VALUES(plant_id)`,
       [employee_id, emp.plant_id, date, status, req.user.id],
       function (upsertErr) {
-        if (upsertErr) return res.status(500).json({ error: 'Error menyimpan presensi' });
+        if (upsertErr) {
+          console.error('Error menyimpan presensi:', upsertErr);
+          return res.status(500).json({ error: 'Error menyimpan presensi' });
+        }
         res.json({ message: 'Presensi disimpan', id: this.lastID });
       }
     );
@@ -889,9 +899,10 @@ router.post('/attendance/mark-column', (req, res) => {
       db.run(
         `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
          VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status`,
+         ON DUPLICATE KEY UPDATE status = VALUES(status), plant_id = VALUES(plant_id)`,
         [emp.id, emp.plant_id, date, status, req.user.id],
-        () => {
+        (upsertErr) => {
+          if (upsertErr) console.error('Error mark-column attendance:', upsertErr);
           done++;
           if (done === employees.length) {
             res.json({ message: `Presensi ${status} untuk ${done} karyawan`, updated: done });
@@ -933,7 +944,8 @@ router.get('/salary/monitor', (req, res) => {
 
     const enrichNext = (index) => {
       if (index >= rows.length) {
-        return res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data: rows });
+        const data = normalizeRows(rows);
+        return res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data });
       }
 
       const row = rows[index];
@@ -989,14 +1001,14 @@ router.get('/salary/summary', (req, res) => {
     };
 
     rows.forEach((row) => {
-      summary.with_record += row.count;
-      summary.total_payroll += row.total || 0;
+      summary.with_record += toNumber(row.count);
+      summary.total_payroll += toNumber(row.total);
       if (row.payment_status === 'paid') {
-        summary.total_paid = row.total || 0;
-        summary.paid_count = row.count;
+        summary.total_paid = toNumber(row.total);
+        summary.paid_count = toNumber(row.count);
       } else {
-        summary.total_unpaid = row.total || 0;
-        summary.unpaid_count = row.count;
+        summary.total_unpaid = toNumber(row.total);
+        summary.unpaid_count = toNumber(row.count);
       }
     });
 
@@ -1254,7 +1266,7 @@ router.get('/money-accounts', (req, res) => {
         row.total_in = bErr ? 0 : bal.total_in;
         row.total_out = bErr ? 0 : bal.total_out;
         done++;
-        if (done === rows.length) res.json({ data: rows });
+        if (done === rows.length) res.json({ data: normalizeRows(rows) });
       });
     });
   });
@@ -1310,7 +1322,7 @@ router.put('/money-accounts/:id', (req, res) => {
 // --- Mutasi ---
 
 router.get('/mutations', (req, res) => {
-  const { accountId, plantId, startDate, endDate, category, sourceType, direction } = req.query;
+  const { accountId, accountType, plantId, startDate, endDate, category, sourceType, direction } = req.query;
   let query = `SELECT m.*, a.name as account_name, a.type as account_type,
                       p.name as plant_name, p.code as plant_code, u.username as created_by_name
                FROM money_mutations m
@@ -1323,6 +1335,10 @@ router.get('/mutations', (req, res) => {
   if (accountId) {
     query += ' AND m.account_id = ?';
     params.push(accountId);
+  }
+  if (accountType && ['kas', 'bank'].includes(accountType)) {
+    query += ' AND a.type = ?';
+    params.push(accountType);
   }
   if (plantId) {
     query += ' AND m.plant_id = ?';
@@ -1353,7 +1369,7 @@ router.get('/mutations', (req, res) => {
 
   db.all(query, params, (err, rows) => {
     if (err) return res.status(500).json({ error: 'Error mengambil mutasi' });
-    res.json({ data: rows });
+    res.json({ data: normalizeRows(rows) });
   });
 });
 
@@ -1379,6 +1395,117 @@ router.post('/mutations', (req, res) => {
     (err, result) => {
       if (err) return res.status(500).json({ error: err.message || 'Error menyimpan mutasi' });
       res.json({ message: 'Mutasi berhasil dicatat', id: result.id });
+    }
+  );
+});
+
+router.post('/mutations/import-klikbca', (req, res) => {
+  const accountId = Number(req.body.account_id);
+  const content = String(req.body.content || '');
+  const filename = String(req.body.filename || 'klikbca.csv');
+
+  if (!accountId || !content) {
+    return res.status(400).json({ error: 'Rekening bank dan file CSV wajib dipilih' });
+  }
+  if (!filename.toLowerCase().endsWith('.csv')) {
+    return res.status(400).json({ error: 'File harus berformat CSV' });
+  }
+  if (Buffer.byteLength(content, 'utf8') > 2 * 1024 * 1024) {
+    return res.status(400).json({ error: 'Ukuran CSV maksimal 2 MB' });
+  }
+
+  db.get(
+    `SELECT id, name, plant_id, opening_balance FROM money_accounts
+     WHERE id = ? AND type = 'bank' AND is_active = 1`,
+    [accountId],
+    (accountErr, account) => {
+      if (accountErr) return res.status(500).json({ error: 'Error memeriksa rekening bank' });
+      if (!account) return res.status(400).json({ error: 'Rekening bank tidak valid atau tidak aktif' });
+
+      let parsed;
+      try {
+        parsed = parseKlikBcaCsv(content, accountId);
+      } catch (parseErr) {
+        return res.status(400).json({ error: parseErr.message || 'CSV KlikBCA tidak dapat dibaca' });
+      }
+
+      let index = 0;
+      let imported = 0;
+      let skipped = 0;
+      const errors = [];
+
+      const finishImport = () => {
+        const applyOpening = (done) => {
+          if (parsed.summary.opening_balance == null) return done();
+          db.run(
+            'UPDATE money_accounts SET opening_balance = ? WHERE id = ?',
+            [parsed.summary.opening_balance, account.id],
+            (updErr) => {
+              if (updErr) errors.push(`Gagal set saldo awal: ${updErr.message}`);
+              done();
+            }
+          );
+        };
+
+        applyOpening(() => {
+          const kreditOk =
+            parsed.summary.total_credit == null ||
+            Math.abs(parsed.summary.total_credit - parsed.summary.parsed_credit) < 0.02;
+          const debetOk =
+            parsed.summary.total_debit == null ||
+            Math.abs(parsed.summary.total_debit - parsed.summary.parsed_debit) < 0.02;
+
+          res.json({
+            message: [
+              `${imported} transaksi berhasil diimpor${skipped ? `, ${skipped} duplikat dilewati` : ''}.`,
+              parsed.summary.opening_balance != null
+                ? `Saldo awal rekening diset ke ${parsed.summary.opening_balance}.`
+                : '',
+              kreditOk && debetOk
+                ? 'Total kredit/debet cocok dengan ringkasan KlikBCA.'
+                : 'Peringatan: total kredit/debet belum cocok dengan ringkasan CSV.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+            imported,
+            skipped,
+            ignored: parsed.ignored,
+            summary: parsed.summary,
+            errors,
+          });
+        });
+      };
+
+      const importNext = () => {
+        if (index >= parsed.transactions.length) {
+          return finishImport();
+        }
+
+        const transaction = parsed.transactions[index];
+        index += 1;
+        postMutation(
+          {
+            account_id: account.id,
+            direction: transaction.direction,
+            amount: transaction.amount,
+            date: transaction.date,
+            category: 'Lain-lain',
+            description: transaction.description,
+            plant_id: account.plant_id || null,
+            source_type: 'klikbca',
+            source_key: transaction.source_key,
+            created_by: req.user.id,
+          },
+          (postErr, result) => {
+            if (postErr) errors.push(`Baris transaksi ${index}: ${postErr.message}`);
+            else if (result.skipped) skipped += 1;
+            else imported += 1;
+            importNext();
+          }
+        );
+      };
+
+      importNext();
     }
   );
 });
