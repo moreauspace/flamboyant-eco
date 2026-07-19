@@ -238,10 +238,13 @@ const NAME_BG = {
   special: '#ffff00'
 };
 
+const RETUR_BG = '#f4b084';
+
 const buildRekapStokHtml = (data) => {
   const bodyRowsHtml = data.rows
     .map((row) => {
-      const nameBg = NAME_BG[row.kind] || NAME_BG.main;
+      const isReturName = String(row.name || '').toUpperCase().includes('RETUR');
+      const nameBg = isReturName ? RETUR_BG : (NAME_BG[row.kind] || NAME_BG.main);
       const dataBg = row.no != null ? '#fce4d6' : '#ffffff';
       return `
       <tr>
