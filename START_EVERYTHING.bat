@@ -23,7 +23,7 @@ if exist "PULL_GITHUB.bat" (
         exit /b 1
     )
 ) else (
-    echo [INFO] PULL_GITHUB.bat tidak ditemukan — lanjut tanpa pull.
+    echo [INFO] PULL_GITHUB.bat tidak ditemukan ? lanjut tanpa pull.
 )
 echo.
 
@@ -33,18 +33,12 @@ echo ================================================================
 echo       FLAMBOYANT PLASTIK - LAUNCHER
 echo ================================================================
 echo.
-echo   Pilih mode:
+echo   Mode otomatis: LAN / WiFi ^(port 5000^)
+echo   Akses dari komputer lain di WiFi yang sama.
 echo.
-echo   [1] Development  - coding di komputer ini (port 3000 + 5000)
-echo   [2] LAN / WiFi   - akses dari komputer lain di WiFi sama (port 5000)
-echo.
-set /p MODE="Masukkan pilihan (1 atau 2): "
-if "%MODE%"=="1" goto DEV_MODE
-if "%MODE%"=="2" goto LAN_MODE
-echo.
-echo [ERROR] Pilihan tidak valid. Masukkan 1 atau 2.
-pause
-exit /b 1
+echo Melanjutkan dalam 2 detik...
+timeout /t 2 /nobreak >nul
+goto LAN_MODE
 
 REM ================================================================
 REM  Pemeriksaan umum
@@ -172,7 +166,7 @@ echo [ERROR] Timeout menunggu MySQL di port 3306
 exit /b 1
 
 REM ================================================================
-REM  Mode 1: Development
+REM  Mode 1: Development (opsional ? jalankan dengan argumen "dev")
 REM ================================================================
 :DEV_MODE
 call :COMMON_CHECKS
@@ -187,7 +181,7 @@ echo.
 echo Backend:  http://localhost:5000
 echo Frontend: http://localhost:3000
 echo.
-echo Akses dari komputer lain ^(kurang stabil, gunakan mode 2^):
+echo Akses dari komputer lain ^(kurang stabil, gunakan mode LAN^):
 node -e "const {getLanIpv4Addresses}=require('./server/utils/lan');getLanIpv4Addresses().forEach(ip=>console.log('  http://'+ip+':3000'));"
 echo.
 echo Starting in 3 seconds...
@@ -221,7 +215,7 @@ timeout /t 5 /nobreak >nul
 exit
 
 REM ================================================================
-REM  Mode 2: LAN / WiFi
+REM  Mode 2: LAN / WiFi (default)
 REM ================================================================
 :LAN_MODE
 call :COMMON_CHECKS
