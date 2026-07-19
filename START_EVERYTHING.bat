@@ -193,12 +193,14 @@ echo.
 echo Starting in 3 seconds...
 timeout /t 3 /nobreak >nul
 
-REM Tutup proses Node lama dari launcher sebelumnya (jendela konsol ikut tertutup)
-powershell -NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'server\\\\index\\.js|nodemon|react-scripts' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+REM Tutup proses Node lama + bebaskan port 3000/5000
+powershell -NoProfile -WindowStyle Hidden -Command "$ports=3000,5000; foreach($port in $ports){ Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { if($_ ){ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } } }; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'server\\\\index\\.js|nodemon|react-scripts|Project Stok Flamboyant' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+timeout /t 1 /nobreak >nul
 
 node server\scripts\start-hidden.js dev
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Gagal menjalankan aplikasi di background.
+    echo         Cek log di folder logs\
     pause
     exit /b 1
 )
@@ -212,9 +214,10 @@ echo   - Backend:  http://localhost:5000/api/health
 echo   - Frontend: http://localhost:3000
 echo.
 echo Aplikasi berjalan di background tanpa jendela Node/CMD.
+echo Jika gagal, cek file log di folder logs\
 echo Jendela launcher ini akan tertutup otomatis.
 echo.
-timeout /t 4 /nobreak >nul
+timeout /t 5 /nobreak >nul
 exit
 
 REM ================================================================
@@ -263,16 +266,19 @@ echo   - Coba ping IP server dari komputer lain
 echo ================================================================
 echo.
 
-REM Tutup proses Node lama dari launcher sebelumnya (jendela konsol ikut tertutup)
-powershell -NoProfile -WindowStyle Hidden -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'server\\\\index\\.js|nodemon|react-scripts' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+REM Tutup proses Node lama + bebaskan port 3000/5000
+powershell -NoProfile -WindowStyle Hidden -Command "$ports=3000,5000; foreach($port in $ports){ Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { if($_ ){ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } } }; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'server\\\\index\\.js|nodemon|react-scripts|Project Stok Flamboyant' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+timeout /t 1 /nobreak >nul
 
 node server\scripts\start-hidden.js lan
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Gagal menjalankan aplikasi di background.
+    echo         Cek log di folder logs\
     pause
     exit /b 1
 )
 echo [OK] Aplikasi berjalan di background tanpa jendela Node/CMD.
+echo Jika gagal, cek file log di folder logs\
 echo Jendela launcher ini akan tertutup otomatis.
-timeout /t 3 /nobreak >nul
+timeout /t 4 /nobreak >nul
 exit

@@ -2,6 +2,7 @@ node_modules/
 client/node_modules/
 *.db
 *.log
+logs/
 .env
 .DS_Store
 
