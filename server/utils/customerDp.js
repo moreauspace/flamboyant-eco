@@ -14,7 +14,7 @@ const getCustomerDpUsageAfterDate = (customerName, fromDate, callback) => {
            THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
            WHEN MAX(COALESCE(dp_awal, 0)) > 0
              AND SUM(COALESCE(revenue_after_fee, 0)) > 0
-           THEN MIN(
+           THEN LEAST(
              MAX(COALESCE(dp_awal, 0)),
              SUM(COALESCE(revenue_after_fee, 0))
            )
@@ -176,7 +176,11 @@ const reconcileCustomerDpStatus = (customerName, callback) => {
        SET status = ?, updated_at = CURRENT_TIMESTAMP
        WHERE customer_name = ?
          AND payment_date = (
-           SELECT MAX(payment_date) FROM customer_dp WHERE customer_name = ?
+           SELECT max_date FROM (
+             SELECT MAX(payment_date) AS max_date
+             FROM customer_dp
+             WHERE customer_name = ?
+           ) latest
          )`,
       [status, customerName, customerName],
       callback

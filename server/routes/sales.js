@@ -817,7 +817,7 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
      FROM incoming_stock i
      WHERE (UPPER(TRIM(i.code)) = UPPER(TRIM(?))
             OR UPPER(i.code) LIKE UPPER(?)
-            OR UPPER(?) LIKE '%' || UPPER(i.code) || '%')
+            OR UPPER(?) LIKE CONCAT('%', UPPER(i.code), '%'))
        AND i.is_return_goods = 0
        AND i.weight > 0
      ORDER BY 
@@ -959,7 +959,7 @@ router.get('/stock-info/:productName', (req, res) => {
      FROM incoming_stock i
      WHERE (UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?)) 
             OR UPPER(i.goods_name) LIKE UPPER(?) 
-            OR UPPER(?) LIKE '%' || UPPER(i.goods_name) || '%')
+            OR UPPER(?) LIKE CONCAT('%', UPPER(i.goods_name), '%'))
        AND i.is_return_goods = 0
        AND i.weight > 0
      ORDER BY 
@@ -1739,7 +1739,7 @@ router.get('/customer-dp', (req, res) => {
                       THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
                       WHEN MAX(COALESCE(dp_awal, 0)) > 0
                         AND SUM(COALESCE(revenue_after_fee, 0)) > 0
-                      THEN MIN(
+                      THEN LEAST(
                         MAX(COALESCE(dp_awal, 0)),
                         SUM(COALESCE(revenue_after_fee, 0))
                       )

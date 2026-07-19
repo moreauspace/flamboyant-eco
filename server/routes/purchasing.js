@@ -399,7 +399,7 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
            THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
            WHEN MAX(COALESCE(dp_awal, 0)) > 0
              AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
-           THEN MIN(
+           THEN LEAST(
              MAX(COALESCE(dp_awal, 0)),
              SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
            )
@@ -438,7 +438,11 @@ const reconcileSupplierDpStatus = (supplierName, callback) => {
        SET status = ?, updated_at = CURRENT_TIMESTAMP
        WHERE supplier_name = ?
          AND payment_date = (
-           SELECT MAX(payment_date) FROM supplier_dp WHERE supplier_name = ?
+           SELECT max_date FROM (
+             SELECT MAX(payment_date) AS max_date
+             FROM supplier_dp
+             WHERE supplier_name = ?
+           ) latest
          )`,
       [status, supplierName, supplierName],
       callback
@@ -669,7 +673,7 @@ router.get('/supplier-dp', (req, res) => {
                     THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
                     WHEN MAX(COALESCE(dp_awal, 0)) > 0
                       AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
-                    THEN MIN(
+                    THEN LEAST(
                       MAX(COALESCE(dp_awal, 0)),
                       SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
                     )

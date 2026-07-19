@@ -84,6 +84,13 @@ const parseMoneyDisplayToNumber = (value: string): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/** Tampilkan berat tanpa trailing .000 dari DECIMAL MySQL */
+const formatWeightDisplay = (value: number | string | null | undefined): string => {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '0';
+  return String(parseFloat(num.toFixed(3)));
+};
+
 const computeDpUsedFromNota = (dpAwal: number, sisaDp: number, totalGross: number) => {
   if (dpAwal <= 0) return 0;
   if (sisaDp >= 0 && sisaDp < dpAwal) {
@@ -628,7 +635,7 @@ const OutgoingStockCalendar: React.FC = () => {
       if (!newAllocations[code]) {
         const stock = options.find((opt: any) => opt.supplier_code === code);
         newAllocations[code] = {
-          take_weight: stock?.weight != null ? String(stock.weight) : '',
+          take_weight: stock?.weight != null ? formatWeightDisplay(stock.weight) : '',
           take_karung: stock?.jumlah_karung != null ? String(stock.jumlah_karung) : '',
           buy_price: stock?.buy_price != null ? String(stock.buy_price) : '',
           cut_done: false
@@ -960,7 +967,7 @@ const OutgoingStockCalendar: React.FC = () => {
           arrival_date: latestStock.arrival_date || '',
           code_allocations: {
             [supplierCode]: {
-              take_weight: latestStock.weight?.toString() || '',
+              take_weight: latestStock.weight != null ? formatWeightDisplay(latestStock.weight) : '',
               take_karung: latestStock.jumlah_karung?.toString() || '0',
               buy_price: latestStock.buy_price?.toString() || '',
               cut_done: false
@@ -1514,7 +1521,7 @@ const OutgoingStockCalendar: React.FC = () => {
                     type="button"
                     className="customer-print-btn"
                     onClick={() => handlePrintSuratJalanFromCustomer(customer, index + 1)}
-                    title="Cetak Surat Jalan"
+                    title="Unduh Surat Jalan (PNG)"
                   >
                     🖨 SJ
                   </button>
@@ -2021,20 +2028,20 @@ const OutgoingStockCalendar: React.FC = () => {
                                   </td>
                                   <td className="col-code">{stock.supplier_code}</td>
                                   <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>
-                                  <td className="col-num">{stock.weight || 0}</td>
+                                  <td className="col-num">{formatWeightDisplay(stock.weight)}</td>
                                   <td className="col-num">{stock.jumlah_karung || 0}</td>
                                   <td className="col-ambil">
                                     <input
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={stock.weight || 0}
+                                      max={Number(stock.weight) || 0}
                                       step="0.01"
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_weight ?? '') : ''}
                                       onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_weight', e.target.value)}
                                       placeholder="0"
-                                      title={`Maks ${stock.weight || 0} kg`}
+                                      title={`Maks ${formatWeightDisplay(stock.weight)} kg`}
                                     />
                                   </td>
                                   <td className="col-ambil">
@@ -2109,7 +2116,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
           <div className="form-actions">
             <button type="button" className="btn-print-surat-jalan" onClick={handlePrintSuratJalan}>
-              🖨 Cetak Surat Jalan
+              🖼️ Unduh Surat Jalan (PNG)
             </button>
             <button type="button" className="btn-print-nota-penjualan" onClick={handlePrintNotaPenjualan}>
               🖼️ Unduh Nota Penjualan (PNG)
@@ -2135,13 +2142,10 @@ const OutgoingStockCalendar: React.FC = () => {
     <>
       {!showNewForm && !selectedDate && (
         <>
-          <button
-            className="btn-rekap-floating btn-rekap-stok-floating"
-            onClick={openRekapStok}
-          >
+          <button type="button" className="btn-rekap-floating btn-rekap-stok-floating" onClick={openRekapStok}>
             Rekap Stok
           </button>
-          <button className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
+          <button type="button" className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
             + Catat Barang Keluar
           </button>
         </>

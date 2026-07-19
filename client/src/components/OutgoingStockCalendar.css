@@ -119,8 +119,26 @@
   background: #2563eb;
 }
 
+/* Sales: single rekap button stays at top-left */
 .btn-rekap-stok-floating {
-  top: 66px;
+  top: 16px;
+}
+
+.floating-action-stack {
+  position: fixed;
+  top: 16px;
+  left: 270px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 1200;
+}
+
+.floating-action-stack .btn-rekap-floating,
+.floating-action-stack .btn-rekap-stok-floating {
+  position: static;
+  top: auto;
+  left: auto;
 }
 
 .btn-new-stock {
@@ -747,6 +765,11 @@
 }
 
 @media (max-width: 720px) {
+  .floating-action-stack {
+    left: 16px;
+    top: 12px;
+  }
+
   .btn-rekap-floating {
     left: 16px;
     top: 12px;
@@ -755,7 +778,7 @@
   }
 
   .btn-rekap-stok-floating {
-    top: 52px;
+    top: 12px;
   }
 
   .btn-new-stock-floating {
