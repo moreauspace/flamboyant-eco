@@ -272,6 +272,8 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 echo [OK] Aplikasi berjalan di background tanpa jendela Node/CMD.
+echo Membuka aplikasi di browser...
+powershell -NoProfile -WindowStyle Hidden -Command "$url='http://localhost:5000'; for($i=0; $i -lt 30; $i++){ try { Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 2 | Out-Null; Start-Process $url; exit 0 } catch { Start-Sleep -Seconds 1 } }; Start-Process $url"
 echo Jika gagal, cek file log di folder logs\
 echo Jendela launcher ini akan tertutup otomatis.
 timeout /t 4 /nobreak >nul
