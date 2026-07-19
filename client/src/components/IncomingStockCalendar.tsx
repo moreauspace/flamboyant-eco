@@ -1823,19 +1823,19 @@ const IncomingStockCalendar: React.FC = () => {
   return (
     <>
       {!showNewForm && !selectedDate && (
-        <>
-          <div className="floating-action-stack">
-            <button type="button" className="btn-rekap-floating" onClick={openRekapSpreadsheet}>
+        <div className="calendar-action-bar">
+          <div className="calendar-action-group">
+            <button type="button" className="btn-action-bar" onClick={openRekapSpreadsheet}>
               Rekap Pembelian
             </button>
-            <button type="button" className="btn-rekap-floating btn-rekap-stok-floating" onClick={openRekapStok}>
+            <button type="button" className="btn-action-bar" onClick={openRekapStok}>
               Rekap Stok
             </button>
           </div>
-          <button type="button" className="btn-new-stock btn-new-stock-floating" onClick={handleOpenNewStockForm}>
+          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={handleOpenNewStockForm}>
             + Catat Barang Masuk
           </button>
-        </>
+        </div>
       )}
       {renderContent()}
       

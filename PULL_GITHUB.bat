@@ -72,19 +72,39 @@ if %ERRORLEVEL% NEQ 0 (
 echo.
 echo [3/3] Pull update...
 git pull origin %BRANCH%
+if %ERRORLEVEL% EQU 0 goto PULL_OK
+
+echo.
+echo [PERINGATAN] Pull gagal ^(konflik / perubahan lokal / branch divergen^).
+echo              Menjalankan perbaikan otomatis...
+echo.
+
+REM Batalkan merge/rebase yang menggantung
+git merge --abort >nul 2>&1
+git rebase --abort >nul 2>&1
+
+REM Amankan perubahan lokal ke stash (bisa dikembalikan dengan: git stash pop)
+git stash push --include-untracked -m "auto-backup sebelum sinkron GitHub %DATE% %TIME%" >nul 2>&1
+
+REM Samakan paksa dengan versi GitHub
+git reset --hard origin/%BRANCH%
 if %ERRORLEVEL% NEQ 0 (
     echo.
-    echo [ERROR] Pull gagal.
+    echo [ERROR] Perbaikan otomatis gagal.
     echo.
     echo Kemungkinan penyebab:
-    echo   - Ada konflik dengan perubahan lokal
     echo   - Perlu login GitHub ^(HTTPS^)
     echo   - Branch lokal belum tracking remote
+    echo   - Koneksi internet bermasalah
     echo.
     if "%NOPAUSE%"=="0" pause
     exit /b 1
 )
 
+echo [OK] Berhasil disinkronkan paksa ke origin/%BRANCH%.
+echo      Perubahan lokal ^(jika ada^) diamankan di stash: git stash list
+
+:PULL_OK
 echo.
 echo ================================================================
 echo [OK] Pull berhasil dari GitHub!

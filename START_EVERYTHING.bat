@@ -4,6 +4,9 @@ title Flamboyant Plastik - Launcher
 color 0A
 cd /d "%~dp0"
 
+REM "postpull" = launcher sudah di-restart setelah pull (jalankan versi terbaru file ini)
+if /I "%~1"=="postpull" goto AFTER_PULL
+
 cls
 echo.
 echo ================================================================
@@ -16,17 +19,23 @@ echo [0] Pull update dari GitHub...
 echo.
 if exist "PULL_GITHUB.bat" (
     call "%~dp0PULL_GITHUB.bat" nopause
-    if %ERRORLEVEL% NEQ 0 (
+    if !ERRORLEVEL! NEQ 0 (
         echo.
         echo [ERROR] Pull dari GitHub gagal. Perbaiki dulu sebelum menjalankan aplikasi.
         pause
         exit /b 1
     )
 ) else (
-    echo [INFO] PULL_GITHUB.bat tidak ditemukan ? lanjut tanpa pull.
+    echo [INFO] PULL_GITHUB.bat tidak ditemukan - lanjut tanpa pull.
 )
 echo.
 
+REM File bat ini bisa ikut ter-update saat pull, jadi jalankan ulang
+REM versi terbarunya agar sisa script yang dieksekusi selalu yang baru.
+start "" cmd /c ""%~f0" postpull"
+exit
+
+:AFTER_PULL
 cls
 echo.
 echo ================================================================
@@ -272,9 +281,28 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b 1
 )
 echo [OK] Aplikasi berjalan di background tanpa jendela Node/CMD.
-echo Membuka aplikasi di browser...
-powershell -NoProfile -WindowStyle Hidden -Command "$url='http://localhost:5000'; for($i=0; $i -lt 30; $i++){ try { Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 2 | Out-Null; Start-Process $url; exit 0 } catch { Start-Sleep -Seconds 1 } }; Start-Process $url"
-echo Jika gagal, cek file log di folder logs\
+echo.
+echo Menunggu server siap, lalu membuka browser...
+set "APP_URL=http://localhost:5000/login"
+set "SERVER_READY=0"
+for /L %%I in (1,1,60) do (
+    if "!SERVER_READY!"=="0" (
+        powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',5000); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+        if !ERRORLEVEL! EQU 0 (
+            set "SERVER_READY=1"
+        ) else (
+            timeout /t 1 /nobreak >nul
+        )
+    )
+)
+if "!SERVER_READY!"=="1" (
+    echo [OK] Server siap. Membuka !APP_URL! ...
+) else (
+    echo [PERINGATAN] Server belum merespons. Browser tetap dibuka - refresh jika perlu.
+    echo              Cek file log di folder logs\ jika halaman tidak muncul.
+)
+start "" "!APP_URL!"
+echo.
 echo Jendela launcher ini akan tertutup otomatis.
 timeout /t 4 /nobreak >nul
 exit

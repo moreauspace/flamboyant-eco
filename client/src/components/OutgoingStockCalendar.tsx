@@ -2141,14 +2141,16 @@ const OutgoingStockCalendar: React.FC = () => {
   return (
     <>
       {!showNewForm && !selectedDate && (
-        <>
-          <button type="button" className="btn-rekap-floating btn-rekap-stok-floating" onClick={openRekapStok}>
-            Rekap Stok
-          </button>
-          <button type="button" className="btn-new-stock btn-new-stock-floating" onClick={() => setShowNewForm(true)}>
+        <div className="calendar-action-bar">
+          <div className="calendar-action-group">
+            <button type="button" className="btn-action-bar" onClick={openRekapStok}>
+              Rekap Stok
+            </button>
+          </div>
+          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => setShowNewForm(true)}>
             + Catat Barang Keluar
           </button>
-        </>
+        </div>
       )}
       {toast && (
         <div className={`outgoing-toast outgoing-toast-${toast.type}`} role="alert">

@@ -162,27 +162,6 @@ canvas {
     padding: 12px;
   }
 
-  /* Tombol melayang turun di bawah topbar mobile (52px) */
-  .floating-action-stack {
-    top: 62px !important;
-    left: 12px !important;
-  }
-
-  .btn-rekap-floating {
-    top: 62px !important;
-    left: 12px !important;
-  }
-
-  .floating-action-stack .btn-rekap-floating,
-  .floating-action-stack .btn-rekap-stok-floating {
-    top: auto !important;
-    left: auto !important;
-  }
-
-  .btn-new-stock-floating {
-    top: 62px !important;
-    right: 12px !important;
-  }
 }
 
 /* ---------------- HP kecil ---------------- */
