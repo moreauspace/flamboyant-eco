@@ -1,0 +1,231 @@
+/*
+ * Global responsive overrides (dimuat terakhir, setelah CSS komponen).
+ * !important dipakai secara sengaja agar menang atas aturan komponen
+ * yang tidak punya media query sendiri.
+ */
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+img,
+video,
+canvas {
+  max-width: 100%;
+}
+
+/* Semua wadah tabel bisa digeser horizontal di layar sempit */
+.table-container,
+.table-wrapper,
+.items-table-container,
+.tagihan-table-container,
+.ongkos-table-wrap,
+.outgoing-form-table-wrap,
+.supplier-cut-table-wrap,
+.product-type-table-wrap,
+.att-table-wrap,
+.po-details-table {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.table-container table,
+.table-wrapper table,
+.items-table-container table,
+.tagihan-table-container table {
+  min-width: 560px;
+}
+
+/* ---------------- Tablet ---------------- */
+@media (max-width: 1024px) {
+  .dashboard-content,
+  .tagihan-container,
+  .customer-dp-page,
+  .customer-list-page,
+  .supplier-dp-page,
+  .supplier-list-page,
+  .payment-account-list-page,
+  .product-type-page,
+  .dashboard-container {
+    padding: 24px !important;
+  }
+}
+
+/* ---------------- HP / layar kecil ---------------- */
+@media (max-width: 900px) {
+  .dashboard-content,
+  .tagihan-container,
+  .customer-dp-page,
+  .customer-list-page,
+  .supplier-dp-page,
+  .supplier-list-page,
+  .payment-account-list-page,
+  .product-type-page,
+  .dashboard-container,
+  .calendar-container,
+  .suppliers-container,
+  .customers-container,
+  .supplier-items-container,
+  .customer-items-container,
+  .new-stock-form-container {
+    padding: 14px !important;
+  }
+
+  .dashboard-content > h1,
+  .tagihan-header h1,
+  .customer-dp-page h1,
+  .customer-list-page h1,
+  .supplier-dp-page h1,
+  .supplier-list-page h1,
+  .payment-account-list-page h1 {
+    font-size: 22px !important;
+  }
+
+  /* Grid form jadi satu kolom */
+  .form-row,
+  .dp-grid,
+  .customer-dp-form-grid,
+  .customer-form-grid,
+  .supplier-dp-form-grid,
+  .supplier-form-grid,
+  .payment-account-form-grid,
+  .utang-form-row,
+  .return-item-row {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Grid dashboard/statistik menyempit */
+  .stats-grid,
+  .summary-cards,
+  .tagihan-stats {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  .dashboard-sections,
+  .plant-comparison,
+  .plant-stats,
+  .plant-finance-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Baris header halaman/section boleh turun baris */
+  .dashboard-header,
+  .section-header,
+  .calendar-header,
+  .product-type-header,
+  .supplier-table-header,
+  .supplier-item,
+  .customer-item {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  /* Filter memenuhi lebar layar */
+  .tagihan-filters,
+  .filter-group {
+    flex-wrap: wrap;
+  }
+
+  .filter-group {
+    width: 100%;
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .filter-group select,
+  .filter-group input {
+    min-width: 0 !important;
+    width: 100%;
+  }
+
+  /* Modal memenuhi layar dan bisa discroll */
+  .acct-modal,
+  .modal-content,
+  .supplier-modal,
+  .supplier-modal-window,
+  .product-type-modal,
+  .utang-modal {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: 88vh;
+    overflow-y: auto;
+  }
+
+  .acct-modal-overlay,
+  .modal-overlay,
+  .supplier-modal-overlay,
+  .product-type-modal-overlay,
+  .utang-modal-overlay,
+  .account-confirm-overlay,
+  .confirm-overlay {
+    padding: 12px;
+  }
+
+  /* Tombol melayang turun di bawah topbar mobile (52px) */
+  .floating-action-stack {
+    top: 62px !important;
+    left: 12px !important;
+  }
+
+  .btn-rekap-floating {
+    top: 62px !important;
+    left: 12px !important;
+  }
+
+  .floating-action-stack .btn-rekap-floating,
+  .floating-action-stack .btn-rekap-stok-floating {
+    top: auto !important;
+    left: auto !important;
+  }
+
+  .btn-new-stock-floating {
+    top: 62px !important;
+    right: 12px !important;
+  }
+}
+
+/* ---------------- HP kecil ---------------- */
+@media (max-width: 600px) {
+  .calendar-grid {
+    gap: 3px !important;
+  }
+
+  .calendar-day {
+    font-size: 11px !important;
+  }
+
+  .calendar-day-header {
+    padding: 4px !important;
+    font-size: 10px !important;
+  }
+
+  .stat-card {
+    padding: 14px !important;
+  }
+
+  .stat-card .stat-value {
+    font-size: 22px !important;
+  }
+
+  .table-container th,
+  .table-container td,
+  .table-wrapper th,
+  .table-wrapper td,
+  .items-table-container th,
+  .items-table-container td,
+  .tagihan-table-container th,
+  .tagihan-table-container td {
+    padding: 8px !important;
+    font-size: 12px !important;
+  }
+
+  .login-box {
+    padding: 30px 20px !important;
+    margin: 0 12px;
+  }
+
+  .login-box h1 {
+    font-size: 24px !important;
+  }
+}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -13,6 +13,12 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { language, setLanguage, t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Tutup drawer setiap pindah halaman (mobile)
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
 
   const getBasePath = () => {
     if (user?.role === 'purchasing') return '/purchasing';
@@ -27,7 +33,21 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
 
   return (
     <div className="layout">
-      <nav className="sidebar">
+      <header className="mobile-topbar">
+        <button
+          type="button"
+          className="sidebar-toggle"
+          aria-label="Buka menu"
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          ☰
+        </button>
+        <span className="mobile-topbar-title">CV. Flamboyant Plastik</span>
+      </header>
+      {sidebarOpen && (
+        <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />
+      )}
+      <nav className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`}>
         <div className="sidebar-header">
           <h2>CV. Flamboyant Plastik</h2>
           <p className="user-info">{user?.role === 'purchasing' ? 'purchasing' : user?.role === 'sales' ? 'sales' : user?.role === 'accounting' ? 'accounting' : user?.role === 'manager' ? 'manager' : ''}</p>
