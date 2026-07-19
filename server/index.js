@@ -91,13 +91,30 @@ app.get('/api/health', (req, res) => {
 
 // Serve built React app (LAN mode — satu port untuk frontend + API)
 if (SERVE_CLIENT) {
-  if (!fs.existsSync(path.join(clientBuildPath, 'index.html'))) {
-    console.error('❌ client/build tidak ditemukan. Jalankan: npm run build:client');
+  const indexHtmlPath = path.join(clientBuildPath, 'index.html');
+  if (!fs.existsSync(indexHtmlPath)) {
+    console.error('❌ client/build/index.html tidak ditemukan.');
+    console.error('   Jalankan: npm run build:client');
+    console.error('   Atau double-klik START_EVERYTHING.bat (akan build otomatis).');
     process.exit(1);
   }
   app.use(express.static(clientBuildPath));
   app.get(/^\/(?!api).*/, (req, res) => {
-    res.sendFile(path.join(clientBuildPath, 'index.html'));
+    if (!fs.existsSync(indexHtmlPath)) {
+      return res.status(503).type('text/plain').send(
+        'Frontend build hilang (client/build/index.html). Jalankan: npm run build:client'
+      );
+    }
+    res.sendFile(indexHtmlPath, (err) => {
+      if (err) {
+        console.error('Gagal kirim index.html:', err.message);
+        if (!res.headersSent) {
+          res.status(503).type('text/plain').send(
+            'Frontend belum siap. Jalankan: npm run build:client'
+          );
+        }
+      }
+    });
   });
 }
 

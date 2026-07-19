@@ -1,4 +1,4 @@
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -6,6 +6,7 @@ const mode = process.argv[2];
 const rootDir = path.resolve(__dirname, '..', '..');
 const nodeExe = process.execPath;
 const logsDir = path.join(rootDir, 'logs');
+const clientBuildIndex = path.join(rootDir, 'client', 'build', 'index.html');
 
 if (mode !== 'dev' && mode !== 'lan') {
   console.error('Mode tidak valid. Gunakan "dev" atau "lan".');
@@ -14,6 +15,38 @@ if (mode !== 'dev' && mode !== 'lan') {
 
 if (!fs.existsSync(logsDir)) {
   fs.mkdirSync(logsDir, { recursive: true });
+}
+
+function ensureClientBuild() {
+  if (fs.existsSync(clientBuildIndex)) {
+    return;
+  }
+
+  console.log('client/build belum ada. Menjalankan npm run build:client ...');
+  const result = spawnSync(
+    process.env.ComSpec || 'cmd.exe',
+    ['/d', '/s', '/c', 'npm run build:client'],
+    {
+      cwd: rootDir,
+      env: process.env,
+      stdio: 'inherit',
+      windowsHide: true,
+    }
+  );
+
+  if (result.status !== 0) {
+    throw new Error(
+      'Build frontend gagal. Periksa error di atas, lalu jalankan: npm run build:client'
+    );
+  }
+
+  if (!fs.existsSync(clientBuildIndex)) {
+    throw new Error(
+      'Build selesai tapi client/build/index.html tetap tidak ada.'
+    );
+  }
+
+  console.log('Build frontend selesai.');
 }
 
 /**
@@ -65,6 +98,7 @@ function writePid(name, pid) {
 
 try {
   if (mode === 'lan') {
+    ensureClientBuild();
     const pid = startHidden(nodeExe, [path.join(rootDir, 'server', 'index.js')], {
       env: {
         SERVE_CLIENT: 'true',

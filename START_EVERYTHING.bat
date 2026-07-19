@@ -7,22 +7,28 @@ cd /d "%~dp0"
 REM "postpull" = launcher sudah di-restart setelah pull (jalankan versi terbaru file ini)
 if /I "%~1"=="postpull" goto AFTER_PULL
 
-REM Jika server sudah berjalan di port 5000, jangan restart — cukup buka browser
+REM Jika server sudah berjalan di port 5000 DAN frontend build ada,
+REM jangan restart — cukup buka browser.
 call :IS_SERVER_RUNNING
 if !ERRORLEVEL! EQU 0 (
-    cls
+    if exist "client\build\index.html" (
+        cls
+        echo.
+        echo ================================================================
+        echo       FLAMBOYANT PLASTIK - LAUNCHER
+        echo ================================================================
+        echo.
+        echo [OK] Server sudah berjalan di port 5000.
+        echo      Membuka browser: http://localhost:5000
+        echo      Program/server tidak di-restart.
+        echo.
+        start "" "http://localhost:5000"
+        timeout /t 3 /nobreak >nul
+        exit
+    )
+    echo [PERINGATAN] Port 5000 aktif tapi client\build\index.html tidak ada.
+    echo              Server lama akan dihentikan, lalu build + start ulang.
     echo.
-    echo ================================================================
-    echo       FLAMBOYANT PLASTIK - LAUNCHER
-    echo ================================================================
-    echo.
-    echo [OK] Server sudah berjalan di port 5000.
-    echo      Membuka browser: http://localhost:5000
-    echo      Program/server tidak di-restart.
-    echo.
-    start "" "http://localhost:5000"
-    timeout /t 3 /nobreak >nul
-    exit
 )
 
 cls
@@ -54,22 +60,27 @@ start "" cmd /c ""%~f0" postpull"
 exit
 
 :AFTER_PULL
-REM Safety: jika server sudah hidup (mis. sesi sebelumnya), jangan restart
+REM Safety: jika server sudah hidup DAN build ada, jangan restart
 call :IS_SERVER_RUNNING
 if !ERRORLEVEL! EQU 0 (
-    cls
+    if exist "client\build\index.html" (
+        cls
+        echo.
+        echo ================================================================
+        echo       FLAMBOYANT PLASTIK - LAUNCHER
+        echo ================================================================
+        echo.
+        echo [OK] Server sudah berjalan di port 5000.
+        echo      Membuka browser: http://localhost:5000
+        echo      Program/server tidak di-restart.
+        echo.
+        start "" "http://localhost:5000"
+        timeout /t 3 /nobreak >nul
+        exit
+    )
+    echo [PERINGATAN] Port 5000 aktif tapi client\build\index.html tidak ada.
+    echo              Server lama akan dihentikan, lalu build + start ulang.
     echo.
-    echo ================================================================
-    echo       FLAMBOYANT PLASTIK - LAUNCHER
-    echo ================================================================
-    echo.
-    echo [OK] Server sudah berjalan di port 5000.
-    echo      Membuka browser: http://localhost:5000
-    echo      Program/server tidak di-restart.
-    echo.
-    start "" "http://localhost:5000"
-    timeout /t 3 /nobreak >nul
-    exit
 )
 
 cls
@@ -291,12 +302,22 @@ echo [OK] Firewall rule ditambahkan ^(jika belum ada^)
 echo.
 
 echo Build frontend...
+if not exist "client\build\index.html" (
+    echo [INFO] client\build belum ada — build wajib dijalankan.
+)
 call npm run build:client
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Build gagal!
+    echo         Pastikan folder client\node_modules ada ^(npm install di client^).
     pause
     exit /b 1
 )
+if not exist "client\build\index.html" (
+    echo [ERROR] Build selesai tapi client\build\index.html tetap tidak ditemukan.
+    pause
+    exit /b 1
+)
+echo [OK] Frontend build siap: client\build\index.html
 echo.
 
 echo ================================================================
