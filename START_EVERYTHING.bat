@@ -7,6 +7,24 @@ cd /d "%~dp0"
 REM "postpull" = launcher sudah di-restart setelah pull (jalankan versi terbaru file ini)
 if /I "%~1"=="postpull" goto AFTER_PULL
 
+REM Jika server sudah berjalan di port 5000, jangan restart — cukup buka browser
+call :IS_SERVER_RUNNING
+if !ERRORLEVEL! EQU 0 (
+    cls
+    echo.
+    echo ================================================================
+    echo       FLAMBOYANT PLASTIK - LAUNCHER
+    echo ================================================================
+    echo.
+    echo [OK] Server sudah berjalan di port 5000.
+    echo      Membuka browser: http://localhost:5000
+    echo      Program/server tidak di-restart.
+    echo.
+    start "" "http://localhost:5000"
+    timeout /t 3 /nobreak >nul
+    exit
+)
+
 cls
 echo.
 echo ================================================================
@@ -36,6 +54,24 @@ start "" cmd /c ""%~f0" postpull"
 exit
 
 :AFTER_PULL
+REM Safety: jika server sudah hidup (mis. sesi sebelumnya), jangan restart
+call :IS_SERVER_RUNNING
+if !ERRORLEVEL! EQU 0 (
+    cls
+    echo.
+    echo ================================================================
+    echo       FLAMBOYANT PLASTIK - LAUNCHER
+    echo ================================================================
+    echo.
+    echo [OK] Server sudah berjalan di port 5000.
+    echo      Membuka browser: http://localhost:5000
+    echo      Program/server tidak di-restart.
+    echo.
+    start "" "http://localhost:5000"
+    timeout /t 3 /nobreak >nul
+    exit
+)
+
 cls
 echo.
 echo ================================================================
@@ -48,6 +84,14 @@ echo.
 echo Melanjutkan dalam 2 detik...
 timeout /t 2 /nobreak >nul
 goto LAN_MODE
+
+REM ================================================================
+REM  Cek apakah server sudah listening di port 5000
+REM  exit /b 0 = sudah jalan, exit /b 1 = belum
+REM ================================================================
+:IS_SERVER_RUNNING
+powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',5000); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+exit /b %ERRORLEVEL%
 
 REM ================================================================
 REM  Pemeriksaan umum
