@@ -193,7 +193,12 @@ echo.
 echo Starting in 3 seconds...
 timeout /t 3 /nobreak >nul
 
-start "Flamboyant - Dev Server + Client" cmd /k "npm run dev"
+node server\scripts\start-hidden.js dev
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Gagal menjalankan aplikasi di background.
+    pause
+    exit /b 1
+)
 
 echo.
 echo ================================================================
@@ -203,7 +208,7 @@ echo.
 echo   - Backend:  http://localhost:5000/api/health
 echo   - Frontend: http://localhost:3000
 echo.
-echo Browser akan terbuka otomatis. Anda bisa menutup jendela ini.
+echo Aplikasi berjalan di background tanpa jendela CMD.
 echo.
 timeout /t 5 /nobreak >nul
 exit /b 0
@@ -254,9 +259,12 @@ echo   - Coba ping IP server dari komputer lain
 echo ================================================================
 echo.
 
-set SERVE_CLIENT=true
-set HOST=0.0.0.0
-node server/index.js
-
-pause
+node server\scripts\start-hidden.js lan
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERROR] Gagal menjalankan aplikasi di background.
+    pause
+    exit /b 1
+)
+echo [OK] Aplikasi berjalan di background tanpa jendela CMD.
+timeout /t 3 /nobreak >nul
 exit /b 0

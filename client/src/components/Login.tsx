@@ -88,9 +88,6 @@ const Login: React.FC = () => {
           <div className="forgot-password-link">
             <Link to="/forgot-password">Lupa password?</Link>
           </div>
-          <div className="test-link">
-            <Link to="/test-accounts">🧪 Test Multiple Accounts</Link>
-          </div>
         </form>
       </div>
     </div>

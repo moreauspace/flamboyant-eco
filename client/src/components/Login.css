@@ -173,22 +173,3 @@
   color: #1e3a8a;
   text-decoration: underline;
 }
-
-.test-link {
-  text-align: center;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid #e0e0e0;
-}
-
-.test-link a {
-  color: #10b981;
-  text-decoration: none;
-  font-size: 13px;
-  transition: color 0.3s;
-}
-
-.test-link a:hover {
-  color: #059669;
-  text-decoration: underline;
-}

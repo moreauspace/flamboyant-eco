@@ -2,7 +2,6 @@ import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './components/Login';
 import ForgotPassword from './components/ForgotPassword';
-import MultiAccountTest from './components/MultiAccountTest';
 import Dashboard from './components/Dashboard';
 import PurchasingDashboard from './components/PurchasingDashboard';
 import SalesDashboard from './components/SalesDashboard';
@@ -41,7 +40,6 @@ function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/test-accounts" element={<MultiAccountTest />} />
           <Route 
             path="/dashboard" 
             element={

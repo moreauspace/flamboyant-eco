@@ -67,28 +67,6 @@ Frontend (port 3000):
 npm run client
 ```
 
-## Akun Default
-
-Sistem sudah dilengkapi dengan akun default untuk testing:
-
-- **Manager**: 
-  - Username: `manager`
-  - Password: `manager123`
-
-- **Purchasing**: 
-  - Username: `purchasing`
-  - Password: `purchasing123`
-
-- **Sales**: 
-  - Username: `sales`
-  - Password: `sales123`
-
-- **Accounting**: 
-  - Username: `accounting`
-  - Password: `accounting123`
-
-**Catatan**: OTP akan ditampilkan di console dan response API untuk development. Untuk production, setup Twilio untuk mengirim SMS.
-
 ## Teknologi
 
 - **Backend**: Node.js, Express, SQLite
