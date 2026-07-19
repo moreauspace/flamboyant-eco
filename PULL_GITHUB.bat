@@ -71,7 +71,10 @@ if %ERRORLEVEL% NEQ 0 (
 
 echo.
 echo [3/3] Pull update...
-git pull origin %BRANCH%
+REM Non-interaktif: jangan buka vim/editor untuk pesan merge
+set "GIT_EDITOR=true"
+set "GIT_MERGE_AUTOEDIT=no"
+git -c core.editor=true -c sequence.editor=true -c merge.autoEdit=no pull --no-edit --no-rebase origin %BRANCH%
 if %ERRORLEVEL% EQU 0 goto PULL_OK
 
 echo.
@@ -79,9 +82,9 @@ echo [PERINGATAN] Pull gagal ^(konflik / perubahan lokal / branch divergen^).
 echo              Menjalankan perbaikan otomatis...
 echo.
 
-REM Batalkan merge/rebase yang menggantung
-git merge --abort >nul 2>&1
-git rebase --abort >nul 2>&1
+REM Batalkan merge/rebase yang menggantung (tanpa editor)
+git -c core.editor=true merge --abort >nul 2>&1
+git -c core.editor=true rebase --abort >nul 2>&1
 
 REM Amankan perubahan lokal ke stash (bisa dikembalikan dengan: git stash pop)
 git stash push --include-untracked -m "auto-backup sebelum sinkron GitHub %DATE% %TIME%" >nul 2>&1

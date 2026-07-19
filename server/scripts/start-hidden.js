@@ -28,7 +28,7 @@ function ensureClientBuild() {
     ['/d', '/s', '/c', 'npm run build:client'],
     {
       cwd: rootDir,
-      env: process.env,
+      env: { ...process.env, CI: '', GENERATE_SOURCEMAP: 'false' },
       stdio: 'inherit',
       windowsHide: true,
     }
@@ -99,6 +99,7 @@ function writePid(name, pid) {
 try {
   if (mode === 'lan') {
     ensureClientBuild();
+
     const pid = startHidden(nodeExe, [path.join(rootDir, 'server', 'index.js')], {
       env: {
         SERVE_CLIENT: 'true',

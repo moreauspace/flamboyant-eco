@@ -302,18 +302,22 @@ echo [OK] Firewall rule ditambahkan ^(jika belum ada^)
 echo.
 
 echo Build frontend...
+REM CI=true membuat warning jadi error di mesin lain — paksa non-CI
+set "CI="
+set "GENERATE_SOURCEMAP=false"
 if not exist "client\build\index.html" (
     echo [INFO] client\build belum ada — build wajib dijalankan.
 )
 call npm run build:client
 if %ERRORLEVEL% NEQ 0 (
-    echo [ERROR] Build gagal!
-    echo         Pastikan folder client\node_modules ada ^(npm install di client^).
+    echo [ERROR] Build frontend gagal!
+    echo         Pastikan folder client\node_modules ada ^(cd client ^&^& npm install^).
     pause
     exit /b 1
 )
 if not exist "client\build\index.html" (
     echo [ERROR] Build selesai tapi client\build\index.html tetap tidak ditemukan.
+    echo         Jalankan manual: npm run build:client
     pause
     exit /b 1
 )
