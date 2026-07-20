@@ -22,6 +22,53 @@ const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   return subtotal * (1 - pct / 100);
 };
 
+const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
+
+const validateIncomingStockPayload = (body) => {
+  const {
+    supplier_name,
+    goods_name,
+    weight,
+    price_per_kg,
+    code,
+    arrival_date,
+    is_return_goods
+  } = body;
+
+  if (isBlank(supplier_name) || isBlank(goods_name) || isBlank(code) || isBlank(arrival_date)) {
+    return { ok: false, error: 'Data tidak lengkap' };
+  }
+
+  if (isBlank(weight)) {
+    return { ok: false, error: 'Berat harus diisi' };
+  }
+
+  const weightNum = parseFloat(weight);
+  if (Number.isNaN(weightNum) || weightNum <= 0) {
+    return { ok: false, error: 'Berat harus berupa angka yang valid dan lebih dari 0' };
+  }
+
+  if (price_per_kg === undefined || price_per_kg === null || price_per_kg === '') {
+    return { ok: false, error: 'Harga per kg harus diisi' };
+  }
+
+  const pricePerKgNum = parseFloat(price_per_kg);
+  if (Number.isNaN(pricePerKgNum)) {
+    return { ok: false, error: 'Harga per kg harus berupa angka yang valid' };
+  }
+
+  const isReturn = Boolean(is_return_goods);
+  if (!isReturn && pricePerKgNum <= 0) {
+    return { ok: false, error: 'Harga per kg harus lebih dari 0' };
+  }
+
+  if (isReturn && pricePerKgNum < 0) {
+    return { ok: false, error: 'Harga per kg tidak boleh negatif' };
+  }
+
+  return { ok: true, weightNum, pricePerKgNum, isReturn };
+};
+
 // Helper function to sync incoming stock to stock management
 // If incomingStockId is provided, mark it as synced after successful sync
 // If incomingStockId is null, it's an automatic sync (don't check synced flag)
@@ -1188,21 +1235,15 @@ router.post('/incoming-stock', (req, res) => {
     ongkos_keterangan_non_tonase
   } = req.body;
 
-  if (!supplier_name || !goods_name || !weight || !price_per_kg || !code || !arrival_date) {
-    return res.status(400).json({ error: 'Data tidak lengkap' });
+  const validation = validateIncomingStockPayload(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error });
   }
 
-  // Parse and validate numbers
-  const weightNum = parseFloat(weight);
-  const pricePerKgNum = parseFloat(price_per_kg);
-  
-  if (isNaN(weightNum) || isNaN(pricePerKgNum) || weightNum <= 0 || pricePerKgNum <= 0) {
-    return res.status(400).json({ error: 'Berat dan harga per kg harus berupa angka yang valid dan lebih dari 0' });
-  }
-
+  const { weightNum, pricePerKgNum } = validation;
   const potonganSafe = Math.min(100, Math.max(0, parseFloat(potongan_persen) || 0));
   const total_price = calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
-  const isReturn = is_return_goods ? 1 : 0;
+  const isReturn = validation.isReturn ? 1 : 0;
 
   const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
     ? parseFloat(dp_awal)
@@ -1301,21 +1342,15 @@ router.put('/incoming-stock/:id', (req, res) => {
     ongkos_keterangan_non_tonase
   } = req.body;
 
-  if (!supplier_name || !goods_name || !weight || !price_per_kg || !code || !arrival_date) {
-    return res.status(400).json({ error: 'Data tidak lengkap' });
+  const validation = validateIncomingStockPayload(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error });
   }
 
-  // Parse and validate numbers
-  const weightNum = parseFloat(weight);
-  const pricePerKgNum = parseFloat(price_per_kg);
-  
-  if (isNaN(weightNum) || isNaN(pricePerKgNum) || weightNum <= 0 || pricePerKgNum <= 0) {
-    return res.status(400).json({ error: 'Berat dan harga per kg harus berupa angka yang valid dan lebih dari 0' });
-  }
-
+  const { weightNum, pricePerKgNum } = validation;
   const potonganSafe = Math.min(100, Math.max(0, parseFloat(potongan_persen) || 0));
   const total_price = calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
-  const isReturn = is_return_goods ? 1 : 0;
+  const isReturn = validation.isReturn ? 1 : 0;
 
   const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
     ? parseFloat(dp_awal)

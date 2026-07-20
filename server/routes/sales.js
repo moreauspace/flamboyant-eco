@@ -125,17 +125,18 @@ const fetchIncomingStocksForCut = (productName, supplierCodes, callback) => {
 const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
   const totalAvailWeight = stocks.reduce((sum, row) => sum + (parseFloat(row.weight) || 0), 0);
   const totalAvailKarung = stocks.reduce((sum, row) => sum + (parseInt(row.jumlah_karung, 10) || 0), 0);
+  const hasKarungStock = totalAvailKarung > 0;
 
   if (cutWeight > totalAvailWeight + 0.0001) {
     throw new Error(`Berat melebihi stok tersedia (${totalAvailWeight} kg)`);
   }
-  if (cutKarung > totalAvailKarung) {
+  if (hasKarungStock && cutKarung > totalAvailKarung) {
     throw new Error(`Jumlah karung melebihi stok tersedia (${totalAvailKarung} karung)`);
   }
 
   const allocations = [];
   let remainingWeight = cutWeight;
-  let remainingKarung = cutKarung;
+  let remainingKarung = hasKarungStock ? cutKarung : 0;
 
   stocks.forEach((stock, index) => {
     const stockWeight = parseFloat(stock.weight) || 0;
@@ -147,18 +148,26 @@ const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
 
     if (isLast) {
       weightToCut = remainingWeight;
-      karungToCut = remainingKarung;
+      karungToCut = hasKarungStock ? remainingKarung : 0;
     } else if (totalAvailWeight > 0) {
       const ratio = stockWeight / totalAvailWeight;
       weightToCut = Math.min(remainingWeight, Math.round(cutWeight * ratio * 100) / 100, stockWeight);
-      karungToCut = Math.min(remainingKarung, Math.round(cutKarung * ratio), stockKarung);
+      if (hasKarungStock) {
+        karungToCut = Math.min(remainingKarung, Math.round(cutKarung * ratio), stockKarung);
+      } else {
+        karungToCut = 0;
+      }
     } else {
       weightToCut = 0;
       karungToCut = 0;
     }
 
     weightToCut = Math.min(weightToCut, stockWeight);
-    karungToCut = Math.min(karungToCut, stockKarung);
+    if (hasKarungStock) {
+      karungToCut = Math.min(karungToCut, stockKarung);
+    } else {
+      karungToCut = 0;
+    }
 
     if (weightToCut > 0 || karungToCut > 0) {
       allocations.push({
@@ -173,7 +182,7 @@ const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
     }
   });
 
-  if (remainingWeight > 0.0001 || remainingKarung > 0) {
+  if (remainingWeight > 0.0001 || (hasKarungStock && remainingKarung > 0)) {
     throw new Error('Gagal mengalokasikan pemotongan stok');
   }
 
@@ -198,12 +207,14 @@ const applyIncomingStockCut = (allocation, callback) => {
       if (allocation.cutWeight > currentWeight + 0.0001) {
         return callback(new Error(`Berat stok ${allocation.code} tidak mencukupi`));
       }
-      if (allocation.cutKarung > currentKarung) {
+      if (currentKarung > 0 && allocation.cutKarung > currentKarung) {
         return callback(new Error(`Karung stok ${allocation.code} tidak mencukupi`));
       }
 
       const newWeight = Math.max(0, currentWeight - allocation.cutWeight);
-      const newKarung = Math.max(0, currentKarung - allocation.cutKarung);
+      const newKarung = currentKarung > 0
+        ? Math.max(0, currentKarung - allocation.cutKarung)
+        : 0;
       const pricePerKg = parseFloat(row.price_per_kg) || allocation.pricePerKg || 0;
       const newTotalPrice = newWeight * pricePerKg;
 

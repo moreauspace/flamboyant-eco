@@ -636,7 +636,7 @@ const OutgoingStockCalendar: React.FC = () => {
         const stock = options.find((opt: any) => opt.supplier_code === code);
         newAllocations[code] = {
           take_weight: stock?.weight != null ? formatWeightDisplay(stock.weight) : '',
-          take_karung: stock?.jumlah_karung != null ? String(stock.jumlah_karung) : '',
+          take_karung: stock?.jumlah_karung > 0 ? String(stock.jumlah_karung) : '',
           buy_price: stock?.buy_price != null ? String(stock.buy_price) : '',
           cut_done: false
         };
@@ -987,10 +987,32 @@ const OutgoingStockCalendar: React.FC = () => {
     const stock = (stockOptions[rowIndex] || []).find(
       (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
     );
+    const maxKarung = parseInt(stock?.jumlah_karung, 10) || 0;
     return {
       maxWeight: parseFloat(stock?.weight) || 0,
-      maxKarung: parseInt(stock?.jumlah_karung, 10) || 0
+      // Stok karung 0 = data awal belum diisi, izinkan input manual tanpa batas atas
+      maxKarung: maxKarung > 0 ? maxKarung : Number.MAX_SAFE_INTEGER,
+      hasKarungStock: maxKarung > 0
     };
+  };
+
+  const handleStockKarungChange = (rowIndex: number, supplierCode: string, value: string) => {
+    const parsed = parseInt(value, 10);
+    const nextKarung = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    const newOptions = { ...stockOptions };
+    const options = [...(newOptions[rowIndex] || [])];
+    const optionIndex = options.findIndex(
+      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+    );
+
+    if (optionIndex === -1) return;
+
+    options[optionIndex] = {
+      ...options[optionIndex],
+      jumlah_karung: nextKarung
+    };
+    newOptions[rowIndex] = options;
+    setStockOptions(newOptions);
   };
 
   const clampTakeValue = (
@@ -1044,7 +1066,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     const cutWeight = parseFloat(alloc.take_weight);
     const cutKarung = parseInt(alloc.take_karung, 10);
-    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+    const { maxWeight, maxKarung, hasKarungStock } = getStockRowLimits(rowIndex, supplierCode);
 
     if (isNaN(cutWeight) || cutWeight <= 0) {
       setToast({ message: 'Isi berat ambil (kg) untuk potong stok', type: 'error' });
@@ -1058,7 +1080,7 @@ const OutgoingStockCalendar: React.FC = () => {
       setToast({ message: `Berat ambil maksimal ${maxWeight} kg (stok tersedia)`, type: 'error' });
       return;
     }
-    if (cutKarung > maxKarung) {
+    if (hasKarungStock && cutKarung > maxKarung) {
       setToast({ message: `Karung ambil maksimal ${maxKarung} (stok tersedia)`, type: 'error' });
       return;
     }
@@ -1130,14 +1152,16 @@ const OutgoingStockCalendar: React.FC = () => {
 
     if (currentAlloc.cut_done) return;
 
-    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+    const { maxWeight, maxKarung, hasKarungStock } = getStockRowLimits(rowIndex, supplierCode);
     const clampedValue = clampTakeValue(field, value, maxWeight, maxKarung);
     const stock = (stockOptions[rowIndex] || []).find(
       (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
     );
 
     if (clampedValue !== value && value !== '') {
-      const label = field === 'take_weight' ? `${maxWeight} kg` : `${maxKarung} karung`;
+      const label = field === 'take_weight'
+        ? `${maxWeight} kg`
+        : (hasKarungStock ? `${maxKarung} karung` : 'tanpa batas');
       setToast({ message: `Maksimal ambil ${label} untuk kode ini`, type: 'error' });
     }
 
@@ -1166,6 +1190,10 @@ const OutgoingStockCalendar: React.FC = () => {
     
     const newItems = [...formData.items];
     newItems[index] = { ...newItems[index], [field]: value };
+
+    if (field === 'quantity') {
+      newItems[index].jumlah_karung = value;
+    }
     
     // Auto-calculate revenue based on weight x sell price
     if (field === 'sell_price') {
@@ -1908,9 +1936,9 @@ const OutgoingStockCalendar: React.FC = () => {
                             type="number"
                             min="0"
                             value={item.quantity}
-                            readOnly
-                            className="fixed-field"
-                            required
+                            onChange={(e) => handleItemChange(index, 'quantity', e.target.value)}
+                            placeholder="0"
+                            title="Jumlah karung dapat diisi manual"
                           />
                         </td>
                         <td className="price-cell">
@@ -2029,7 +2057,16 @@ const OutgoingStockCalendar: React.FC = () => {
                                   <td className="col-code">{stock.supplier_code}</td>
                                   <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>
                                   <td className="col-num">{formatWeightDisplay(stock.weight)}</td>
-                                  <td className="col-num">{stock.jumlah_karung || 0}</td>
+                                  <td className="col-num">
+                                    <input
+                                      type="number"
+                                      className="supplier-cut-input"
+                                      min="0"
+                                      value={stock.jumlah_karung ?? 0}
+                                      onChange={(e) => handleStockKarungChange(rowIndex, stock.supplier_code, e.target.value)}
+                                      title="Stok karung dapat disesuaikan manual"
+                                    />
+                                  </td>
                                   <td className="col-ambil">
                                     <input
                                       type="number"
@@ -2049,12 +2086,14 @@ const OutgoingStockCalendar: React.FC = () => {
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={stock.jumlah_karung || 0}
+                                      max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_karung ?? '') : ''}
                                       onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_karung', e.target.value)}
                                       placeholder="0"
-                                      title={`Maks ${stock.jumlah_karung || 0} karung`}
+                                      title={Number(stock.jumlah_karung) > 0
+                                        ? `Maks ${stock.jumlah_karung} karung`
+                                        : 'Isi stok karung manual jika perlu'}
                                     />
                                   </td>
                                   <td className="col-action">
