@@ -74,7 +74,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/product-types') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/jadwal-pengambilan') && !location.pathname.includes('/product-types') ? 'active' : ''}
                 >
                   📥 Stok Masuk
                 </Link>
@@ -93,6 +93,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   className={isActive(`${basePath}/suppliers`) ? 'active' : ''}
                 >
                   🏢 Daftar Supplier
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/jadwal-pengambilan`}
+                  className={isActive(`${basePath}/jadwal-pengambilan`) ? 'active' : ''}
+                >
+                  🗓️ Jadwal Pengambilan
                 </Link>
               </li>
               <li>

@@ -1,0 +1,995 @@
+/* Match flamboyant-eco / purchasing UI (blue + white cards) */
+
+.jp-root {
+  padding: 20px;
+  font-family: Arial, Helvetica, sans-serif;
+  color: #111827;
+  background: transparent;
+  min-height: auto;
+  margin: 0;
+  border-radius: 0;
+}
+
+.jp-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  position: relative;
+  border-bottom: none;
+  backdrop-filter: none;
+  min-height: 52px;
+}
+
+.jp-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.jp-brand-mark {
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0;
+  color: #1e3a8a;
+}
+
+.jp-brand-tag {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.jp-nav {
+  display: flex;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.jp-nav-btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #475569;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.jp-nav-btn:hover {
+  background: #dbeafe;
+  color: #1e3a8a;
+  border-color: #93c5fd;
+}
+
+.jp-nav-btn.active {
+  background: #3b82f6;
+  color: #fff;
+  border-color: #3b82f6;
+  box-shadow: none;
+}
+
+.jp-main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0;
+}
+
+.jp-page-enter {
+  animation: none;
+}
+
+.jp-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.jp-page-title {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0;
+  margin: 0;
+  color: #111827;
+}
+
+.jp-page-subtitle {
+  margin: 5px 0 0;
+  color: #64748b;
+  font-size: 14px;
+}
+
+.jp-stats-row {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.jp-stat {
+  font-size: 13px;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.jp-stat strong {
+  color: #1e3a8a;
+}
+
+.jp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  font-family: Arial, Helvetica, sans-serif;
+  text-decoration: none;
+}
+
+.jp-btn:active {
+  transform: none;
+}
+
+.jp-btn-primary {
+  background: #3b82f6;
+  color: #fff;
+}
+
+.jp-btn-primary:hover {
+  background: #2563eb;
+  box-shadow: none;
+}
+
+.jp-btn-ghost {
+  background: #64748b;
+  color: #fff;
+  border: none;
+}
+
+.jp-btn-ghost:hover {
+  background: #475569;
+  color: #fff;
+}
+
+.jp-btn-danger {
+  background: #ef4444;
+  color: #fff;
+}
+
+.jp-btn-danger:hover {
+  background: #dc2626;
+}
+
+.jp-btn-sm {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
+.jp-icon-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.jp-icon-btn:hover {
+  background: #dbeafe;
+  color: #1e3a8a;
+  border-color: #93c5fd;
+}
+
+/* Calendar — same language as Stok Masuk */
+.jp-calendar-wrap {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.jp-calendar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.jp-month-label {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 21px;
+  font-weight: 700;
+  margin: 0;
+  text-transform: none;
+  color: #333;
+}
+
+.jp-month-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jp-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
+  box-shadow: none;
+}
+
+.jp-weekday {
+  text-align: center;
+  font-weight: bold;
+  padding: 8px;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #333;
+  background: #f0f0f0;
+  border-radius: 4px;
+}
+
+.jp-day-cell {
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 6px;
+  background: #fff;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 13px;
+}
+
+.jp-day-cell:hover:not(.empty) {
+  background: #dbeafe;
+  transform: scale(1.03);
+}
+
+.jp-day-cell.empty {
+  background: transparent;
+  border: none;
+  opacity: 1;
+  cursor: default;
+}
+
+.jp-day-cell.selected {
+  background: #3b82f6;
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(59, 130, 246, 0.4);
+}
+
+.jp-day-cell.selected .jp-day-num,
+.jp-day-cell.selected .jp-day-pill,
+.jp-day-cell.selected .jp-day-more {
+  color: #fff;
+  background: transparent;
+}
+
+.jp-day-cell.today {
+  border: 2px solid #1e3a8a;
+}
+
+.jp-day-cell.today .jp-day-num {
+  background: transparent;
+  color: inherit;
+}
+
+.jp-day-cell.has-items {
+  background: #93c5fd;
+  font-weight: bold;
+}
+
+.jp-day-cell.has-items.selected {
+  background: #3b82f6;
+}
+
+.jp-day-num {
+  width: auto;
+  height: auto;
+  display: block;
+  border-radius: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #333;
+}
+
+.jp-day-cell.has-items .jp-day-num {
+  color: #1e3a8a;
+}
+
+.jp-day-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 0;
+}
+
+.jp-day-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(30, 58, 138, 0.12);
+  color: #1e3a8a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.jp-day-more {
+  font-size: 10px;
+  color: #1e3a8a;
+  font-weight: 600;
+}
+
+.jp-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.jp-workspace.with-panel {
+  grid-template-columns: 1fr minmax(280px, 340px);
+}
+
+.jp-panel {
+  background: #fff;
+  border: none;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  padding: 16px;
+  align-self: start;
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.jp-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.jp-panel-date {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.jp-panel-count {
+  font-size: 13px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+.jp-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jp-schedule-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+}
+
+.jp-schedule-time {
+  font-size: 12px;
+  font-weight: 700;
+  color: #3b82f6;
+  margin-bottom: 4px;
+}
+
+.jp-schedule-supplier {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 4px;
+  color: #111827;
+}
+
+.jp-schedule-meta {
+  font-size: 13px;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-schedule-notes {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #475569;
+  font-style: italic;
+}
+
+.jp-schedule-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.jp-empty-inline {
+  text-align: center;
+  padding: 24px 12px;
+  color: #64748b;
+  font-size: 14px;
+}
+
+.jp-entity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.jp-list-controls {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 14px;
+  flex-wrap: wrap;
+}
+
+.jp-list-search {
+  flex: 1;
+  min-width: 200px;
+  border: 1px solid #ddd;
+  background: #fff;
+  color: #111827;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.jp-entity-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.jp-entity-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #dbeafe;
+  display: grid;
+  place-items: center;
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+
+.jp-entity-name {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: #1f2937;
+}
+
+.jp-entity-detail {
+  font-size: 13px;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jp-entity-badge {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+.jp-entity-badge.busy {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.jp-entity-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.jp-empty-state {
+  text-align: center;
+  padding: 40px 16px;
+  color: #64748b;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.jp-empty-state h3 {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 18px;
+  color: #334155;
+  margin: 0 0 6px;
+}
+
+.jp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.jp-modal {
+  width: min(100%, 480px);
+  max-height: min(88vh, 720px);
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 10px;
+  border: none;
+  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.25);
+  padding: 20px;
+}
+
+.jp-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.jp-modal-title {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+  padding-top: 0;
+  color: #111827;
+}
+
+.jp-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jp-field label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 6px;
+}
+
+.jp-field input,
+.jp-field select,
+.jp-field textarea {
+  width: 100%;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid #ddd;
+  background: #fff;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  box-sizing: border-box;
+  font-size: 14px;
+}
+
+.jp-field input:focus,
+.jp-field select:focus,
+.jp-field textarea:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  background: #fff;
+}
+
+.jp-field textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+.jp-field-hint {
+  font-size: 13px;
+  color: #64748b;
+  margin: 0;
+}
+
+.jp-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.jp-confirm-text {
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.jp-missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.jp-reminder-section,
+.jp-availability-section {
+  margin-bottom: 16px;
+  background: #fff;
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.jp-reminder-section-head,
+.jp-availability-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.jp-reminder-section-head h2,
+.jp-availability-section-head h2 {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+  color: #111827;
+}
+
+.jp-reminder-dismiss {
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+}
+
+.jp-reminder-grid,
+.jp-availability-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.jp-reminder-card,
+.jp-availability-card {
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: none;
+}
+
+.jp-reminder-urgent {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.jp-reminder-soon {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.jp-reminder-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jp-reminder-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-reminder-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.jp-reminder-badge.urgent {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.jp-reminder-badge.soon {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+.jp-reminder-label {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.jp-reminder-date {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.jp-reminder-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-reminder-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.jp-reminder-item:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.jp-reminder-time {
+  font-size: 12px;
+  font-weight: 700;
+  color: #3b82f6;
+  min-width: 42px;
+}
+
+.jp-reminder-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.jp-reminder-main strong {
+  color: #111827;
+  font-size: 14px;
+}
+
+.jp-availability-card-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  margin-bottom: 10px;
+}
+
+.jp-availability-day-label {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.jp-availability-date {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.jp-availability-counts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+}
+
+.jp-avail-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.jp-avail-pill.ok {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+.jp-avail-pill.busy {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.jp-availability-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.jp-availability-col-title {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.jp-availability-col-title.ok {
+  color: #1e3a8a;
+}
+
+.jp-availability-col-title.busy {
+  color: #b91c1c;
+}
+
+.jp-availability-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.jp-availability-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-availability-list span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.jp-availability-empty {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0;
+}
+
+.jp-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jp-settings-card {
+  padding: 14px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+}
+
+.jp-settings-card h3 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.jp-settings-card p {
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.jp-settings-status {
+  margin-top: 8px !important;
+  color: #2563eb !important;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .jp-header {
+    justify-content: center;
+    padding-top: 52px;
+  }
+
+  .jp-brand {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    top: 14px;
+    transform: none;
+    justify-content: center;
+  }
+
+  .jp-workspace.with-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .jp-panel {
+    position: static;
+    max-height: none;
+  }
+
+  .jp-day-pills {
+    display: none;
+  }
+
+  .jp-availability-columns {
+    grid-template-columns: 1fr;
+  }
+}

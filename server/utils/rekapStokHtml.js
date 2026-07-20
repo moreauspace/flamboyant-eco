@@ -94,6 +94,62 @@ const formatRp = (value) => {
 
 const normalizeName = (name) => String(name || '').trim().toUpperCase().replace(/\s+/g, ' ');
 
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** Tanggal lokal bisnis (Asia/Jakarta) → YYYY-MM-DD */
+const getTodayKeyJakarta = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+/** YYYY-MM-DD → DD/MM/YYYY */
+const formatDateDisplay = (dateKey) => {
+  const [y, m, d] = String(dateKey).split('-');
+  if (!y || !m || !d) return dateKey;
+  return `${d}/${m}/${y}`;
+};
+
+/**
+ * Ringkasan kedatangan di bawah rekap:
+ * - barangDatangHari: stok masuk pada tanggal as-of (hari cetak, dibatasi bulan rekap)
+ * - totalKedatangan: akumulasi stok masuk dari awal bulan s/d tanggal as-of
+ */
+const buildArrivalSummary = (incomingRows, month, year, asOfDateInput) => {
+  const monthStart = `${year}-${pad2(month)}-01`;
+  const lastDay = new Date(year, month, 0).getDate();
+  const monthEnd = `${year}-${pad2(month)}-${pad2(lastDay)}`;
+
+  const today = asOfDateInput || getTodayKeyJakarta();
+  let asOfDate = today;
+  if (today < monthStart) asOfDate = monthStart;
+  else if (today > monthEnd) asOfDate = monthEnd;
+
+  let barangDatangHari = 0;
+  let totalKedatangan = 0;
+
+  (incomingRows || []).forEach((row) => {
+    const date = String(row.arrival_date || '').slice(0, 10);
+    const weight = Number(row.weight) || 0;
+    if (!date || weight === 0) return;
+    if (date >= monthStart && date <= asOfDate) {
+      totalKedatangan += weight;
+    }
+    if (date === asOfDate) {
+      barangDatangHari += weight;
+    }
+  });
+
+  return {
+    asOfDate,
+    asOfDateLabel: formatDateDisplay(asOfDate),
+    barangDatangHari,
+    totalKedatangan,
+  };
+};
+
 /**
  * Cari baris katalog untuk suatu nama produk.
  * 1. Exact match.
@@ -140,11 +196,17 @@ const emptyStats = () => ({
  * - harga beli: exclusive/weighted average bulan ini:
  *   sum(total_price) / sum(weight), bukan rata-rata dari harga satuan
  */
-const buildRekapStokData = (incomingRows, outgoingRows, month, year) => {
+const buildRekapStokData = (incomingRows, outgoingRows, month, year, options = {}) => {
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
   const nextMonth = month === 12
     ? `${year + 1}-01-01`
     : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+  const arrivalSummary = buildArrivalSummary(
+    incomingRows,
+    month,
+    year,
+    options.asOfDate || null
+  );
 
   const catalogStats = CATALOG.map(() => emptyStats());
   const extras = new Map();
@@ -227,7 +289,8 @@ const buildRekapStokData = (incomingRows, outgoingRows, month, year) => {
   return {
     month_label: `${MONTH_NAMES_ID[Number(month) - 1] || month} ${year}`,
     rows,
-    totals
+    totals,
+    arrivalSummary,
   };
 };
 
@@ -322,6 +385,37 @@ const buildRekapStokHtml = (data) => {
       background: #70ad47;
       color: #fff;
     }
+    .arrival-box {
+      margin-top: 14px;
+      width: 320px;
+      max-width: 100%;
+      border: 1.5px solid #000;
+      background: #ffff00;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #000;
+    }
+    .arrival-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 10px;
+      line-height: 1.35;
+    }
+    .arrival-row + .arrival-row {
+      border-top: 1px solid #000;
+    }
+    .arrival-label {
+      text-align: left;
+      white-space: nowrap;
+    }
+    .arrival-value {
+      text-align: right;
+      white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -369,11 +463,23 @@ const buildRekapStokHtml = (data) => {
       </tr>
     </tfoot>
   </table>
+  ${data.arrivalSummary ? `
+  <div class="arrival-box">
+    <div class="arrival-row">
+      <span class="arrival-label">BARANG DTG ${data.arrivalSummary.asOfDateLabel} :</span>
+      <span class="arrival-value">${formatQty(data.arrivalSummary.barangDatangHari)}</span>
+    </div>
+    <div class="arrival-row">
+      <span class="arrival-label">TOTAL KEDATANGAN :</span>
+      <span class="arrival-value">${formatQty(data.arrivalSummary.totalKedatangan)}</span>
+    </div>
+  </div>` : ''}
 </body>
 </html>`;
 };
 
 module.exports = {
   buildRekapStokData,
-  buildRekapStokHtml
+  buildRekapStokHtml,
+  buildArrivalSummary,
 };
