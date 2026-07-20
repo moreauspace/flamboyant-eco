@@ -8,12 +8,23 @@ export function isIndonesianThousands(value: string): boolean {
   return /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(value.trim());
 }
 
+/** MySQL DECIMAL paste: 6550.000, 1470.000 — bukan ketikan 1.000 / 10.570 */
+const isMysqlDecimalPaste = (value: string): boolean => {
+  const m = String(value).trim().match(/^(\d{4,})\.0+$/);
+  return Boolean(m);
+};
+
+const mysqlDecimalIntegerPart = (value: string): string => {
+  const m = String(value).trim().match(/^(\d{4,})\.0+$/);
+  return m ? m[1] : String(value);
+};
+
 /** Parse angka dari input form (berat, harga per kg, karung, rupiah tanpa desimal) */
 export function parseThousandsNumber(value: string | number | null | undefined): number {
   if (value === null || value === undefined || value === '') return 0;
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
 
-  const str = String(value).trim();
+  let str = String(value).trim();
   if (!str) return 0;
 
   if (isIndonesianThousands(str)) {
@@ -22,12 +33,15 @@ export function parseThousandsNumber(value: string | number | null | undefined):
     return Number.isFinite(n) ? n : 0;
   }
 
-  // Format desimal internasional dari browser/input number: 1000.000 → 1000
+  if (isMysqlDecimalPaste(str)) {
+    const n = parseFloat(mysqlDecimalIntegerPart(str));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  // Angka dengan titik/koma: treat sebagai pemisah ribuan, BUKAN desimal
   if (/^\d+[.,]\d+$/.test(str)) {
-    const normalized = str.includes(',')
-      ? str.replace(/\./g, '').replace(',', '.')
-      : str;
-    const n = parseFloat(normalized);
+    const digits = str.replace(/\D/g, '');
+    const n = Number(digits);
     return Number.isFinite(n) ? n : 0;
   }
 
@@ -41,13 +55,8 @@ export function parseThousandsNumber(value: string | number | null | undefined):
 export function formatThousandsInput(raw: string): string {
   let str = String(raw).trim();
 
-  // Paste format desimal MySQL/browser (6550.000, 1470.000) — ambil bagian bulat saja.
-  // Jangan terapkan pada format ribuan Indonesia (10.570, 1.000).
-  if (/^\d{4,}\.\d+$/.test(str) && !isIndonesianThousands(str)) {
-    const [intPart, fracPart] = str.split(/[.,]/);
-    if (/^0+$/.test(fracPart)) {
-      str = intPart;
-    }
+  if (isMysqlDecimalPaste(str)) {
+    str = mysqlDecimalIntegerPart(str);
   }
 
   const digits = str.replace(/\D/g, '');
@@ -64,8 +73,7 @@ export function parseThousandsInteger(value: string | number | null | undefined)
 export function toNumber(value: unknown, fallback = 0): number {
   if (value === null || value === undefined || value === '') return fallback;
   if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
-  const n = parseFloat(String(value).replace(/,/g, '.'));
-  return Number.isFinite(n) ? n : fallback;
+  return parseThousandsNumber(String(value)) || fallback;
 }
 
 /** Jumlahkan array nilai dengan aman (hindari concatenation string) */
@@ -73,7 +81,7 @@ export function sumNumbers(values: unknown[]): number {
   return values.reduce<number>((sum, v) => sum + toNumber(v), 0);
 }
 
-/** Format rupiah input (digit saja + titik ribuan) */
+/** Format rupiah/harga input (digit saja + titik ribuan) — aman untuk harga per kg */
 export function formatIntegerRupiahInput(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return '';
@@ -109,4 +117,9 @@ export function formatQtyDisplay(value: unknown): string {
   const n = toNumber(value);
   if (n === 0) return '0';
   return n.toLocaleString('id-ID', { maximumFractionDigits: 3 });
+}
+
+/** Alias: format harga per kg (selalu bilangan bulat) */
+export function formatPricePerKgInput(raw: string): string {
+  return formatIntegerRupiahInput(raw);
 }

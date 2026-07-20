@@ -9,7 +9,7 @@ const { buildNotaPembelianHtml, buildOngkosLines } = require('../utils/notaPembe
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
-const { toNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
+const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const {
   ensureProductTypesTable,
   listProductTypes,
@@ -43,7 +43,7 @@ const validateIncomingStockPayload = (body) => {
     return { ok: false, error: 'Berat harus diisi' };
   }
 
-  const weightNum = parseFloat(weight);
+  const weightNum = parseThousandsNumber(weight);
   if (Number.isNaN(weightNum) || weightNum <= 0) {
     return { ok: false, error: 'Berat harus berupa angka yang valid dan lebih dari 0' };
   }
@@ -52,7 +52,7 @@ const validateIncomingStockPayload = (body) => {
     return { ok: false, error: 'Harga per kg harus diisi' };
   }
 
-  const pricePerKgNum = parseFloat(price_per_kg);
+  const pricePerKgNum = parseThousandsNumber(price_per_kg);
   if (Number.isNaN(pricePerKgNum)) {
     return { ok: false, error: 'Harga per kg harus berupa angka yang valid' };
   }

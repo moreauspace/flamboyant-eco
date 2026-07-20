@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplayId } from '../utils/dateUtils';
-import { parseThousandsNumber } from '../utils/numberFormat';
+import { parseThousandsNumber, formatPricePerKgInput } from '../utils/numberFormat';
 import './PurchasingDashboard.css';
 
 interface IncomingStock {
@@ -231,7 +231,7 @@ const PurchasingDashboardPage: React.FC = () => {
                     type="number"
                     step="0.01"
                     value={formData.price_per_kg}
-                    onChange={(e) => setFormData({ ...formData, price_per_kg: e.target.value })}
+                    onChange={(e) => setFormData({ ...formData, price_per_kg: formatPricePerKgInput(e.target.value) })}
                     required
                   />
                 </div>

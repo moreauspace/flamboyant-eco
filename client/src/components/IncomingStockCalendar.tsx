@@ -15,6 +15,7 @@ import {
   parseThousandsInteger,
   parseMoneyDisplayToNumber,
   formatIntegerRupiahInput,
+  formatPricePerKgInput,
   parseDecimalPercent,
 } from '../utils/numberFormat';
 import './IncomingStockCalendar.css';
@@ -396,7 +397,7 @@ const IncomingStockCalendar: React.FC = () => {
         goods_name: item.goods_name,
         weight: formatThousandsInput(String(item.weight)),
         jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
-        price_per_kg: formatThousandsInput(String(item.price_per_kg)),
+        price_per_kg: formatPricePerKgInput(String(parseThousandsNumber(item.price_per_kg))),
         potongan: item.potongan_persen ? String(item.potongan_persen) : '',
         information: item.information || ''
       })),
@@ -405,7 +406,7 @@ const IncomingStockCalendar: React.FC = () => {
         goods_name: item.goods_name,
         weight: formatThousandsInput(String(item.weight)),
         jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
-        price_per_kg: formatThousandsInput(String(item.price_per_kg)),
+        price_per_kg: formatPricePerKgInput(String(parseThousandsNumber(item.price_per_kg))),
         return_reason: item.return_reason || item.information || ''
       }))
     });
@@ -618,7 +619,8 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
-    handleItemChange(index, field, formatThousandsInput(value));
+    const formatted = field === 'price_per_kg' ? formatPricePerKgInput(value) : formatThousandsInput(value);
+    handleItemChange(index, field, formatted);
   };
 
   const handleAddReturnRow = () => {
@@ -646,7 +648,8 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleReturnItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
-    handleReturnItemChange(index, field, formatThousandsInput(value));
+    const formatted = field === 'price_per_kg' ? formatPricePerKgInput(value) : formatThousandsInput(value);
+    handleReturnItemChange(index, field, formatted);
   };
 
   const calculateReturnItemTotal = (index: number) => {
@@ -1158,7 +1161,7 @@ const IncomingStockCalendar: React.FC = () => {
                   type="text"
                   inputMode="numeric"
                   value={editFormData.price_per_kg}
-                  onChange={(e) => setEditFormData({ ...editFormData, price_per_kg: formatThousandsInput(e.target.value) })}
+                  onChange={(e) => setEditFormData({ ...editFormData, price_per_kg: formatPricePerKgInput(e.target.value) })}
                 />
               </div>
               {!editingItem.is_return_goods && (
@@ -1308,7 +1311,7 @@ const IncomingStockCalendar: React.FC = () => {
       goods_name: item.goods_name,
       weight: formatThousandsInput(String(parseThousandsNumber(item.weight))),
       jumlah_karung: formatThousandsInput(String(parseThousandsInteger(item.jumlah_karung))),
-      price_per_kg: formatThousandsInput(String(Math.round(parseThousandsNumber(item.price_per_kg)))),
+      price_per_kg: formatPricePerKgInput(String(Math.round(parseThousandsNumber(item.price_per_kg)))),
       potongan: item.potongan_persen ? String(item.potongan_persen) : '',
       information: item.information || '',
       return_reason: item.return_reason || ''
