@@ -675,6 +675,47 @@ const IncomingStockCalendar: React.FC = () => {
     return subtotal * (1 - potongan / 100);
   };
 
+  const validateStockForm = () => {
+    const issues: string[] = [];
+
+    formData.items
+      .filter((item) => item.goods_name)
+      .forEach((item, index) => {
+        const rowNo = index + 1;
+        const weight = parseThousandsNumber(item.weight);
+        const pricePerKg = parseThousandsNumber(item.price_per_kg);
+
+        if (weight <= 0) {
+          issues.push(`Barang baru baris ${rowNo} (${item.goods_name}): berat harus diisi`);
+        }
+        if (pricePerKg <= 0) {
+          issues.push(`Barang baru baris ${rowNo} (${item.goods_name}): harga per kg harus diisi`);
+        }
+      });
+
+    formData.return_items
+      .filter((item) => item.goods_name)
+      .forEach((item, index) => {
+        const rowNo = index + 1;
+        const weight = parseThousandsNumber(item.weight);
+        const pricePerKg = parseThousandsNumber(item.price_per_kg);
+
+        if (weight <= 0) {
+          issues.push(`Barang retur baris ${rowNo} (${item.goods_name}): berat harus diisi`);
+        }
+        if (pricePerKg < 0) {
+          issues.push(`Barang retur baris ${rowNo} (${item.goods_name}): harga per kg tidak boleh negatif`);
+        }
+      });
+
+    if (issues.length > 0) {
+      alert(issues.join('\n'));
+      return false;
+    }
+
+    return true;
+  };
+
   const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
     setFormData({ ...formData, [field]: formatIntegerRupiahInput(raw) });
   };
@@ -785,6 +826,10 @@ const IncomingStockCalendar: React.FC = () => {
 
   const handleSaveNewStock = async () => {
     try {
+      if (!validateStockForm()) {
+        return;
+      }
+
       const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
       const sisaDpSave = parseMoneyDisplayToNumber(formData.sisa_dp);
       const ongkosModeSave = formData.ongkos_mode;

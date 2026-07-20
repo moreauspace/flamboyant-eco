@@ -332,6 +332,93 @@ const OutgoingStockCalendar: React.FC = () => {
       setToast({ message: 'Gagal mengunduh PNG rekap stok', type: 'error' });
     }
   };
+
+  const openRekapPenjualan = async () => {
+    const previewWindow = window.open('', '_blank');
+    if (!previewWindow) {
+      setToast({
+        message: 'Browser memblokir jendela pratinjau. Izinkan pop-up untuk aplikasi ini.',
+        type: 'error',
+      });
+      return;
+    }
+
+    previewWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head><title>Menyiapkan Rekap Penjualan...</title></head>
+        <body style="font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f3f4f6;color:#374151;">
+          <p>Menyiapkan pratinjau PDF...</p>
+        </body>
+      </html>
+    `);
+    previewWindow.document.close();
+
+    try {
+      const month = currentDate.getMonth() + 1;
+      const year = currentDate.getFullYear();
+      const response = await axios.get('/api/sales/rekap-penjualan/pdf', {
+        params: { month, year },
+        responseType: 'blob',
+      });
+
+      const monthLabel = String(month).padStart(2, '0');
+      const filename = `rekap-penjualan-${year}-${monthLabel}.pdf`;
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+
+      previewWindow.document.open();
+      previewWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8" />
+            <title>Pratinjau Rekap Penjualan</title>
+            <style>
+              * { box-sizing: border-box; }
+              body { margin: 0; height: 100vh; overflow: hidden; font-family: Arial, sans-serif; background: #e5e7eb; }
+              .toolbar {
+                height: 56px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 18px;
+                background: #1f2937;
+                color: #fff;
+              }
+              .toolbar h1 { margin: 0; font-size: 16px; }
+              .download {
+                padding: 9px 16px;
+                border-radius: 6px;
+                background: #3b82f6;
+                color: #fff;
+                font-size: 14px;
+                font-weight: 700;
+                text-decoration: none;
+              }
+              .download:hover { background: #2563eb; }
+              iframe { display: block; width: 100%; height: calc(100vh - 56px); border: 0; background: #fff; }
+            </style>
+          </head>
+          <body>
+            <div class="toolbar">
+              <h1>Pratinjau Rekap Penjualan ${monthLabel}/${year}</h1>
+              <a class="download" href="${url}" download="${filename}">Download PDF</a>
+            </div>
+            <iframe src="${url}" title="Pratinjau Rekap Penjualan"></iframe>
+          </body>
+        </html>
+      `);
+      previewWindow.document.close();
+
+      previewWindow.addEventListener('beforeunload', () => {
+        window.URL.revokeObjectURL(url);
+      });
+    } catch (error) {
+      console.error('Error previewing rekap penjualan:', error);
+      previewWindow.close();
+      setToast({ message: 'Gagal membuka pratinjau PDF rekap penjualan', type: 'error' });
+    }
+  };
   const [stockOptions, setStockOptions] = useState<{ [key: number]: any[] }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [openSupplierDropdown, setOpenSupplierDropdown] = useState<number | null>(null);
@@ -636,7 +723,7 @@ const OutgoingStockCalendar: React.FC = () => {
         const stock = options.find((opt: any) => opt.supplier_code === code);
         newAllocations[code] = {
           take_weight: stock?.weight != null ? formatWeightDisplay(stock.weight) : '',
-          take_karung: stock?.jumlah_karung != null ? String(stock.jumlah_karung) : '',
+          take_karung: stock?.jumlah_karung > 0 ? String(stock.jumlah_karung) : '',
           buy_price: stock?.buy_price != null ? String(stock.buy_price) : '',
           cut_done: false
         };
@@ -987,10 +1074,32 @@ const OutgoingStockCalendar: React.FC = () => {
     const stock = (stockOptions[rowIndex] || []).find(
       (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
     );
+    const maxKarung = parseInt(stock?.jumlah_karung, 10) || 0;
     return {
       maxWeight: parseFloat(stock?.weight) || 0,
-      maxKarung: parseInt(stock?.jumlah_karung, 10) || 0
+      // Stok karung 0 = data awal belum diisi, izinkan input manual tanpa batas atas
+      maxKarung: maxKarung > 0 ? maxKarung : Number.MAX_SAFE_INTEGER,
+      hasKarungStock: maxKarung > 0
     };
+  };
+
+  const handleStockKarungChange = (rowIndex: number, supplierCode: string, value: string) => {
+    const parsed = parseInt(value, 10);
+    const nextKarung = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
+    const newOptions = { ...stockOptions };
+    const options = [...(newOptions[rowIndex] || [])];
+    const optionIndex = options.findIndex(
+      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+    );
+
+    if (optionIndex === -1) return;
+
+    options[optionIndex] = {
+      ...options[optionIndex],
+      jumlah_karung: nextKarung
+    };
+    newOptions[rowIndex] = options;
+    setStockOptions(newOptions);
   };
 
   const clampTakeValue = (
@@ -1044,7 +1153,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     const cutWeight = parseFloat(alloc.take_weight);
     const cutKarung = parseInt(alloc.take_karung, 10);
-    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+    const { maxWeight, maxKarung, hasKarungStock } = getStockRowLimits(rowIndex, supplierCode);
 
     if (isNaN(cutWeight) || cutWeight <= 0) {
       setToast({ message: 'Isi berat ambil (kg) untuk potong stok', type: 'error' });
@@ -1058,7 +1167,7 @@ const OutgoingStockCalendar: React.FC = () => {
       setToast({ message: `Berat ambil maksimal ${maxWeight} kg (stok tersedia)`, type: 'error' });
       return;
     }
-    if (cutKarung > maxKarung) {
+    if (hasKarungStock && cutKarung > maxKarung) {
       setToast({ message: `Karung ambil maksimal ${maxKarung} (stok tersedia)`, type: 'error' });
       return;
     }
@@ -1130,14 +1239,16 @@ const OutgoingStockCalendar: React.FC = () => {
 
     if (currentAlloc.cut_done) return;
 
-    const { maxWeight, maxKarung } = getStockRowLimits(rowIndex, supplierCode);
+    const { maxWeight, maxKarung, hasKarungStock } = getStockRowLimits(rowIndex, supplierCode);
     const clampedValue = clampTakeValue(field, value, maxWeight, maxKarung);
     const stock = (stockOptions[rowIndex] || []).find(
       (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
     );
 
     if (clampedValue !== value && value !== '') {
-      const label = field === 'take_weight' ? `${maxWeight} kg` : `${maxKarung} karung`;
+      const label = field === 'take_weight'
+        ? `${maxWeight} kg`
+        : (hasKarungStock ? `${maxKarung} karung` : 'tanpa batas');
       setToast({ message: `Maksimal ambil ${label} untuk kode ini`, type: 'error' });
     }
 
@@ -1166,6 +1277,10 @@ const OutgoingStockCalendar: React.FC = () => {
     
     const newItems = [...formData.items];
     newItems[index] = { ...newItems[index], [field]: value };
+
+    if (field === 'quantity') {
+      newItems[index].jumlah_karung = value;
+    }
     
     // Auto-calculate revenue based on weight x sell price
     if (field === 'sell_price') {
@@ -1908,9 +2023,9 @@ const OutgoingStockCalendar: React.FC = () => {
                             type="number"
                             min="0"
                             value={item.quantity}
-                            readOnly
-                            className="fixed-field"
-                            required
+                            onChange={(e) => handleItemChange(index, 'quantity', e.target.value)}
+                            placeholder="0"
+                            title="Jumlah karung dapat diisi manual"
                           />
                         </td>
                         <td className="price-cell">
@@ -1970,8 +2085,16 @@ const OutgoingStockCalendar: React.FC = () => {
                 .filter((it, j) => j !== rowIndex && it.product_name === currentItem.product_name)
                 .flatMap((it) => it.selected_supplier_codes || []);
               const availableOptions = (stockOptions[rowIndex] || []).filter(
-                (opt: { supplier_code: string }) =>
-                  (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) || !usedByOtherRows.includes(opt.supplier_code)
+                (opt: { supplier_code: string; goods_name?: string }) => {
+                  const product = String(currentItem.product_name || '').trim().toUpperCase();
+                  const optName = String(opt.goods_name || '').trim().toUpperCase();
+                  // Abaikan stok yang nama barangnya beda (jika API mengirim goods_name)
+                  if (product && optName && optName !== product) return false;
+                  return (
+                    (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) ||
+                    !usedByOtherRows.includes(opt.supplier_code)
+                  );
+                }
               );
               return (
                 <div className="supplier-modal-overlay" onClick={() => setOpenSupplierDropdown(null)}>
@@ -2029,13 +2152,22 @@ const OutgoingStockCalendar: React.FC = () => {
                                   <td className="col-code">{stock.supplier_code}</td>
                                   <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>
                                   <td className="col-num">{formatWeightDisplay(stock.weight)}</td>
-                                  <td className="col-num">{stock.jumlah_karung || 0}</td>
+                                  <td className="col-num">
+                                    <input
+                                      type="number"
+                                      className="supplier-cut-input"
+                                      min="0"
+                                      value={stock.jumlah_karung ?? 0}
+                                      onChange={(e) => handleStockKarungChange(rowIndex, stock.supplier_code, e.target.value)}
+                                      title="Stok karung dapat disesuaikan manual"
+                                    />
+                                  </td>
                                   <td className="col-ambil">
                                     <input
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={Number(stock.weight) || 0}
+                                      max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
                                       step="0.01"
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_weight ?? '') : ''}
@@ -2049,12 +2181,14 @@ const OutgoingStockCalendar: React.FC = () => {
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={stock.jumlah_karung || 0}
+                                      max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_karung ?? '') : ''}
                                       onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_karung', e.target.value)}
                                       placeholder="0"
-                                      title={`Maks ${stock.jumlah_karung || 0} karung`}
+                                      title={Number(stock.jumlah_karung) > 0
+                                        ? `Maks ${stock.jumlah_karung} karung`
+                                        : 'Isi stok karung manual jika perlu'}
                                     />
                                   </td>
                                   <td className="col-action">
@@ -2145,6 +2279,9 @@ const OutgoingStockCalendar: React.FC = () => {
           <div className="calendar-action-group">
             <button type="button" className="btn-action-bar" onClick={openRekapStok}>
               Rekap Stok
+            </button>
+            <button type="button" className="btn-action-bar" onClick={openRekapPenjualan}>
+              Rekap Penjualan
             </button>
           </div>
           <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => setShowNewForm(true)}>

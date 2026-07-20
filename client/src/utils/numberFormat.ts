@@ -41,8 +41,9 @@ export function parseThousandsNumber(value: string | number | null | undefined):
 export function formatThousandsInput(raw: string): string {
   let str = String(raw).trim();
 
-  // Tangani paste format desimal browser (1000.000) — ambil bagian bulat saja
-  if (/^\d+[.,]\d+$/.test(str) && !isIndonesianThousands(str)) {
+  // Paste format desimal browser (1000.000) — ambil bagian bulat saja.
+  // Batasi ke integer >= 4 digit agar "1.0000" (ketikan 10.000) tidak terpotong jadi "1".
+  if (/^\d{4,}\.0+$/.test(str)) {
     str = str.split(/[.,]/)[0];
   }
 
