@@ -1306,9 +1306,9 @@ const IncomingStockCalendar: React.FC = () => {
     setEditingItem(item);
     setEditFormData({
       goods_name: item.goods_name,
-      weight: formatThousandsInput(item.weight.toString()),
-      jumlah_karung: formatThousandsInput((item.jumlah_karung || 0).toString()),
-      price_per_kg: formatThousandsInput(item.price_per_kg.toString()),
+      weight: formatThousandsInput(String(parseThousandsNumber(item.weight))),
+      jumlah_karung: formatThousandsInput(String(parseThousandsInteger(item.jumlah_karung))),
+      price_per_kg: formatThousandsInput(String(Math.round(parseThousandsNumber(item.price_per_kg)))),
       potongan: item.potongan_persen ? String(item.potongan_persen) : '',
       information: item.information || '',
       return_reason: item.return_reason || ''
