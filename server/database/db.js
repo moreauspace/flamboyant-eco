@@ -80,6 +80,37 @@ if (!forceSqlite && hasMySqlEnv) {
       console.error('   Migrasi data lama: npm run migrate-to-mysql');
     } else {
       console.log(`✅ DB adapter: MySQL (${DB_HOST}:${DB_PORT}/${DB_NAME})`);
+      const ensureOutgoingTtColumns = () => {
+        const alters = [
+          'ALTER TABLE outgoing_stock ADD COLUMN received_weight DECIMAL(18,3) NULL',
+          'ALTER TABLE outgoing_stock ADD COLUMN received_quantity INT NULL',
+          'ALTER TABLE outgoing_stock ADD COLUMN tanda_terima_at DATETIME NULL',
+          'ALTER TABLE outgoing_stock ADD COLUMN bek TEXT',
+          'ALTER TABLE outgoing_stock ADD COLUMN ongkos DECIMAL(18,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE outgoing_stock ADD COLUMN susut_kg DECIMAL(18,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE outgoing_stock ADD COLUMN retur_amount DECIMAL(18,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE outgoing_stock ADD COLUMN rekap_notes TEXT',
+        ];
+        let i = 0;
+        const next = () => {
+          if (i >= alters.length) {
+            console.log('✅ Kolom Tanda Terima outgoing_stock siap');
+            return;
+          }
+          const sql = alters[i++];
+          pool.query(sql, (err) => {
+            if (err && !String(err.message).includes('Duplicate column')) {
+              // Ignore duplicate; log other errors
+              if (!/duplicate column name/i.test(err.message)) {
+                console.error('outgoing_stock alter:', err.message);
+              }
+            }
+            next();
+          });
+        };
+        next();
+      };
+
       // Pastikan tabel utang karyawan ada (DB lama sebelum fitur ini). Harus berurutan.
       const ensureEmployeeDebts = () => {
         pool.query(
@@ -104,6 +135,7 @@ if (!forceSqlite && hasMySqlEnv) {
           (tErr) => {
             if (tErr) {
               console.error('❌ employee_debts ensure:', tErr.message);
+              ensureOutgoingTtColumns();
               return;
             }
             console.log('✅ Tabel employee_debts siap');
@@ -132,6 +164,7 @@ if (!forceSqlite && hasMySqlEnv) {
               (pErr) => {
                 if (pErr) console.error('❌ employee_debt_payments ensure:', pErr.message);
                 else console.log('✅ Tabel employee_debt_payments siap');
+                ensureOutgoingTtColumns();
               }
             );
           }

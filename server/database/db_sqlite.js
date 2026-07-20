@@ -192,6 +192,20 @@ db.serialize(() => {
     FOREIGN KEY (created_by) REFERENCES users(id)
   )`);
 
+  // Tanda Terima + field rekap penjualan (outgoing)
+  [
+    'ALTER TABLE outgoing_stock ADD COLUMN received_weight REAL',
+    'ALTER TABLE outgoing_stock ADD COLUMN received_quantity INTEGER',
+    'ALTER TABLE outgoing_stock ADD COLUMN tanda_terima_at DATETIME',
+    'ALTER TABLE outgoing_stock ADD COLUMN bek TEXT',
+    'ALTER TABLE outgoing_stock ADD COLUMN ongkos REAL DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN susut_kg REAL DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN retur_amount REAL DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN rekap_notes TEXT',
+  ].forEach((sql) => {
+    db.run(sql, () => {});
+  });
+
   // Plants (Pabrik)
   db.run(`CREATE TABLE IF NOT EXISTS plants (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

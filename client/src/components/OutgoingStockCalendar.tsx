@@ -332,6 +332,93 @@ const OutgoingStockCalendar: React.FC = () => {
       setToast({ message: 'Gagal mengunduh PNG rekap stok', type: 'error' });
     }
   };
+
+  const openRekapPenjualan = async () => {
+    const previewWindow = window.open('', '_blank');
+    if (!previewWindow) {
+      setToast({
+        message: 'Browser memblokir jendela pratinjau. Izinkan pop-up untuk aplikasi ini.',
+        type: 'error',
+      });
+      return;
+    }
+
+    previewWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head><title>Menyiapkan Rekap Penjualan...</title></head>
+        <body style="font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f3f4f6;color:#374151;">
+          <p>Menyiapkan pratinjau PDF...</p>
+        </body>
+      </html>
+    `);
+    previewWindow.document.close();
+
+    try {
+      const month = currentDate.getMonth() + 1;
+      const year = currentDate.getFullYear();
+      const response = await axios.get('/api/sales/rekap-penjualan/pdf', {
+        params: { month, year },
+        responseType: 'blob',
+      });
+
+      const monthLabel = String(month).padStart(2, '0');
+      const filename = `rekap-penjualan-${year}-${monthLabel}.pdf`;
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+
+      previewWindow.document.open();
+      previewWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8" />
+            <title>Pratinjau Rekap Penjualan</title>
+            <style>
+              * { box-sizing: border-box; }
+              body { margin: 0; height: 100vh; overflow: hidden; font-family: Arial, sans-serif; background: #e5e7eb; }
+              .toolbar {
+                height: 56px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 18px;
+                background: #1f2937;
+                color: #fff;
+              }
+              .toolbar h1 { margin: 0; font-size: 16px; }
+              .download {
+                padding: 9px 16px;
+                border-radius: 6px;
+                background: #3b82f6;
+                color: #fff;
+                font-size: 14px;
+                font-weight: 700;
+                text-decoration: none;
+              }
+              .download:hover { background: #2563eb; }
+              iframe { display: block; width: 100%; height: calc(100vh - 56px); border: 0; background: #fff; }
+            </style>
+          </head>
+          <body>
+            <div class="toolbar">
+              <h1>Pratinjau Rekap Penjualan ${monthLabel}/${year}</h1>
+              <a class="download" href="${url}" download="${filename}">Download PDF</a>
+            </div>
+            <iframe src="${url}" title="Pratinjau Rekap Penjualan"></iframe>
+          </body>
+        </html>
+      `);
+      previewWindow.document.close();
+
+      previewWindow.addEventListener('beforeunload', () => {
+        window.URL.revokeObjectURL(url);
+      });
+    } catch (error) {
+      console.error('Error previewing rekap penjualan:', error);
+      previewWindow.close();
+      setToast({ message: 'Gagal membuka pratinjau PDF rekap penjualan', type: 'error' });
+    }
+  };
   const [stockOptions, setStockOptions] = useState<{ [key: number]: any[] }>({});
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [openSupplierDropdown, setOpenSupplierDropdown] = useState<number | null>(null);
@@ -1998,8 +2085,16 @@ const OutgoingStockCalendar: React.FC = () => {
                 .filter((it, j) => j !== rowIndex && it.product_name === currentItem.product_name)
                 .flatMap((it) => it.selected_supplier_codes || []);
               const availableOptions = (stockOptions[rowIndex] || []).filter(
-                (opt: { supplier_code: string }) =>
-                  (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) || !usedByOtherRows.includes(opt.supplier_code)
+                (opt: { supplier_code: string; goods_name?: string }) => {
+                  const product = String(currentItem.product_name || '').trim().toUpperCase();
+                  const optName = String(opt.goods_name || '').trim().toUpperCase();
+                  // Abaikan stok yang nama barangnya beda (jika API mengirim goods_name)
+                  if (product && optName && optName !== product) return false;
+                  return (
+                    (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) ||
+                    !usedByOtherRows.includes(opt.supplier_code)
+                  );
+                }
               );
               return (
                 <div className="supplier-modal-overlay" onClick={() => setOpenSupplierDropdown(null)}>
@@ -2072,7 +2167,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={Number(stock.weight) || 0}
+                                      max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
                                       step="0.01"
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_weight ?? '') : ''}
@@ -2184,6 +2279,9 @@ const OutgoingStockCalendar: React.FC = () => {
           <div className="calendar-action-group">
             <button type="button" className="btn-action-bar" onClick={openRekapStok}>
               Rekap Stok
+            </button>
+            <button type="button" className="btn-action-bar" onClick={openRekapPenjualan}>
+              Rekap Penjualan
             </button>
           </div>
           <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => setShowNewForm(true)}>

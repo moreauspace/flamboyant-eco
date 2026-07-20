@@ -18,6 +18,8 @@ const {
   reconcileAllCustomerDpData
 } = require('../utils/customerDp');
 const { computeNotaPayment } = require('../utils/notaPayment');
+const { buildRekapPenjualan } = require('../utils/rekapPenjualan');
+const { buildRekapPenjualanPdfBuffer } = require('../utils/rekapPenjualanPdf');
 const { postTagihanCustomerPayment } = require('../utils/moneyMutation');
 
 // Read-only product types for Stok Keluar dropdowns (managed in Purchasing)
@@ -959,6 +961,8 @@ router.get('/stock-info/:productName', (req, res) => {
   
   console.log('Fetching stock info for product:', decodedProductName);
   
+  // Hanya stok dengan nama barang yang sama persis (case-insensitive).
+  // Jangan pakai LIKE — supaya kode supplier produk lain tidak ikut muncul di modal.
   db.all(
     `SELECT i.id,
             i.code,
@@ -968,21 +972,11 @@ router.get('/stock-info/:productName', (req, res) => {
             i.price_per_kg as buy_price,
             i.goods_name
      FROM incoming_stock i
-     WHERE (UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?)) 
-            OR UPPER(i.goods_name) LIKE UPPER(?) 
-            OR UPPER(?) LIKE CONCAT('%', UPPER(i.goods_name), '%'))
+     WHERE UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?))
        AND i.is_return_goods = 0
        AND i.weight > 0
-     ORDER BY 
-       CASE 
-         WHEN UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?)) THEN 1
-         WHEN UPPER(i.goods_name) LIKE UPPER(?) THEN 2
-         ELSE 3
-       END,
-       i.arrival_date DESC, 
-       i.created_at DESC
-      `,
-    [decodedProductName, `%${decodedProductName}%`, decodedProductName, decodedProductName, `%${decodedProductName}%`],
+     ORDER BY i.arrival_date DESC, i.created_at DESC`,
+    [decodedProductName],
     (err, rows) => {
       if (err) {
         console.error('Error fetching stock info:', err);
@@ -992,6 +986,7 @@ router.get('/stock-info/:productName', (req, res) => {
       const stockInfo = rows.map(row => ({
         incoming_stock_id: row.id,
         supplier_code: row.code || '',
+        goods_name: row.goods_name || '',
         arrival_date: row.arrival_date || '',
         weight: row.weight || 0,
         jumlah_karung: row.jumlah_karung || 0,
@@ -1259,6 +1254,8 @@ const mapTagihanListRow = (row) => {
     row.payment_paid_amount,
     potonganKualitas
   );
+  const itemCount = Number(row.item_count) || 0;
+  const ttCount = Number(row.tt_count) || 0;
 
   return {
     customer_name: row.customer_name,
@@ -1268,7 +1265,7 @@ const mapTagihanListRow = (row) => {
     total_amount: totalAmount,
     total_weight: Number(row.total_weight) || 0,
     total_quantity: Number(row.total_quantity) || 0,
-    item_count: Number(row.item_count) || 0,
+    item_count: itemCount,
     dp_awal: dpAwal,
     sisa_dp: sisaDp,
     dp_used: paymentInfo.dp_used,
@@ -1279,6 +1276,8 @@ const mapTagihanListRow = (row) => {
     payment_paid_amount: paymentInfo.payment_paid_amount,
     nominal: paymentInfo.nominal,
     payment_status: paymentInfo.payment_status,
+    tanda_terima_complete: itemCount > 0 && ttCount >= itemCount,
+    tt_count: ttCount,
     created_at: row.created_at,
   };
 };
@@ -1296,6 +1295,7 @@ router.get('/tagihan-customer', (req, res) => {
        SUM(COALESCE(o.weight, 0)) AS total_weight,
        SUM(COALESCE(o.quantity, 0)) AS total_quantity,
        COUNT(*) AS item_count,
+       SUM(CASE WHEN o.received_weight IS NOT NULL THEN 1 ELSE 0 END) AS tt_count,
        MAX(COALESCE(o.dp_awal, 0)) AS dp_awal,
        MAX(COALESCE(o.sisa_dp, 0)) AS sisa_dp,
        MAX(COALESCE(o.payment_paid_amount, 0)) AS payment_paid_amount,
@@ -1355,6 +1355,16 @@ router.get('/tagihan-customer/detail', (req, res) => {
       const totalAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
       const totalWeight = items.reduce((sum, i) => sum + (Number(i.weight) || 0), 0);
       const totalQuantity = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+      const totalSjAmount = items.reduce(
+        (sum, i) => sum + (Number(i.weight) || 0) * (Number(i.sell_price) || 0),
+        0
+      );
+      const ttItems = items.filter((i) => i.received_weight != null);
+      const totalTtAmount = ttItems.reduce(
+        (sum, i) => sum + (Number(i.received_weight) || 0) * (Number(i.sell_price) || 0),
+        0
+      );
+      const tandaTerimaComplete = items.length > 0 && ttItems.length >= items.length;
       const dpAwal = Number(items[0].dp_awal) || 0;
       const sisaDp = Number(items[0].sisa_dp) || 0;
       const paymentPaidAmount = Number(items[0].payment_paid_amount) || 0;
@@ -1375,6 +1385,8 @@ router.get('/tagihan-customer/detail', (req, res) => {
           departure_date,
           account_name,
           total_amount: totalAmount,
+          total_sj_amount: Math.round(totalSjAmount * 1000) / 1000,
+          total_tt_amount: tandaTerimaComplete ? Math.round(totalTtAmount * 1000) / 1000 : null,
           total_weight: totalWeight,
           total_quantity: totalQuantity,
           dp_awal: dpAwal,
@@ -1387,19 +1399,142 @@ router.get('/tagihan-customer/detail', (req, res) => {
           payment_paid_amount: paymentInfo.payment_paid_amount,
           nominal: paymentInfo.nominal,
           payment_status: paymentInfo.payment_status,
+          tanda_terima_complete: tandaTerimaComplete,
           created_by_name: items[0].created_by_name,
         },
         items: items.map((i) => ({
           id: i.id,
           product_name: i.product_name,
-          weight: i.weight,
-          quantity: i.quantity,
-          sell_price: i.sell_price,
-          revenue_before_fee: i.revenue_before_fee,
-          revenue_after_fee: i.revenue_after_fee,
+          weight: Number(i.weight) || 0,
+          quantity: Number(i.quantity) || 0,
+          sell_price: Number(i.sell_price) || 0,
+          buy_price: Number(i.buy_price) || 0,
+          revenue_before_fee: Number(i.revenue_before_fee) || 0,
+          revenue_after_fee: Number(i.revenue_after_fee) || 0,
+          received_weight: i.received_weight != null ? Number(i.received_weight) : null,
+          received_quantity: i.received_quantity != null ? Number(i.received_quantity) : null,
+          retur_amount: Number(i.retur_amount) || 0,
+          tanda_terima_at: i.tanda_terima_at || null,
           information: i.information,
         })),
       });
+    }
+  );
+});
+
+router.put('/tagihan-customer/tanda-terima', (req, res) => {
+  const { customer_name, departure_date, account_name, items } = req.body;
+
+  if (!customer_name || !departure_date || !account_name) {
+    return res.status(400).json({ error: 'Customer, tanggal, dan akun diperlukan' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Daftar barang Tanda Terima diperlukan' });
+  }
+
+  db.all(
+    `SELECT id, weight, quantity, sell_price
+     FROM outgoing_stock
+     WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
+    [customer_name, departure_date, account_name],
+    (err, notaRows) => {
+      if (err) {
+        console.error('Error loading nota for tanda terima:', err);
+        return res.status(500).json({ error: 'Error menyimpan Tanda Terima' });
+      }
+      if (!notaRows || notaRows.length === 0) {
+        return res.status(404).json({ error: 'Nota tidak ditemukan' });
+      }
+
+      const allowedIds = new Set(notaRows.map((r) => Number(r.id)));
+      for (const item of items) {
+        const id = Number(item.id);
+        if (!allowedIds.has(id)) {
+          return res.status(400).json({ error: `Barang #${item.id} tidak termasuk nota ini` });
+        }
+        const rw = parseFloat(item.received_weight);
+        const rq = parseInt(item.received_quantity, 10);
+        const returAmount = Math.max(0, parseFloat(item.retur_amount) || 0);
+        if (Number.isNaN(rw) || rw < 0) {
+          return res.status(400).json({ error: 'Berat diterima tidak valid' });
+        }
+        if (Number.isNaN(rq) || rq < 0) {
+          return res.status(400).json({ error: 'Jumlah ball/karung diterima tidak valid' });
+        }
+        if (Number.isNaN(returAmount) || returAmount < 0) {
+          return res.status(400).json({ error: 'Nilai retur tidak valid' });
+        }
+      }
+
+      const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      let index = 0;
+
+      const updateNext = () => {
+        if (index >= items.length) {
+          fetchNotaTagihanSummary(customer_name, departure_date, account_name, (sumErr, summary) => {
+            if (sumErr) {
+              return res.json({ message: 'Tanda Terima berhasil disimpan' });
+            }
+            res.json({
+              message: 'Tanda Terima berhasil disimpan',
+              summary: summary
+                ? {
+                    total_amount: Number(summary.total_amount) || 0,
+                    nominal: Number(summary.nominal) || 0,
+                    pendapatan_bersih: Number(summary.pendapatan_bersih) || 0,
+                    payment_status: summary.payment_status,
+                  }
+                : null,
+            });
+          });
+          return;
+        }
+
+        const item = items[index++];
+        const id = Number(item.id);
+        const receivedWeight = parseFloat(item.received_weight);
+        const receivedQuantity = parseInt(item.received_quantity, 10);
+        const returAmount = Math.max(0, parseFloat(item.retur_amount) || 0);
+        const row = notaRows.find((r) => Number(r.id) === id);
+        const sellPrice = parseFloat(row?.sell_price) || 0;
+        const shipWeight = parseFloat(row?.weight) || 0;
+        const revenue = Math.round(receivedWeight * sellPrice * 1000) / 1000;
+        const susutKg = Math.max(0, Math.round((shipWeight - receivedWeight) * 1000) / 1000);
+
+        db.run(
+          `UPDATE outgoing_stock
+           SET received_weight = ?,
+               received_quantity = ?,
+               tanda_terima_at = ?,
+               susut_kg = ?,
+               retur_amount = ?,
+               revenue_before_fee = ?,
+               revenue_after_fee = ?
+           WHERE id = ? AND customer_name = ? AND departure_date = ? AND account_name = ?`,
+          [
+            receivedWeight,
+            receivedQuantity,
+            now,
+            susutKg,
+            returAmount,
+            revenue,
+            revenue,
+            id,
+            customer_name,
+            departure_date,
+            account_name,
+          ],
+          (updErr) => {
+            if (updErr) {
+              console.error('Error updating tanda terima item:', updErr);
+              return res.status(500).json({ error: 'Error menyimpan Tanda Terima' });
+            }
+            updateNext();
+          }
+        );
+      };
+
+      updateNext();
     }
   );
 });
@@ -1916,6 +2051,79 @@ router.delete('/customer-dp/:id', (req, res) => {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     res.json({ message: 'DP customer berhasil dihapus' });
+  });
+});
+
+const fetchRekapPenjualanData = (month, year, callback) => {
+  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+  const nextMonthDate = new Date(Number(year), Number(month), 1);
+  const nextMonth = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}-01`;
+
+  db.all(
+    `SELECT *
+     FROM outgoing_stock
+     WHERE departure_date >= ? AND departure_date < ?
+     ORDER BY departure_date ASC, plat_nomor ASC, customer_name ASC, id ASC`,
+    [monthStart, nextMonth],
+    (err, rows) => {
+      if (err) {
+        return callback(err);
+      }
+      callback(null, buildRekapPenjualan(rows || [], month, year));
+    }
+  );
+};
+
+router.get('/rekap-penjualan', (req, res) => {
+  const month = Number(req.query.month);
+  const year = Number(req.query.year);
+
+  if (!month || !year || month < 1 || month > 12) {
+    return res.status(400).json({ error: 'Bulan dan tahun diperlukan' });
+  }
+
+  fetchRekapPenjualanData(month, year, (err, data) => {
+    if (err) {
+      console.error('Error fetching rekap penjualan:', err);
+      return res.status(500).json({ error: 'Error mengambil rekap penjualan' });
+    }
+    res.json(data);
+  });
+});
+
+router.get('/rekap-penjualan/pdf', (req, res) => {
+  let month = Number(req.query.month);
+  let year = Number(req.query.year);
+
+  // Support ?month=YYYY-MM as well as separate month/year
+  if ((!month || !year) && typeof req.query.month === 'string' && req.query.month.includes('-')) {
+    const parts = String(req.query.month).split('-');
+    year = Number(parts[0]);
+    month = Number(parts[1]);
+  }
+
+  if (!month || !year || month < 1 || month > 12) {
+    return res.status(400).json({ error: 'Bulan dan tahun diperlukan' });
+  }
+
+  fetchRekapPenjualanData(month, year, (err, data) => {
+    if (err) {
+      console.error('Error exporting rekap penjualan pdf:', err);
+      return res.status(500).json({ error: 'Error membuat file rekap penjualan' });
+    }
+
+    try {
+      const buffer = buildRekapPenjualanPdfBuffer(data);
+      const monthLabel = String(month).padStart(2, '0');
+      const filename = `rekap-penjualan-${year}-${monthLabel}.pdf`;
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (pdfErr) {
+      console.error('Error building rekap penjualan pdf:', pdfErr);
+      return res.status(500).json({ error: 'Error membuat file PDF rekap penjualan' });
+    }
   });
 });
 
