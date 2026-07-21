@@ -1905,14 +1905,6 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   // Main render
-  if (showNewForm) {
-    return renderNewForm();
-  }
-
-  if (selectedSupplier) {
-    return renderSupplierItems();
-  }
-
   const renderContent = () => {
     if (showNewForm) {
       return renderNewForm();

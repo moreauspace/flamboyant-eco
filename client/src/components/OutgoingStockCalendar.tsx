@@ -1485,17 +1485,24 @@ const OutgoingStockCalendar: React.FC = () => {
     try {
       const dataToSend = {
         customer_name: editingItem.customer_name,
+        customer_address: editingItem.customer_address || '',
         departure_date: editingItem.departure_date,
         account_name: editingItem.account_name,
         product_name: editFormData.product_name,
+        nama_sopir: editingItem.nama_sopir || '',
+        jenis_kendaraan: editingItem.jenis_kendaraan || '',
+        plat_nomor: editingItem.plat_nomor || '',
         weight: parseFloat(editFormData.weight) || 0,
+        speleng: editingItem.speleng ?? 0,
         quantity: parseFloat(editFormData.quantity) || 0,
         buy_price: parseFloat(editFormData.buy_price) || 0,
         sell_price: parseFloat(editFormData.sell_price) || 0,
-        revenue_before_fee: parseFloat(editFormData.revenue_before_fee) || 0,
-        revenue_after_fee: parseFloat(editFormData.revenue_after_fee) || 0,
+        revenue_before_fee: editingItem.revenue_before_fee,
+        revenue_after_fee: parseFloat(editFormData.revenue_after_fee) || editingItem.revenue_after_fee,
         payment_status: editFormData.payment_status,
-        information: editFormData.information || ''
+        information: editFormData.information || '',
+        dp_awal: editingItem.dp_awal ?? 0,
+        sisa_dp: editingItem.sisa_dp ?? 0,
       };
 
       await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);

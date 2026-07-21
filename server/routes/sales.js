@@ -1,4 +1,6 @@
 const express = require('express');
+const isBlankValue = (value) => value === undefined || value === null || value === '';
+
 const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
@@ -274,8 +276,9 @@ router.post('/outgoing-stock', (req, res) => {
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
-      !weight || !quantity || !buy_price || !sell_price || 
-      !revenue_before_fee || !revenue_after_fee || !payment_status) {
+      !weight || !quantity || buy_price === undefined || buy_price === null || buy_price === '' ||
+      sell_price === undefined || sell_price === null || sell_price === '' ||
+      isBlankValue(revenue_before_fee) || isBlankValue(revenue_after_fee) || !payment_status) {
     return res.status(400).json({ error: 'Data tidak lengkap' });
   }
 
@@ -370,8 +373,9 @@ router.put('/outgoing-stock/:id', (req, res) => {
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
-      !weight || !quantity || !buy_price || !sell_price || 
-      !revenue_before_fee || !revenue_after_fee || !payment_status) {
+      !weight || !quantity || buy_price === undefined || buy_price === null || buy_price === '' ||
+      sell_price === undefined || sell_price === null || sell_price === '' ||
+      isBlankValue(revenue_before_fee) || isBlankValue(revenue_after_fee) || !payment_status) {
     return res.status(400).json({ error: 'Data tidak lengkap' });
   }
 
@@ -389,16 +393,16 @@ router.put('/outgoing-stock/:id', (req, res) => {
     return res.status(400).json({ error: 'Speleng tidak valid' });
   }
 
-  const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
-    ? parseFloat(dp_awal)
-    : 0;
-  const sisaDpNum = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== ''
-    ? parseFloat(sisa_dp)
-    : 0;
+  const dpAwalProvided = dp_awal !== undefined && dp_awal !== null && dp_awal !== '';
+  const sisaDpProvided = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== '';
+  const dpAwalNum = dpAwalProvided ? parseFloat(dp_awal) : 0;
+  const sisaDpNum = sisaDpProvided ? parseFloat(sisa_dp) : 0;
+  const dpAwalSafe = !isNaN(dpAwalNum) && dpAwalNum >= 0 ? dpAwalNum : 0;
+  const sisaDpSafe = !isNaN(sisaDpNum) && sisaDpNum >= 0 ? sisaDpNum : 0;
 
   // Get old data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, oldData) => {
       if (getErr) {
@@ -407,6 +411,9 @@ router.put('/outgoing-stock/:id', (req, res) => {
       if (!oldData) {
         return res.status(404).json({ error: 'Data tidak ditemukan' });
       }
+
+      const finalDpAwal = dpAwalProvided ? dpAwalSafe : (Number(oldData.dp_awal) || 0);
+      const finalSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
 
       // Restore old stock first
       restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
@@ -424,7 +431,7 @@ router.put('/outgoing-stock/:id', (req, res) => {
           [
             customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
             buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-            information || '', dpAwalNum, sisaDpNum, id
+            information || '', finalDpAwal, finalSisaDp, id
           ],
           function(updateErr) {
             if (updateErr) {
