@@ -9,7 +9,7 @@ const { buildNotaPembelianHtml, buildOngkosLines } = require('../utils/notaPembe
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
-const { extractSupplierCodeFromItemCode, lookupSupplierAddress } = require('../utils/supplierLookup');
+const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const {
   ensureProductTypesTable,
@@ -456,7 +456,7 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
        FROM incoming_stock
        WHERE supplier_name = ? AND arrival_date >= ?
        GROUP BY arrival_date
-     )`,
+     ) AS usage_by_date`,
     [supplierName, fromDate],
     (err, row) => {
       if (err) {
@@ -635,15 +635,70 @@ const getSupplierDpBalance = (supplierName, callback) => {
         const totalCredited = Number(creditRow?.total_credited) || 0;
         const latestAmount = batch.latest_amount;
 
-        if (!batch.latest_payment_date || latestAmount <= 0) {
-          return callback(null, {
+        const finishBalance = (amount, paymentDate, totalUsed) => {
+          callback(null, {
             total_credited: totalCredited,
-            latest_dp_amount: 0,
-            latest_payment_date: null,
-            total_used: 0,
-            remaining: 0,
-            status: 'aktif'
+            latest_dp_amount: amount,
+            latest_payment_date: paymentDate,
+            total_used: totalUsed,
+            remaining: Math.max(0, amount - totalUsed),
+            status: amount > 0 && Math.max(0, amount - totalUsed) <= 0 ? 'lunas' : 'aktif',
           });
+        };
+
+        if (!batch.latest_payment_date || latestAmount <= 0) {
+          if (totalCredited <= 0) {
+            return callback(null, {
+              total_credited: 0,
+              latest_dp_amount: 0,
+              latest_payment_date: null,
+              total_used: 0,
+              remaining: 0,
+              status: 'aktif',
+            });
+          }
+
+          db.get(
+            `SELECT amount, payment_date
+             FROM supplier_dp
+             WHERE supplier_name = ?
+             ORDER BY payment_date DESC, created_at DESC
+             LIMIT 1`,
+            [supplierName],
+            (fallbackErr, fallbackRow) => {
+              if (fallbackErr || !fallbackRow) {
+                return callback(null, {
+                  total_credited: totalCredited,
+                  latest_dp_amount: 0,
+                  latest_payment_date: null,
+                  total_used: 0,
+                  remaining: 0,
+                  status: 'aktif',
+                });
+              }
+
+              const fallbackAmount = Number(fallbackRow.amount) || 0;
+              const fallbackDate = fallbackRow.payment_date;
+              if (fallbackAmount <= 0 || !fallbackDate) {
+                return callback(null, {
+                  total_credited: totalCredited,
+                  latest_dp_amount: 0,
+                  latest_payment_date: null,
+                  total_used: 0,
+                  remaining: 0,
+                  status: 'aktif',
+                });
+              }
+
+              getSupplierDpUsageAfterDate(supplierName, fallbackDate, (usageErr, totalUsed) => {
+                if (usageErr) {
+                  return callback(usageErr);
+                }
+                finishBalance(fallbackAmount, fallbackDate, totalUsed);
+              });
+            },
+          );
+          return;
         }
 
         getSupplierDpUsageAfterDate(supplierName, batch.latest_payment_date, (usageErr, totalUsed) => {
@@ -651,18 +706,54 @@ const getSupplierDpBalance = (supplierName, callback) => {
             return callback(usageErr);
           }
 
-          callback(null, {
-            total_credited: totalCredited,
-            latest_dp_amount: latestAmount,
-            latest_payment_date: batch.latest_payment_date,
-            total_used: totalUsed,
-            remaining: Math.max(0, latestAmount - totalUsed),
-            status: latestAmount > 0 && Math.max(0, latestAmount - totalUsed) <= 0 ? 'lunas' : 'aktif'
-          });
+          finishBalance(latestAmount, batch.latest_payment_date, totalUsed);
         });
       });
     }
   );
+};
+
+const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, callback) => {
+  const storedAwal = Number(storedDpAwal) || 0;
+  const storedSisa = Number(storedSisaDp) || 0;
+
+  if (storedAwal > 0) {
+    callback(null, {
+      dp_awal: storedAwal,
+      sisa_dp: storedSisa,
+    });
+    return;
+  }
+
+  resolveSupplierCanonicalName(String(supplierName || '').trim(), (resolveErr, canonicalName) => {
+    if (resolveErr) {
+      callback(resolveErr);
+      return;
+    }
+
+    const name = canonicalName || String(supplierName || '').trim();
+    if (!name) {
+      callback(null, { dp_awal: 0, sisa_dp: 0 });
+      return;
+    }
+
+    getSupplierDpBalance(name, (err, balance) => {
+      if (err) {
+        callback(err);
+        return;
+      }
+
+      const latest = Number(balance.latest_dp_amount) || 0;
+      const remaining = Number(balance.remaining) || 0;
+      if (latest <= 0 && remaining <= 0) {
+        callback(null, { dp_awal: 0, sisa_dp: 0 });
+        return;
+      }
+
+      const dpAwal = latest > 0 ? latest : remaining;
+      callback(null, { dp_awal: dpAwal, sisa_dp: 0 });
+    });
+  });
 };
 
 router.get('/supplier-dp', (req, res) => {
@@ -779,23 +870,35 @@ router.get('/supplier-dp', (req, res) => {
 router.get('/supplier-dp/total/:supplier', (req, res) => {
   const decodedSupplier = decodeURIComponent(req.params.supplier);
 
-  reconcileSupplierDpRecords(decodedSupplier, (reconcileErr) => {
-    if (reconcileErr) {
-      console.error('Error reconciling supplier DP:', reconcileErr);
+  resolveSupplierCanonicalName(decodedSupplier, (resolveErr, canonicalName) => {
+    if (resolveErr) {
+      console.error('Error resolving supplier name for DP:', resolveErr);
+      return res.status(500).json({ error: 'Error mencari data supplier' });
     }
 
-    getSupplierDpBalance(decodedSupplier, (err, balance) => {
-      if (err) {
-        console.error('Error fetching supplier DP total:', err);
-        return res.status(500).json({ error: 'Error mengambil total DP supplier' });
+    const supplierName = canonicalName || decodedSupplier;
+
+    reconcileSupplierDpRecords(supplierName, (reconcileErr) => {
+      if (reconcileErr) {
+        console.error('Error reconciling supplier DP:', reconcileErr);
       }
-      res.json({
-        total_dp: balance.remaining,
-        total_credited: balance.total_credited,
-        latest_dp_amount: balance.latest_dp_amount,
-        total_used: balance.total_used,
-        remaining: balance.remaining,
-        status: balance.status
+
+      getSupplierDpBalance(supplierName, (err, balance) => {
+        if (err) {
+          console.error('Error fetching supplier DP total:', err);
+          return res.status(500).json({ error: 'Error mengambil total DP supplier' });
+        }
+        res.json({
+          supplier_name: supplierName,
+          total_dp: balance.remaining,
+          total_credited: balance.total_credited,
+          latest_dp_amount: balance.latest_dp_amount,
+          total_used: balance.total_used,
+          remaining: balance.remaining,
+          status: balance.status,
+          dp_awal_for_nota: balance.latest_dp_amount,
+          sisa_dp_for_nota: balance.remaining,
+        });
       });
     });
   });
@@ -1271,12 +1374,13 @@ router.post('/incoming-stock', (req, res) => {
 
   // Check if old 'price' column exists and handle it
   const jumlahKarungNum = parseInt(jumlah_karung) || 0;
-  
-  db.run(
+
+  const persistIncomingStock = (finalDpAwal, finalSisaDp) => {
+    db.run(
     `INSERT INTO incoming_stock 
      (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase) 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, req.user.id, pricePerKgNum, dpAwalSafe, sisaDpSafe, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe],
+    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe],
     function(err) {
       if (err) {
         console.error('='.repeat(50));
@@ -1314,6 +1418,21 @@ router.post('/incoming-stock', (req, res) => {
       });
     }
   );
+  };
+
+  if (dpAwalSafe > 0) {
+    persistIncomingStock(dpAwalSafe, sisaDpSafe);
+    return;
+  }
+
+  resolveDpFieldsForSupplier(supplier_name, dpAwalSafe, sisaDpSafe, (dpErr, dpFields) => {
+    if (dpErr) {
+      console.error('Error resolving supplier DP on save:', dpErr);
+      persistIncomingStock(dpAwalSafe, sisaDpSafe);
+      return;
+    }
+    persistIncomingStock(dpFields.dp_awal, dpFields.sisa_dp);
+  });
 });
 
 // Update incoming stock
@@ -1388,13 +1507,20 @@ router.put('/incoming-stock/:id', (req, res) => {
 
     // Update incoming stock
     const jumlahKarungNum = parseInt(jumlah_karung) || 0;
-    
+
+    resolveDpFieldsForSupplier(supplier_name, dpAwalSafe, sisaDpSafe, (dpResolveErr, dpFields) => {
+      if (dpResolveErr) {
+        console.error('Error resolving DP for update:', dpResolveErr);
+      }
+      const finalDpAwal = dpFields?.dp_awal ?? dpAwalSafe;
+      const finalSisaDp = dpFields?.sisa_dp ?? sisaDpSafe;
+
     db.run(
       `UPDATE incoming_stock 
        SET supplier_name = ?, goods_name = ?, weight = ?, price_per_kg = ?, total_price = ?, code = ?, 
            arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?
        WHERE id = ?`,
-      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, pricePerKgNum, potonganSafe, dpAwalSafe, sisaDpSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, id],
+      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, id],
       function(updateErr) {
         if (updateErr) {
           console.error('Error updating incoming stock:', updateErr);
@@ -1435,6 +1561,7 @@ router.put('/incoming-stock/:id', (req, res) => {
         });
       }
     );
+    });
   });
 });
 
@@ -1621,8 +1748,8 @@ router.get('/print-nota', (req, res) => {
         };
       });
 
-      const dpAwal = rows.reduce((m, r) => Math.max(m, Number(r.dp_awal) || 0), 0);
-      const sisaDp = rows.reduce((m, r) => Math.max(m, Number(r.sisa_dp) || 0), 0);
+      const dpAwalFromRows = rows.reduce((m, r) => Math.max(m, Number(r.dp_awal) || 0), 0);
+      const sisaDpFromRows = rows.reduce((m, r) => Math.max(m, Number(r.sisa_dp) || 0), 0);
       const firstRow = rows[0];
       const ongkos_lines = buildOngkosLines({
         ongkos_mode: firstRow.ongkos_mode,
@@ -1633,7 +1760,14 @@ router.get('/print-nota', (req, res) => {
         total_berat: firstRow.ongkos_total_berat
       });
       const ongkosTotal = ongkos_lines.reduce((sum, line) => sum + line.total, 0);
-      const finalTransfer = Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
+
+      resolveDpFieldsForSupplier(supplier, dpAwalFromRows, sisaDpFromRows, (dpErr, dpFields) => {
+        if (dpErr) {
+          console.error('Error resolving DP for nota:', dpErr);
+        }
+        const dpAwal = dpFields?.dp_awal ?? dpAwalFromRows;
+        const sisaDp = dpFields?.sisa_dp ?? sisaDpFromRows;
+        const finalTransfer = Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
 
       const renderNotaHTML = (notaOrder) => {
         const html = buildNotaPembelianHtml({
@@ -1712,6 +1846,7 @@ router.get('/print-nota', (req, res) => {
           );
         }
       );
+      });
       });
     }
   );

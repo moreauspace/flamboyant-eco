@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -89,6 +89,37 @@ interface ProductType {
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
+const fetchSupplierDpFields = async (supplierName: string) => {
+  const empty = { dpAwal: '', sisaDp: '', latestAmount: 0, remaining: 0 };
+  if (!String(supplierName || '').trim()) return empty;
+
+  try {
+    const response = await axios.get(
+      `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}`,
+    );
+    const latestAmount =
+      Number(response.data.dp_awal_for_nota ?? response.data.latest_dp_amount) || 0;
+    const remaining =
+      Number(response.data.sisa_dp_for_nota ?? response.data.remaining ?? response.data.total_dp) ||
+      0;
+    const totalCredited = Number(response.data.total_credited) || 0;
+
+    const dpAwalNum = latestAmount > 0 ? latestAmount : remaining > 0 ? remaining : totalCredited;
+
+    if (dpAwalNum <= 0) return empty;
+
+    return {
+      dpAwal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
+      sisaDp: '0',
+      latestAmount: dpAwalNum,
+      remaining,
+    };
+  } catch (error) {
+    console.error('Error fetching supplier DP total:', error);
+    return empty;
+  }
+};
+
 const IncomingStockCalendar: React.FC = () => {
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -121,6 +152,7 @@ const IncomingStockCalendar: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState('');
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
+  const dpAutoLoadRef = useRef<string>('');
 
   const showNotification = (message: string) => {
     setSuccessMessage(message);
@@ -177,6 +209,37 @@ const IncomingStockCalendar: React.FC = () => {
       fetchSupplierItems(selectedDate, selectedSupplier);
     }
   }, [selectedDate, selectedSupplier]);
+
+  useEffect(() => {
+    if (!showNewForm || editingStockContext || !formData.supplier_name) {
+      return;
+    }
+
+    const supplierName = formData.supplier_name;
+    if (dpAutoLoadRef.current === supplierName) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      const { dpAwal } = await fetchSupplierDpFields(supplierName);
+      if (cancelled || !dpAwal) return;
+
+      dpAutoLoadRef.current = supplierName;
+      setFormData((prev) => {
+        if (prev.supplier_name !== supplierName) return prev;
+        return {
+          ...prev,
+          dp_awal: dpAwal,
+          sisa_dp: '0',
+        };
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showNewForm, editingStockContext, formData.supplier_name]);
 
   const fetchDatesWithData = async () => {
     try {
@@ -347,6 +410,7 @@ const IncomingStockCalendar: React.FC = () => {
       return_items: []
     });
     setEditingStockContext(null);
+    dpAutoLoadRef.current = '';
   };
 
   const populateFormFromSupplierItems = async (
@@ -365,28 +429,13 @@ const IncomingStockCalendar: React.FC = () => {
       '';
 
     let dpAwalNum = Number(firstItem?.dp_awal) || 0;
-    let sisaDpNum = Number(firstItem?.sisa_dp) || 0;
+    const savedSisaDp = Number(firstItem?.sisa_dp);
+    let sisaDpNum = Number.isFinite(savedSisaDp) ? savedSisaDp : 0;
 
     try {
-      const dpResponse = await axios.get(
-        `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
-      );
-      const latestDpAmount = Number(dpResponse.data.latest_dp_amount) || 0;
-      const remainingDp = Number(dpResponse.data.remaining ?? dpResponse.data.total_dp) || 0;
-
-      if (latestDpAmount > 0) {
-        dpAwalNum = latestDpAmount;
-        const savedDpAwal = Number(firstItem?.dp_awal) || 0;
-        const savedSisaDp = Number(firstItem?.sisa_dp) || 0;
-        const dpUsedOnNota = savedDpAwal - savedSisaDp;
-
-        if (savedSisaDp > 0) {
-          sisaDpNum = savedSisaDp;
-        } else if (dpUsedOnNota > 0) {
-          sisaDpNum = Math.max(0, latestDpAmount - dpUsedOnNota);
-        } else {
-          sisaDpNum = remainingDp;
-        }
+      const dpFields = await fetchSupplierDpFields(supplierName);
+      if (dpFields.latestAmount > 0) {
+        dpAwalNum = dpFields.latestAmount;
       }
     } catch (error) {
       console.error('Error fetching supplier DP for edit form:', error);
@@ -461,35 +510,18 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleSupplierSelection = async (supplierName: string) => {
-    const selectedSupplier = supplierMasterList.find(
-      (supplier) => supplier.supplier_name === supplierName
-    );
+    const selectedSupplier = findSupplierMaster(supplierName);
+    const { dpAwal } = await fetchSupplierDpFields(supplierName);
 
-    let dpAwal = '';
-    let sisaDp = '';
-    if (supplierName) {
-      try {
-        const response = await axios.get(
-          `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
-        );
-        const latestDpAmount = Number(response.data.latest_dp_amount) || 0;
-        const remainingDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
-        if (latestDpAmount > 0) {
-          dpAwal = formatIntegerRupiahInput(String(Math.round(latestDpAmount)));
-          sisaDp = formatIntegerRupiahInput(String(Math.round(remainingDp)));
-        }
-      } catch (error) {
-        console.error('Error fetching supplier DP total:', error);
-      }
-    }
+    dpAutoLoadRef.current = supplierName;
 
-    setFormData({
-      ...formData,
+    setFormData((prev) => ({
+      ...prev,
       supplier_name: supplierName,
       supplier_code: selectedSupplier?.supplier_code || '',
       dp_awal: dpAwal,
-      sisa_dp: sisaDp
-    });
+      sisa_dp: '0',
+    }));
   };
 
   const fetchSuppliersByDate = async (date: string) => {
@@ -721,8 +753,8 @@ const IncomingStockCalendar: React.FC = () => {
     return true;
   };
 
-  const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
-    setFormData({ ...formData, [field]: formatIntegerRupiahInput(raw) });
+  const handleSisaDpChange = (raw: string) => {
+    setFormData({ ...formData, sisa_dp: formatIntegerRupiahInput(raw) });
   };
 
   const handleOngkosModeChange = (mode: 'tonase' | 'non_tonase') => {
@@ -1462,15 +1494,17 @@ const IncomingStockCalendar: React.FC = () => {
             <div className="dp-summary-box">
               <div className="dp-grid">
                 <div className="form-group">
-                  <label>DP Awal</label>
+                  <label>Total DP</label>
                   <input
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
                     value={formData.dp_awal}
                     readOnly
+                    tabIndex={-1}
                     placeholder="0"
                     className="dp-money-input dp-readonly"
+                    title="Diisi otomatis dari menu DP Supplier"
                   />
                 </div>
                 <div className="form-group">
@@ -1480,7 +1514,7 @@ const IncomingStockCalendar: React.FC = () => {
                     inputMode="numeric"
                     autoComplete="off"
                     value={formData.sisa_dp}
-                    onChange={(e) => handleDpFieldChange('sisa_dp', e.target.value)}
+                    onChange={(e) => handleSisaDpChange(e.target.value)}
                     placeholder="0"
                     className="dp-money-input"
                   />
@@ -1488,7 +1522,7 @@ const IncomingStockCalendar: React.FC = () => {
               </div>
               <div className="payment-summary">
                 <div><strong>Harga Total Barang:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
-                <div><strong>Rumus:</strong> Harga total barang - (DP awal - Sisa DP) - Beban Ongkos</div>
+                <div><strong>Rumus:</strong> Harga total barang - (Total DP - Sisa DP) - Beban Ongkos</div>
                 <div><strong>Harga Akhir Dibayar Supplier:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
               </div>
             </div>

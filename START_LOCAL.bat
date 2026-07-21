@@ -66,10 +66,22 @@ if exist ".env" (
     if %ERRORLEVEL% EQU 0 (
         powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',3306); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
         if !ERRORLEVEL! NEQ 0 (
-            echo [PERINGATAN] MySQL belum aktif di port 3306.
-            echo             Buka Laragon/XAMPP lalu Start MySQL, lalu jalankan ulang.
-            echo             Melanjutkan tetap... (server mungkin gagal jika MySQL wajib^)
-            echo.
+            echo [INFO] MySQL belum aktif, mencoba start via Laragon...
+            if exist "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe" (
+                start "" /B "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin\mysqld.exe" --defaults-file="C:\laragon\bin\mysql\mysql-8.4.3-winx64\my.ini"
+                timeout /t 4 /nobreak >nul
+            ) else if exist "C:\laragon\laragon.exe" (
+                start "" /B "C:\laragon\laragon.exe" start mysql
+                timeout /t 5 /nobreak >nul
+            )
+            powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',3306); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
+            if !ERRORLEVEL! NEQ 0 (
+                echo [ERROR] MySQL gagal distart. Buka Laragon, klik Start All, lalu jalankan ulang.
+                pause
+                exit /b 1
+            ) else (
+                echo [OK] MySQL berhasil distart di port 3306
+            )
         ) else (
             echo [OK] MySQL berjalan di port 3306
         )
@@ -91,7 +103,7 @@ echo ================================================================
 echo   Backend : http://localhost:5000
 echo   Frontend: http://localhost:3000  ^<- buka ini untuk cek UI
 echo.
-echo   Login purchasing lalu buka menu Jadwal Pengambilan.
+echo   Login: purchasing / purchasing123
 echo   Tutup jendela ini / tekan Ctrl+C untuk menghentikan.
 echo ================================================================
 echo.
