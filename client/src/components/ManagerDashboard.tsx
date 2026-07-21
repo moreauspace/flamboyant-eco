@@ -70,7 +70,7 @@ interface OutgoingStock {
 interface GroupedOutgoingStock {
   date: string;
   customer_name: string;
-  product_name: string;
+  product_list: string;
   total_revenue: number;
   items: OutgoingStock[];
   payment_status: string | null;
@@ -155,19 +155,33 @@ const ManagerDashboard: React.FC = () => {
     return Array.from(groupedMap.values());
   };
 
-  const groupStocksByDateCustomerProduct = (stocks: OutgoingStock[]): GroupedOutgoingStock[] => {
+  const buildOutgoingProductList = (items: OutgoingStock[]): string => {
+    const productCount = new Map<string, number>();
+    items.forEach((item) => {
+      const name = item.product_name || '-';
+      productCount.set(name, (productCount.get(name) || 0) + 1);
+    });
+
+    const productList: string[] = [];
+    productCount.forEach((count, productName) => {
+      productList.push(count > 1 ? `${count} ${productName}` : productName);
+    });
+    return productList.join(', ');
+  };
+
+  // Satu nota = customer + tanggal (bukan per produk)
+  const groupStocksByDateCustomer = (stocks: OutgoingStock[]): GroupedOutgoingStock[] => {
     const groupedMap = new Map<string, GroupedOutgoingStock>();
 
     stocks.forEach((stock) => {
       const dateKey = new Date(stock.departure_date).toLocaleDateString('id-ID');
-      const key = `${dateKey}_${stock.customer_name}_${stock.product_name}`;
+      const key = `${dateKey}_${stock.customer_name}`;
 
       if (groupedMap.has(key)) {
         const existing = groupedMap.get(key)!;
         existing.items.push(stock);
         existing.total_revenue += toNumber(stock.revenue_after_fee);
-        // If any item is unpaid, the group status should be unpaid
-        // Only if all items are paid, the group status is paid
+        existing.product_list = buildOutgoingProductList(existing.items);
         if (stock.payment_status !== 'paid') {
           existing.payment_status = 'unpaid';
         }
@@ -175,7 +189,7 @@ const ManagerDashboard: React.FC = () => {
         groupedMap.set(key, {
           date: dateKey,
           customer_name: stock.customer_name,
-          product_name: stock.product_name,
+          product_list: stock.product_name,
           total_revenue: toNumber(stock.revenue_after_fee),
           items: [stock],
           payment_status: stock.payment_status || 'unpaid',
@@ -184,12 +198,12 @@ const ManagerDashboard: React.FC = () => {
       }
     });
 
-    // After grouping, check if all items in each group are paid
-    return Array.from(groupedMap.values()).map(group => {
-      const allPaid = group.items.every(item => item.payment_status === 'paid');
+    return Array.from(groupedMap.values()).map((group) => {
+      const allPaid = group.items.every((item) => item.payment_status === 'paid');
       return {
         ...group,
-        payment_status: allPaid ? 'paid' : 'unpaid'
+        product_list: buildOutgoingProductList(group.items),
+        payment_status: allPaid ? 'paid' : 'unpaid',
       };
     });
   };
@@ -228,10 +242,10 @@ const ManagerDashboard: React.FC = () => {
         setGroupedIncomingStocks(grouped);
       } else if (activeTab === 'sales') {
         const response = await axios.get('/api/manager/outgoing-stock');
-        const stocks = response.data.data.slice(0, 10);
+        const stocks = response.data.data || [];
         setOutgoingStocks(stocks);
-        // Group stocks by date, customer, and product
-        const grouped = groupStocksByDateCustomerProduct(stocks);
+        // Group by nota (customer + date), then take 10 latest notas
+        const grouped = groupStocksByDateCustomer(stocks).slice(0, 10);
         setGroupedOutgoingStocks(grouped);
       } else if (activeTab === 'accounting') {
         const response = await axios.get('/api/manager/cashflow');
@@ -413,21 +427,17 @@ const ManagerDashboard: React.FC = () => {
                     </tr>
                   ) : (
                     groupedOutgoingStocks.map((groupedStock, index) => {
-                      const quantity = groupedStock.items.length;
-                      const productDisplay = quantity > 1 
-                        ? `${quantity} ${groupedStock.product_name}` 
-                        : groupedStock.product_name;
                       const paymentStatus = groupedStock.payment_status || 'unpaid';
                       
                       return (
                         <tr 
-                          key={`${groupedStock.date}_${groupedStock.customer_name}_${groupedStock.product_name}`}
+                          key={`${groupedStock.date}_${groupedStock.customer_name}`}
                           onClick={() => handleRowClick(groupedStock)}
                           style={{ cursor: 'pointer' }}
                         >
                           <td>{index + 1}</td>
                           <td>{groupedStock.customer_name}</td>
-                          <td>{productDisplay}</td>
+                          <td>{groupedStock.product_list}</td>
                           <td>{groupedStock.date}</td>
                           <td>Rp {groupedStock.total_revenue.toLocaleString('id-ID')}</td>
                           <td>
@@ -462,10 +472,10 @@ const ManagerDashboard: React.FC = () => {
                     <strong>Tanggal:</strong> {selectedPO.date}
                   </div>
                   <div className="info-row">
-                    <strong>Produk:</strong> {selectedPO.product_name}
+                    <strong>Produk:</strong> {selectedPO.product_list}
                   </div>
                   <div className="info-row">
-                    <strong>Jumlah PO:</strong> {selectedPO.items.length}
+                    <strong>Jumlah Item:</strong> {selectedPO.items.length}
                   </div>
                   <div className="info-row">
                     <strong>Total Pendapatan:</strong> Rp {selectedPO.total_revenue.toLocaleString('id-ID')}
@@ -478,11 +488,12 @@ const ManagerDashboard: React.FC = () => {
                   </div>
                 </div>
                 <div className="po-details-table">
-                  <h3>Detail Item:</h3>
+                  <h3>Detail Item Nota:</h3>
                   <table>
                     <thead>
                       <tr>
                         <th>No</th>
+                        <th>Produk</th>
                         <th>Berat (kg)</th>
                         <th>Quantity</th>
                         <th>Harga Beli</th>
@@ -495,6 +506,7 @@ const ManagerDashboard: React.FC = () => {
                       {selectedPO.items.map((item, idx) => (
                         <tr key={item.id}>
                           <td>{idx + 1}</td>
+                          <td>{item.product_name}</td>
                           <td>{item.weight || '-'}</td>
                           <td>{item.quantity || '-'}</td>
                           <td>Rp {item.buy_price ? item.buy_price.toLocaleString('id-ID') : '-'}</td>
