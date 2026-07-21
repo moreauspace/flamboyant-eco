@@ -23,6 +23,11 @@ const { parseKlikBcaCsv } = require('../utils/klikBcaCsv');
 
 const router = express.Router();
 
+const DB_IS_MYSQL =
+  (process.env.DB_TYPE || '').toLowerCase() === 'mysql' || Boolean(process.env.DB_HOST);
+const sqlMonthExpr = (column) =>
+  DB_IS_MYSQL ? `DATE_FORMAT(${column}, '%Y-%m')` : `strftime('%Y-%m', ${column})`;
+
 const INCOME_CATEGORIES = ['Penjualan', 'Pendapatan Lain', 'Lain-lain'];
 const OUTCOME_CATEGORIES = [
   'Bahan Baku',
@@ -198,12 +203,12 @@ router.get('/cashflow/monthly', (req, res) => {
   const { where, params } = buildFilters(req.query);
 
   db.all(
-    `SELECT strftime('%Y-%m', c.date) as month,
+    `SELECT ${sqlMonthExpr('c.date')} as month,
             c.type,
             SUM(c.amount) as total
      FROM cashflow c
      ${where}
-     GROUP BY strftime('%Y-%m', c.date), c.type
+     GROUP BY ${sqlMonthExpr('c.date')}, c.type
      ORDER BY month ASC`,
     params,
     (err, rows) => {
@@ -1645,9 +1650,9 @@ router.get('/laporan/monthly', (req, res) => {
   }
 
   db.all(
-    `SELECT strftime('%Y-%m', m.date) as month, m.direction, SUM(m.amount) as total
+    `SELECT ${sqlMonthExpr('m.date')} as month, m.direction, SUM(m.amount) as total
      FROM money_mutations m ${where}
-     GROUP BY strftime('%Y-%m', m.date), m.direction
+     GROUP BY ${sqlMonthExpr('m.date')}, m.direction
      ORDER BY month ASC`,
     params,
     (err, rows) => {

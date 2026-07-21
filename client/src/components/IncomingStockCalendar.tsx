@@ -102,9 +102,8 @@ const fetchSupplierDpFields = async (supplierName: string) => {
     const remaining =
       Number(response.data.sisa_dp_for_nota ?? response.data.remaining ?? response.data.total_dp) ||
       0;
-    const totalCredited = Number(response.data.total_credited) || 0;
 
-    const dpAwalNum = latestAmount > 0 ? latestAmount : remaining > 0 ? remaining : totalCredited;
+    const dpAwalNum = latestAmount > 0 ? latestAmount : remaining > 0 ? remaining : 0;
 
     if (dpAwalNum <= 0) return empty;
 
@@ -433,9 +432,11 @@ const IncomingStockCalendar: React.FC = () => {
     let sisaDpNum = Number.isFinite(savedSisaDp) ? savedSisaDp : 0;
 
     try {
-      const dpFields = await fetchSupplierDpFields(supplierName);
-      if (dpFields.latestAmount > 0) {
-        dpAwalNum = dpFields.latestAmount;
+      if (dpAwalNum <= 0) {
+        const dpFields = await fetchSupplierDpFields(supplierName);
+        if (dpFields.latestAmount > 0) {
+          dpAwalNum = dpFields.latestAmount;
+        }
       }
     } catch (error) {
       console.error('Error fetching supplier DP for edit form:', error);
@@ -810,8 +811,7 @@ const IncomingStockCalendar: React.FC = () => {
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
     const ongkosTotal = calculateOngkosTotal();
-    // Rumus: Harga total barang - (DP awal - Sisa DP) - Beban Ongkos
-    return totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+    return Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
   };
 
   const buildNotaPrintData = (notaOrder: number) => {
@@ -828,7 +828,7 @@ const IncomingStockCalendar: React.FC = () => {
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
     const ongkosTotal = calculateOngkosTotal();
-    const finalPayment = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+    const finalPayment = Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
 
     const ongkos_lines = buildOngkosLines({
       ongkos_mode: formData.ongkos_mode,
@@ -991,6 +991,13 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handlePrintNewNota = async () => {
+    if (!editingStockContext && !formData.items.some((item) => item.id)) {
+      const proceed = window.confirm(
+        'Nota belum disimpan. Nomor nota preview bisa berbeda setelah data disimpan. Lanjutkan preview?',
+      );
+      if (!proceed) return;
+    }
+
     try {
       const orderResponse = await axios.get(`/api/purchasing/next-nota-order/${formData.arrival_date}`);
       const notaOrder = orderResponse.data.nextOrder || 1;
@@ -1097,7 +1104,12 @@ const IncomingStockCalendar: React.FC = () => {
           <div className="suppliers-list">
             {suppliers.map((supplier, index) => (
               <div key={index} className="supplier-item">
-                <div className="supplier-name">
+                <div
+                  className="supplier-name"
+                  onClick={() => handleSupplierClick(supplier.supplier_name)}
+                  style={{ cursor: 'pointer' }}
+                  title="Klik untuk lihat detail barang"
+                >
                   {supplier.supplier_name}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -1370,7 +1382,17 @@ const IncomingStockCalendar: React.FC = () => {
         is_return_goods: editingItem.is_return_goods || false,
         return_reason: editingItem.is_return_goods ? (editFormData.return_reason || '') : (editingItem.return_reason || ''),
         jumlah_karung: parseThousandsInteger(editFormData.jumlah_karung),
-        potongan_persen: editingItem.is_return_goods ? 0 : parsePotonganPercent(editFormData.potongan || '0')
+        potongan_persen: editingItem.is_return_goods ? 0 : parsePotonganPercent(editFormData.potongan || '0'),
+        dp_awal: editingItem.dp_awal ?? 0,
+        sisa_dp: editingItem.sisa_dp ?? 0,
+        ongkos_mode: editingItem.ongkos_mode || 'none',
+        ongkos_total_berat: editingItem.ongkos_total_berat ?? 0,
+        ongkos_harga: editingItem.ongkos_harga ?? 0,
+        ongkos_total: editingItem.ongkos_total ?? 0,
+        ongkos_harga_tonase: editingItem.ongkos_harga_tonase ?? 0,
+        ongkos_harga_non_tonase: editingItem.ongkos_harga_non_tonase ?? 0,
+        ongkos_keterangan: editingItem.ongkos_keterangan || '',
+        ongkos_keterangan_non_tonase: editingItem.ongkos_keterangan_non_tonase || '',
       };
 
       await axios.put(`/api/purchasing/incoming-stock/${editingItem.id}`, dataToSend);

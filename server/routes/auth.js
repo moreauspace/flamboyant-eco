@@ -112,15 +112,26 @@ router.post('/login', (req, res) => {
         { expiresIn: '24h' }
       );
 
-      console.log('Login successful for user:', username);
-      res.json({
-        message: 'Login berhasil',
-        token,
-        user: {
-          id: user.id,
-          username: user.username,
-          role: user.role
+      db.all('SELECT role FROM user_roles WHERE user_id = ?', [user.id], (rolesErr, roleRows) => {
+        if (rolesErr) {
+          console.error('Error fetching user roles:', rolesErr);
+          return res.status(500).json({ error: 'Error database' });
         }
+
+        const extraRoles = (roleRows || []).map((row) => row.role);
+        const roles = Array.from(new Set([user.role, ...extraRoles]));
+
+        console.log('Login successful for user:', username);
+        res.json({
+          message: 'Login berhasil',
+          token,
+          user: {
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            roles,
+          },
+        });
       });
     });
   });
@@ -132,7 +143,19 @@ router.get('/me', authenticateToken, (req, res) => {
     if (err) {
       return res.status(500).json({ error: 'Error database' });
     }
-    res.json({ user });
+    if (!user) {
+      return res.status(404).json({ error: 'User tidak ditemukan' });
+    }
+
+    db.all('SELECT role FROM user_roles WHERE user_id = ?', [req.user.id], (rolesErr, roleRows) => {
+      if (rolesErr) {
+        return res.status(500).json({ error: 'Error database' });
+      }
+
+      const extraRoles = (roleRows || []).map((row) => row.role);
+      const roles = Array.from(new Set([user.role, ...extraRoles]));
+      res.json({ user: { ...user, roles } });
+    });
   });
 });
 

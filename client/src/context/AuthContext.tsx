@@ -9,6 +9,7 @@ interface User {
   id: number;
   username: string;
   role: string;
+  roles?: string[];
 }
 
 interface AuthContextType {

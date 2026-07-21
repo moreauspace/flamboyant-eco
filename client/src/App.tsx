@@ -25,7 +25,11 @@ const PrivateRoute: React.FC<{ children: React.ReactNode; allowedRoles: string[]
     return <Navigate to="/login" />;
   }
 
-  if (!allowedRoles.includes(user.role) && user.role !== 'manager') {
+  const userRoles = user.roles?.length ? user.roles : [user.role];
+  const hasAccess =
+    userRoles.includes('manager') || allowedRoles.some((role) => userRoles.includes(role));
+
+  if (!hasAccess) {
     return <Navigate to="/dashboard" />;
   }
 

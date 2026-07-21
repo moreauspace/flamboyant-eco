@@ -10,8 +10,11 @@ const Dashboard: React.FC = () => {
   useEffect(() => {
     if (!user) return;
 
-    // Redirect based on role
-    switch (user.role) {
+    const roles = user.roles?.length ? user.roles : [user.role];
+    const targetRole = ['manager', 'purchasing', 'sales', 'accounting'].find((role) => roles.includes(role));
+    if (!targetRole) return;
+
+    switch (targetRole) {
       case 'purchasing':
         navigate('/purchasing');
         break;

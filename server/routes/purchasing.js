@@ -362,7 +362,7 @@ router.post('/suppliers', (req, res) => {
     ],
     function(err) {
       if (err) {
-        if (err.message && err.message.includes('UNIQUE constraint failed')) {
+        if (isDuplicateError(err)) {
           return res.status(400).json({ error: 'Nama supplier atau kode supplier sudah ada' });
         }
         console.error('Error adding supplier:', err);
@@ -399,7 +399,7 @@ router.put('/suppliers/:id', (req, res) => {
     ],
     function(err) {
       if (err) {
-        if (err.message && err.message.includes('UNIQUE constraint failed')) {
+        if (isDuplicateError(err)) {
           return res.status(400).json({ error: 'Nama supplier atau kode supplier sudah ada' });
         }
         console.error('Error updating supplier:', err);
@@ -1495,8 +1495,19 @@ router.put('/incoming-stock/:id', (req, res) => {
   const ongkosKeteranganSafe = ongkos_keterangan ? String(ongkos_keterangan).trim() : '';
   const ongkosKeteranganNonTonaseSafe = ongkos_keterangan_non_tonase ? String(ongkos_keterangan_non_tonase).trim() : '';
 
-  // Get old data first to sync stock
-  db.get('SELECT goods_name, weight, arrival_date, is_return_goods FROM incoming_stock WHERE id = ?', [id], (err, oldData) => {
+  const dpAwalProvided = dp_awal !== undefined && dp_awal !== null && dp_awal !== '';
+  const sisaDpProvided = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== '';
+  const ongkosModeProvided = ongkos_mode !== undefined && ongkos_mode !== null;
+  const ongkosTotalBeratProvided = ongkos_total_berat !== undefined && ongkos_total_berat !== null && ongkos_total_berat !== '';
+  const ongkosHargaProvided = ongkos_harga !== undefined && ongkos_harga !== null && ongkos_harga !== '';
+  const ongkosTotalProvided = ongkos_total !== undefined && ongkos_total !== null && ongkos_total !== '';
+  const ongkosHargaTonaseProvided = ongkos_harga_tonase !== undefined && ongkos_harga_tonase !== null && ongkos_harga_tonase !== '';
+  const ongkosHargaNonTonaseProvided = ongkos_harga_non_tonase !== undefined && ongkos_harga_non_tonase !== null && ongkos_harga_non_tonase !== '';
+  const ongkosKeteranganProvided = ongkos_keterangan !== undefined && ongkos_keterangan !== null;
+  const ongkosKeteranganNonTonaseProvided = ongkos_keterangan_non_tonase !== undefined && ongkos_keterangan_non_tonase !== null;
+
+  // Get old data first to sync stock and preserve omitted DP/ongkos fields
+  db.get('SELECT * FROM incoming_stock WHERE id = ?', [id], (err, oldData) => {
     if (err) {
       return res.status(500).json({ error: 'Error mengambil data lama' });
     }
@@ -1505,22 +1516,29 @@ router.put('/incoming-stock/:id', (req, res) => {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
 
+    const mergedDpAwal = dpAwalProvided ? dpAwalSafe : (Number(oldData.dp_awal) || 0);
+    const mergedSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
+    const mergedOngkosMode = ongkosModeProvided ? ongkosModeSafe : (oldData.ongkos_mode || 'none');
+    const mergedOngkosTotalBerat = ongkosTotalBeratProvided ? ongkosTotalBeratSafe : (Number(oldData.ongkos_total_berat) || 0);
+    const mergedOngkosHarga = ongkosHargaProvided ? ongkosHargaSafe : (Number(oldData.ongkos_harga) || 0);
+    const mergedOngkosTotal = ongkosTotalProvided ? ongkosTotalSafe : (Number(oldData.ongkos_total) || 0);
+    const mergedOngkosHargaTonase = ongkosHargaTonaseProvided ? ongkosHargaTonaseSafe : (Number(oldData.ongkos_harga_tonase) || 0);
+    const mergedOngkosHargaNonTonase = ongkosHargaNonTonaseProvided ? ongkosHargaNonTonaseSafe : (Number(oldData.ongkos_harga_non_tonase) || 0);
+    const mergedOngkosKeterangan = ongkosKeteranganProvided ? ongkosKeteranganSafe : (oldData.ongkos_keterangan || '');
+    const mergedOngkosKeteranganNonTonase = ongkosKeteranganNonTonaseProvided
+      ? ongkosKeteranganNonTonaseSafe
+      : (oldData.ongkos_keterangan_non_tonase || '');
+
     // Update incoming stock
     const jumlahKarungNum = parseInt(jumlah_karung) || 0;
 
-    resolveDpFieldsForSupplier(supplier_name, dpAwalSafe, sisaDpSafe, (dpResolveErr, dpFields) => {
-      if (dpResolveErr) {
-        console.error('Error resolving DP for update:', dpResolveErr);
-      }
-      const finalDpAwal = dpFields?.dp_awal ?? dpAwalSafe;
-      const finalSisaDp = dpFields?.sisa_dp ?? sisaDpSafe;
-
+    const persistUpdate = (finalDpAwal, finalSisaDp) => {
     db.run(
       `UPDATE incoming_stock 
        SET supplier_name = ?, goods_name = ?, weight = ?, price_per_kg = ?, total_price = ?, code = ?, 
            arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?
        WHERE id = ?`,
-      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, id],
+      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, id],
       function(updateErr) {
         if (updateErr) {
           console.error('Error updating incoming stock:', updateErr);
@@ -1561,6 +1579,18 @@ router.put('/incoming-stock/:id', (req, res) => {
         });
       }
     );
+    };
+
+    if (mergedDpAwal > 0 || dpAwalProvided || sisaDpProvided) {
+      persistUpdate(mergedDpAwal, mergedSisaDp);
+      return;
+    }
+
+    resolveDpFieldsForSupplier(supplier_name, 0, mergedSisaDp, (dpResolveErr, dpFields) => {
+      if (dpResolveErr) {
+        console.error('Error resolving DP for update:', dpResolveErr);
+      }
+      persistUpdate(dpFields?.dp_awal ?? 0, dpFields?.sisa_dp ?? mergedSisaDp);
     });
   });
 });
@@ -1610,9 +1640,9 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
   const { date, supplier } = req.params;
   const decodedSupplier = decodeURIComponent(supplier);
 
-  // Get all incoming stock items for this supplier and date
+  // Get all incoming stock items for this supplier and date (including return goods)
   db.all(
-    'SELECT id, goods_name, weight, arrival_date, is_return_goods FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ? AND is_return_goods = 0',
+    'SELECT id, goods_name, weight, arrival_date, is_return_goods FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ?',
     [date, decodedSupplier],
     (err, items) => {
       if (err) {
@@ -1633,10 +1663,16 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
           if (errors > 0) {
             return res.status(500).json({ error: `Error menghapus ${errors} dari ${items.length} data` });
           }
-          return res.json({ 
-            message: `${items.length} data berhasil dihapus`,
-            deleted: items.length
+          reconcileSupplierDpRecords(decodedSupplier, (dpErr) => {
+            if (dpErr) {
+              console.error('Warning: Error reconciling supplier DP after bulk delete:', dpErr);
+            }
+            return res.json({
+              message: `${items.length} data berhasil dihapus`,
+              deleted: items.length,
+            });
           });
+          return;
         }
 
         const item = items[index];
