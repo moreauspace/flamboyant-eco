@@ -26,6 +26,14 @@ import './JadwalPengambilan.css';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
+const formatSupplierLabel = (supplier: { name: string; address?: string } | null | undefined): string => {
+  if (!supplier) return 'Supplier';
+  const name = String(supplier.name || '').trim();
+  const address = String(supplier.address || '').trim();
+  if (name && address) return `${name} ${address}`;
+  return name || address || 'Supplier';
+};
+
 const DISMISS_KEY = 'flamboyant-jadwal-reminder-dismissed';
 
 function readDismissed(): Record<string, string[]> {
@@ -394,7 +402,7 @@ const JadwalPengambilan: React.FC = () => {
                             {visible.map((sc) => (
                               <div key={sc.id} className="jp-day-pill">
                                 {sc.time ? `${sc.time} · ` : ''}
-                                {supplierMap.get(sc.supplierId)?.name ?? 'Supplier'}
+                                {formatSupplierLabel(supplierMap.get(sc.supplierId))}
                               </div>
                             ))}
                             {extra > 0 && <div className="jp-day-more">+{extra} lagi</div>}
@@ -443,7 +451,7 @@ const JadwalPengambilan: React.FC = () => {
                             <article key={sc.id} className="jp-schedule-card">
                               {sc.time && <div className="jp-schedule-time">{sc.time}</div>}
                               <div className="jp-schedule-supplier">
-                                {supplier?.name ?? 'Supplier dihapus'}
+                                {formatSupplierLabel(supplier) || 'Supplier dihapus'}
                               </div>
                               <div className="jp-schedule-meta">
                                 {factory && <span>Pabrik: {factory.name}</span>}
@@ -653,15 +661,15 @@ function ScheduleFormModal({
     });
   }, [drivers, availabilityMap]);
 
-  const canSubmit = suppliers.length > 0 && drivers.length > 0 && factories.length > 0;
+  const canSubmit = suppliers.length > 0 && drivers.length > 0;
 
   return (
     <Modal title={initial ? 'Edit pengambilan' : 'Tambah pengambilan'} onClose={onClose}>
       {!canSubmit ? (
         <>
           <p className="jp-confirm-text">
-            Data belum lengkap. Pastikan ada supplier di Daftar Supplier, lalu tambahkan sopir dan
-            pabrik di menu Jadwal.
+            Data belum lengkap. Pastikan ada supplier di Daftar Supplier, lalu tambahkan sopir di
+            menu Jadwal.
           </p>
           <div className="jp-missing-actions">
             {suppliers.length === 0 && (
@@ -678,15 +686,6 @@ function ScheduleFormModal({
                 Buka Sopir
               </button>
             )}
-            {factories.length === 0 && (
-              <button
-                type="button"
-                className="jp-btn jp-btn-ghost jp-btn-sm"
-                onClick={() => onOpenMaster('factories')}
-              >
-                Buka Pabrik
-              </button>
-            )}
           </div>
           <div className="jp-modal-actions">
             <button type="button" className="jp-btn jp-btn-primary" onClick={onClose}>
@@ -699,22 +698,21 @@ function ScheduleFormModal({
           className="jp-form-stack"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!supplierId || !driverId || !factoryId) {
-              setError('Pilih supplier, sopir, dan pabrik terlebih dahulu.');
+            if (!supplierId || !driverId) {
+              setError('Pilih supplier dan sopir terlebih dahulu.');
               return;
             }
             onSubmit({ date, supplierId, driverId, factoryId, time, notes });
           }}
         >
           <div className="jp-field">
-            <label htmlFor="jp-sc-factory">Pabrik tujuan</label>
+            <label htmlFor="jp-sc-factory">Pabrik tujuan (opsional)</label>
             <select
               id="jp-sc-factory"
               value={factoryId}
               onChange={(e) => setFactoryId(e.target.value)}
-              required
             >
-              <option value="">Pilih pabrik…</option>
+              <option value="">Tanpa pabrik…</option>
               {factories.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
@@ -733,7 +731,7 @@ function ScheduleFormModal({
               <option value="">Pilih supplier…</option>
               {suppliers.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {formatSupplierLabel(s)}
                 </option>
               ))}
             </select>

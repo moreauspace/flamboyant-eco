@@ -222,7 +222,15 @@ const buildNotaPembelianHtml = (data) => {
     <div></div>
     <div class="recipient">
       <strong>Kepada Yth.</strong><br />
-      ${data.supplier_name.split(' ').map((n) => n.toUpperCase()).join('<br />')}
+      ${String(data.supplier_name || '')
+        .split(' ')
+        .map((n) => n.toUpperCase())
+        .join('<br />')}
+      ${
+        String(data.supplier_address || '').trim()
+          ? `<br />${String(data.supplier_address).trim().toUpperCase()}`
+          : ''
+      }
     </div>
   </div>
   <div class="header">

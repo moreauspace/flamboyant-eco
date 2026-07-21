@@ -18,6 +18,7 @@ export interface NotaOngkosLine {
 
 export interface NotaPembelianData {
   supplier_name: string;
+  supplier_address?: string;
   date: string;
   notaOrder: number;
   items: NotaItemRow[];
@@ -259,6 +260,11 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
     <div class="recipient">
       <strong>Kepada Yth.</strong><br />
       ${data.supplier_name.split(' ').map((n) => n.toUpperCase()).join('<br />')}
+      ${
+        String(data.supplier_address || '').trim()
+          ? `<br />${String(data.supplier_address).trim().toUpperCase()}`
+          : ''
+      }
     </div>
   </div>
   <div class="header">

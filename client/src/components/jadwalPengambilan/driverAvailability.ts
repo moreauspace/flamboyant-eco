@@ -29,7 +29,14 @@ export function getDriverAvailabilityForDate(
   suppliers: JadwalSupplier[],
   dateKey: string,
 ): DriverAvailability[] {
-  const supplierMap = new Map(suppliers.map((s) => [s.id, s.name]));
+  const supplierMap = new Map(
+    suppliers.map((s) => {
+      const name = String(s.name || '').trim();
+      const address = String(s.address || '').trim();
+      const label = name && address ? `${name} ${address}` : name || address || 'Supplier';
+      return [s.id, label] as const;
+    }),
+  );
   const daySchedules = schedules.filter((s) => s.date === dateKey);
 
   return drivers.map((driver) => {
@@ -95,7 +102,14 @@ export function getUpcomingReminders(
   drivers: Driver[],
   from: Date = new Date(),
 ): ReminderItem[] {
-  const supplierMap = new Map(suppliers.map((s) => [s.id, s.name]));
+  const supplierMap = new Map(
+    suppliers.map((s) => {
+      const name = String(s.name || '').trim();
+      const address = String(s.address || '').trim();
+      const label = name && address ? `${name} ${address}` : name || address || 'Supplier';
+      return [s.id, label] as const;
+    }),
+  );
   const driverMap = new Map(drivers.map((d) => [d.id, d.name]));
   const horizons: { horizon: ReminderHorizon; date: string }[] = [
     { horizon: 'H-1', date: toDateKey(addDays(from, 1)) },

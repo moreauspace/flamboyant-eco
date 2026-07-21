@@ -7,7 +7,7 @@ import {
   getInitialCalendarDate,
   getJakartaToday,
 } from '../utils/dateUtils';
-import { exportHtmlAsImage } from '../utils/exportDocumentImage';
+import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildNotaPembelianHtml, buildOngkosLines } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
@@ -79,6 +79,7 @@ interface SupplierMaster {
   id: number;
   supplier_name: string;
   supplier_code?: string | null;
+  address?: string | null;
 }
 
 interface ProductType {
@@ -551,11 +552,10 @@ const IncomingStockCalendar: React.FC = () => {
         responseType: 'text'
       });
 
-      const filename = `nota-pembelian-${selectedDate || 'tanggal'}-${supplier.supplier_name}`;
-      await exportHtmlAsImage(response.data, filename);
+      await printHtmlDocument(response.data);
     } catch (error: any) {
-      console.error('Error exporting nota:', error);
-      alert(error.response?.data?.error || 'Error menyimpan nota sebagai gambar');
+      console.error('Error printing nota:', error);
+      alert(error.response?.data?.error || 'Error mencetak nota pembelian');
     }
   };
 
@@ -807,6 +807,8 @@ const IncomingStockCalendar: React.FC = () => {
 
     return {
       supplier_name: formData.supplier_name,
+      supplier_address:
+        supplierMasterList.find((s) => s.supplier_name === formData.supplier_name)?.address || '',
       date: formData.arrival_date,
       notaOrder,
       items: formData.items.map((item, index) => ({
@@ -961,18 +963,12 @@ const IncomingStockCalendar: React.FC = () => {
       const notaOrder = orderResponse.data.nextOrder || 1;
       const printData = buildNotaPrintData(notaOrder);
 
-      await exportHtmlAsImage(
-        buildNotaPembelianHtml(printData),
-        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`
-      );
+      await printHtmlDocument(buildNotaPembelianHtml(printData));
     } catch (error: any) {
       console.error('Error getting nota order:', error);
       const printData = buildNotaPrintData(1);
 
-      await exportHtmlAsImage(
-        buildNotaPembelianHtml(printData),
-        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`
-      );
+      await printHtmlDocument(buildNotaPembelianHtml(printData));
     }
   };
 

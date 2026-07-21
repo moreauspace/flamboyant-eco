@@ -1591,6 +1591,12 @@ router.get('/print-nota', (req, res) => {
       if (rows.length === 0) {
         return res.status(404).json({ error: 'Data tidak ditemukan' });
       }
+
+      db.get(
+        `SELECT address FROM suppliers WHERE supplier_name = ? LIMIT 1`,
+        [supplier],
+        (supErr, supplierRow) => {
+          const supplierAddress = !supErr && supplierRow ? String(supplierRow.address || '').trim() : '';
       
       // Calculate totals
       let totalBal = 0;
@@ -1631,6 +1637,7 @@ router.get('/print-nota', (req, res) => {
       const renderNotaHTML = (notaOrder) => {
         const html = buildNotaPembelianHtml({
           supplier_name: supplier,
+          supplier_address: supplierAddress,
           date,
           notaOrder,
           items: items.map((item) => ({
@@ -1702,6 +1709,8 @@ router.get('/print-nota', (req, res) => {
               renderNotaHTML(finalOrder);
             }
           );
+        }
+      );
         }
       );
     }
