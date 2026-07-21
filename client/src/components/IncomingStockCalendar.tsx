@@ -303,6 +303,16 @@ const IncomingStockCalendar: React.FC = () => {
     }
   };
 
+  const findSupplierMaster = (supplierName: string) =>
+    supplierMasterList.find(
+      (s) =>
+        String(s.supplier_name || '').trim().toLowerCase() ===
+        String(supplierName || '').trim().toLowerCase(),
+    );
+
+  const getSupplierAddress = (supplierName: string) =>
+    String(findSupplierMaster(supplierName)?.address || '').trim();
+
   const fetchProductTypes = async () => {
     try {
       const response = await axios.get('/api/purchasing/product-types');
@@ -547,7 +557,8 @@ const IncomingStockCalendar: React.FC = () => {
       const response = await axios.get('/api/purchasing/print-nota', {
         params: {
           date: selectedDate,
-          supplier: supplier.supplier_name
+          supplier: supplier.supplier_name,
+          supplier_address: getSupplierAddress(supplier.supplier_name),
         },
         responseType: 'text'
       });
@@ -808,8 +819,7 @@ const IncomingStockCalendar: React.FC = () => {
 
     return {
       supplier_name: formData.supplier_name,
-      supplier_address:
-        supplierMasterList.find((s) => s.supplier_name === formData.supplier_name)?.address || '',
+      supplier_address: getSupplierAddress(formData.supplier_name),
       date: formData.arrival_date,
       notaOrder,
       items: formData.items.map((item, index) => ({

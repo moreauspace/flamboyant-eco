@@ -9,6 +9,7 @@ const { buildNotaPembelianHtml, buildOngkosLines } = require('../utils/notaPembe
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
+const { extractSupplierCodeFromItemCode, lookupSupplierAddress } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const {
   ensureProductTypesTable,
@@ -1592,11 +1593,11 @@ router.get('/print-nota', (req, res) => {
         return res.status(404).json({ error: 'Data tidak ditemukan' });
       }
 
-      db.get(
-        `SELECT address FROM suppliers WHERE supplier_name = ? LIMIT 1`,
-        [supplier],
-        (supErr, supplierRow) => {
-          const supplierAddress = !supErr && supplierRow ? String(supplierRow.address || '').trim() : '';
+      const codeHint = extractSupplierCodeFromItemCode(rows[0].code);
+      const addressOverride = String(req.query.supplier_address || req.query.address || '').trim();
+
+      lookupSupplierAddress(supplier, codeHint, (lookupErr, lookedUpAddress) => {
+        const supplierAddress = lookedUpAddress || addressOverride;
       
       // Calculate totals
       let totalBal = 0;
@@ -1711,8 +1712,7 @@ router.get('/print-nota', (req, res) => {
           );
         }
       );
-        }
-      );
+      });
     }
   );
 });
