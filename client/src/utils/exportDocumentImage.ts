@@ -64,8 +64,18 @@ export async function printHtmlDocument(html: string): Promise<void> {
   iframeWindow.print();
 }
 
-/** Render HTML document and download as PNG image */
-export async function exportHtmlAsImage(html: string, filename: string): Promise<void> {
+export type ExportHtmlAsImageOptions = {
+  /** When false, only open PNG preview — no automatic file download */
+  download?: boolean;
+};
+
+/** Render HTML document as PNG; optionally download and/or preview */
+export async function exportHtmlAsImage(
+  html: string,
+  filename: string,
+  options: ExportHtmlAsImageOptions = {},
+): Promise<void> {
+  const { download = true } = options;
   const safeName = sanitizeFilename(filename);
 
   const iframe = document.createElement('iframe');
@@ -106,21 +116,28 @@ export async function exportHtmlAsImage(html: string, filename: string): Promise
 
   const dataUrl = canvas.toDataURL('image/png');
 
-  const link = document.createElement('a');
-  link.href = dataUrl;
-  link.download = `${safeName}.png`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  if (download) {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `${safeName}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
 
   const previewWindow = window.open('', '_blank');
   if (previewWindow) {
     previewWindow.document.write(
       `<!DOCTYPE html><html><head><title>${safeName}</title></head>` +
-        `<body style="margin:0;background:#f0f0f0;display:flex;justify-content:center;padding:16px;">` +
+        `<body style="margin:0;background:#f0f0f0;display:flex;flex-direction:column;align-items:center;padding:16px;gap:12px;font-family:sans-serif;">` +
+        (download
+          ? ''
+          : `<p style="margin:0;color:#555;font-size:14px;">Klik kanan gambar lalu &quot;Simpan gambar sebagai…&quot; jika perlu menyimpan PNG.</p>`) +
         `<img src="${dataUrl}" alt="${safeName}" style="max-width:100%;height:auto;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,0.15);" />` +
         `</body></html>`
     );
     previewWindow.document.close();
+  } else if (!download) {
+    throw new Error('Popup diblokir. Izinkan popup untuk melihat nota PNG.');
   }
 }

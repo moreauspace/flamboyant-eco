@@ -7,7 +7,7 @@ import {
   getInitialCalendarDate,
   getJakartaToday,
 } from '../utils/dateUtils';
-import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
+import { exportHtmlAsImage } from '../utils/exportDocumentImage';
 import { buildNotaPembelianHtml, buildOngkosLines } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
@@ -552,10 +552,11 @@ const IncomingStockCalendar: React.FC = () => {
         responseType: 'text'
       });
 
-      await printHtmlDocument(response.data);
+      const filename = `nota-pembelian-${selectedDate || 'tanggal'}-${supplier.supplier_name}`;
+      await exportHtmlAsImage(response.data, filename, { download: false });
     } catch (error: any) {
-      console.error('Error printing nota:', error);
-      alert(error.response?.data?.error || 'Error mencetak nota pembelian');
+      console.error('Error exporting nota:', error);
+      alert(error.response?.data?.error || 'Error menampilkan nota sebagai gambar');
     }
   };
 
@@ -963,12 +964,20 @@ const IncomingStockCalendar: React.FC = () => {
       const notaOrder = orderResponse.data.nextOrder || 1;
       const printData = buildNotaPrintData(notaOrder);
 
-      await printHtmlDocument(buildNotaPembelianHtml(printData));
+      await exportHtmlAsImage(
+        buildNotaPembelianHtml(printData),
+        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`,
+        { download: false },
+      );
     } catch (error: any) {
       console.error('Error getting nota order:', error);
       const printData = buildNotaPrintData(1);
 
-      await printHtmlDocument(buildNotaPembelianHtml(printData));
+      await exportHtmlAsImage(
+        buildNotaPembelianHtml(printData),
+        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`,
+        { download: false },
+      );
     }
   };
 
@@ -1073,7 +1082,7 @@ const IncomingStockCalendar: React.FC = () => {
                       e.stopPropagation();
                       handlePrintNota(supplier);
                     }}
-                    title="Unduh Nota (PNG)"
+                    title="Lihat Nota (PNG)"
                   >
                     🖨️
                   </button>
@@ -1828,7 +1837,7 @@ const IncomingStockCalendar: React.FC = () => {
 
           <div className="form-actions">
             <button type="button" className="btn-print-form" onClick={handlePrintNewNota}>
-              🖼️ Unduh PNG
+              🖼️ Lihat PNG
             </button>
             <button type="submit" className="btn-save-form">
               💾 {isEditing ? 'Update' : 'Simpan'}
