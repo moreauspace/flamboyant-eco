@@ -465,31 +465,21 @@ const IncomingStockCalendar: React.FC = () => {
       (supplier) => supplier.supplier_name === supplierName
     );
 
-    let dpAwal = formData.dp_awal;
-    let sisaDp = formData.sisa_dp;
-    if (!editingStockContext) {
-      if (supplierName) {
-        try {
-          const response = await axios.get(
-            `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
-          );
-          const latestDpAmount = Number(response.data.latest_dp_amount) || 0;
-          const remainingDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
-          if (latestDpAmount > 0) {
-            dpAwal = formatIntegerRupiahInput(String(Math.round(latestDpAmount)));
-            sisaDp = formatIntegerRupiahInput(String(Math.round(remainingDp)));
-          } else {
-            dpAwal = '';
-            sisaDp = '';
-          }
-        } catch (error) {
-          console.error('Error fetching supplier DP total:', error);
-          dpAwal = '';
-          sisaDp = '';
+    let dpAwal = '';
+    let sisaDp = '';
+    if (supplierName) {
+      try {
+        const response = await axios.get(
+          `/api/purchasing/supplier-dp/total/${encodeURIComponent(supplierName)}`
+        );
+        const latestDpAmount = Number(response.data.latest_dp_amount) || 0;
+        const remainingDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
+        if (latestDpAmount > 0) {
+          dpAwal = formatIntegerRupiahInput(String(Math.round(latestDpAmount)));
+          sisaDp = formatIntegerRupiahInput(String(Math.round(remainingDp)));
         }
-      } else {
-        dpAwal = '';
-        sisaDp = '';
+      } catch (error) {
+        console.error('Error fetching supplier DP total:', error);
       }
     }
 

@@ -61,9 +61,9 @@ const buildNotaPembelianHtml = (data) => {
       <tr>
         <td class="col-no">${index + 1}</td>
         <td class="col-name">${item.goods_name}</td>
-        <td class="col-num">${item.bal || ''}</td>
-        <td class="col-num">${formatQty(item.kg)}</td>
-        <td class="col-num">${item.potongan ? `${item.potongan}%` : ''}</td>
+        <td class="col-bal">${item.bal || ''}</td>
+        <td class="col-kg">${formatQty(item.kg)}</td>
+        <td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
       </tr>`
@@ -76,9 +76,9 @@ const buildNotaPembelianHtml = (data) => {
       <tr class="ongkos-row">
         <td class="col-no"></td>
         <td class="col-name">${line.label}</td>
-        <td class="col-num"></td>
-        <td class="col-num"></td>
-        <td class="col-num"></td>
+        <td class="col-bal"></td>
+        <td class="col-kg"></td>
+        <td class="col-pot"></td>
         <td class="col-money">${line.harga != null && line.harga > 0 ? line.harga.toLocaleString('id-ID') : ''}</td>
         <td class="col-money">-${formatRupiah(line.total)}</td>
       </tr>`
@@ -94,9 +94,9 @@ const buildNotaPembelianHtml = (data) => {
       <tr class="filler-row">
         <td class="col-no"></td>
         <td class="col-name"></td>
-        <td class="col-num"></td>
-        <td class="col-num"></td>
-        <td class="col-num"></td>
+        <td class="col-bal"></td>
+        <td class="col-kg"></td>
+        <td class="col-pot"></td>
         <td class="col-money"></td>
         <td class="col-money"></td>
       </tr>`
@@ -159,16 +159,29 @@ const buildNotaPembelianHtml = (data) => {
       padding: 4px 6px;
       vertical-align: middle;
     }
+    table.nota-table .col-no,
+    table.nota-table .col-bal,
+    table.nota-table .col-kg,
+    table.nota-table .col-pot {
+      padding: 4px 2px;
+    }
     table.nota-table thead th {
       background: #c6e0b4;
       color: #000;
       font-weight: 700;
       text-align: center;
     }
-    .col-no { width: 5%; text-align: center; }
-    .col-name { width: 34%; text-align: left; }
-    .col-num { width: 8%; text-align: center; }
-    .col-money { width: 18%; text-align: right; white-space: nowrap; }
+    col.c-no { width: 3%; }
+    col.c-name { width: 40%; }
+    col.c-bal { width: 4%; }
+    col.c-kg { width: 7%; }
+    col.c-pot { width: 4%; }
+    col.c-harga { width: 19%; }
+    col.c-jumlah { width: 23%; }
+    .col-no { text-align: center; }
+    .col-name { text-align: left; }
+    .col-bal, .col-kg, .col-pot { text-align: center; font-size: 12px; }
+    .col-money { text-align: right; white-space: nowrap; }
     .summary-row td {
       font-weight: 700;
       background: #fff;
@@ -239,18 +252,27 @@ const buildNotaPembelianHtml = (data) => {
   </div>
   <div class="date-line">${formattedDate}</div>
   <table class="nota-table">
+    <colgroup>
+      <col class="c-no" />
+      <col class="c-name" />
+      <col class="c-bal" />
+      <col class="c-kg" />
+      <col class="c-pot" />
+      <col class="c-harga" />
+      <col class="c-jumlah" />
+    </colgroup>
     <thead>
       <tr>
-        <th rowspan="2">NO</th>
-        <th rowspan="2">Nama Barang</th>
+        <th rowspan="2" class="col-no">NO</th>
+        <th rowspan="2" class="col-name">Nama Barang</th>
         <th colspan="2">Volume</th>
-        <th rowspan="2">Pot %</th>
-        <th rowspan="2">Harga</th>
-        <th rowspan="2">Jumlah</th>
+        <th rowspan="2" class="col-pot">Pot %</th>
+        <th rowspan="2" class="col-money">Harga</th>
+        <th rowspan="2" class="col-money">Jumlah</th>
       </tr>
       <tr>
-        <th>Bal</th>
-        <th>Kg</th>
+        <th class="col-bal">Bal</th>
+        <th class="col-kg">Kg</th>
       </tr>
     </thead>
     <tbody>
@@ -259,9 +281,9 @@ const buildNotaPembelianHtml = (data) => {
       ${fillerRowsHtml}
       <tr class="summary-row">
         <td colspan="2">Jumlah</td>
-        <td class="col-num">${data.total_bal}</td>
-        <td class="col-num">${formatQty(data.total_kg)}</td>
-        <td></td>
+        <td class="col-bal">${data.total_bal}</td>
+        <td class="col-kg">${formatQty(data.total_kg)}</td>
+        <td class="col-pot"></td>
         <td></td>
         <td class="col-money">${formatRupiah(netJumlah)}</td>
       </tr>
