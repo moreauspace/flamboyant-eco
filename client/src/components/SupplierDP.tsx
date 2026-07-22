@@ -7,6 +7,7 @@ interface SupplierMaster {
   id: number;
   supplier_name: string;
   supplier_code?: string | null;
+  address?: string | null;
 }
 
 interface SupplierDPRecord {
@@ -28,6 +29,16 @@ interface SupplierDPSummary {
   keterangan: string;
   payment_count: number;
 }
+
+const formatSupplierLabel = (
+  supplier: { supplier_name?: string; name?: string; address?: string | null } | null | undefined,
+): string => {
+  if (!supplier) return 'Supplier';
+  const name = String(supplier.supplier_name || supplier.name || '').trim();
+  const address = String(supplier.address || '').trim();
+  if (name && address) return `${name} ${address}`;
+  return name || address || 'Supplier';
+};
 
 const getDpKeterangan = (record: SupplierDPRecord) => {
   if (record.status === 'lunas') {
@@ -86,6 +97,11 @@ const SupplierDP: React.FC = () => {
   useEffect(() => {
     fetchData();
   }, []);
+
+  const getSupplierDisplayName = (supplierName: string) => {
+    const master = supplierMasterList.find((s) => s.supplier_name === supplierName);
+    return formatSupplierLabel(master || { supplier_name: supplierName });
+  };
 
   const resetForm = () => {
     setFormData(initialForm);
@@ -161,7 +177,7 @@ const SupplierDP: React.FC = () => {
                 <option value="">Pilih Supplier</option>
                 {supplierMasterList.map((supplier) => (
                   <option key={supplier.id} value={supplier.supplier_name}>
-                    {supplier.supplier_name}
+                    {formatSupplierLabel(supplier)}
                   </option>
                 ))}
               </select>
@@ -228,7 +244,7 @@ const SupplierDP: React.FC = () => {
               {summary.map((item, index) => (
                 <tr key={item.supplier_name}>
                   <td>{index + 1}</td>
-                  <td>{item.supplier_name}</td>
+                  <td>{getSupplierDisplayName(item.supplier_name)}</td>
                   <td>Rp {item.total_credited.toLocaleString('id-ID')}</td>
                   <td>Rp {item.total_used.toLocaleString('id-ID')}</td>
                   <td className="amount-cell">Rp {item.remaining.toLocaleString('id-ID')}</td>
@@ -267,7 +283,7 @@ const SupplierDP: React.FC = () => {
                   records.map((record, index) => (
                     <tr key={record.id}>
                       <td>{index + 1}</td>
-                      <td>{record.supplier_name}</td>
+                      <td>{getSupplierDisplayName(record.supplier_name)}</td>
                       <td className="amount-cell">Rp {record.amount.toLocaleString('id-ID')}</td>
                       <td>{formatDateDisplayId(record.payment_date)}</td>
                       <td className={record.status === 'lunas' ? 'status-lunas' : ''}>
