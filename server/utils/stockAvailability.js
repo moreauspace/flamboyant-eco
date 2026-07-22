@@ -4,13 +4,16 @@ const { toNumber } = require('./numberFormat');
 const normalizeName = (value) => String(value || '').trim().toUpperCase();
 const normalizeCode = (value) => String(value || '').trim().toUpperCase();
 
+/** Strip trailing -DD day suffix so AGUS-22 matches AGUS / AGUS-15. */
+const baseCode = (value) => normalizeCode(value).replace(/-\d{1,2}$/, '');
+
 const parseSupplierCodes = (value) =>
   String(value || '')
     .split(',')
     .map((part) => normalizeCode(part))
     .filter(Boolean);
 
-const productCodeKey = (productName, code) => `${normalizeName(productName)}|${normalizeCode(code)}`;
+const productCodeKey = (productName, code) => `${normalizeName(productName)}|${baseCode(code)}`;
 
 const isRegularIncomingLot = (row) => {
   const returnType = String(row.return_type || '').trim().toLowerCase();
@@ -18,7 +21,17 @@ const isRegularIncomingLot = (row) => {
   return !isReturn && returnType !== 'supplier' && returnType !== 'factory';
 };
 
-/** Aggregate outgoing sales per product+code (multi-code rows split equally). */
+const codesMatch = (a, b) => {
+  const left = normalizeCode(a);
+  const right = normalizeCode(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const leftBase = baseCode(left);
+  const rightBase = baseCode(right);
+  return leftBase === rightBase || left.startsWith(`${rightBase}-`) || right.startsWith(`${leftBase}-`);
+};
+
+/** Aggregate outgoing sales per product+baseCode (multi-code rows split equally). */
 const buildSoldByProductCode = (outgoingRows) => {
   const soldMap = new Map();
 
@@ -50,6 +63,19 @@ const buildSoldByProductCode = (outgoingRows) => {
     });
   });
 
+  return soldMap;
+};
+
+const buildSoldByProduct = (outgoingRows) => {
+  const soldMap = new Map();
+  (outgoingRows || []).forEach((row) => {
+    const product = normalizeName(row.product_name);
+    if (!product) return;
+    const prev = soldMap.get(product) || { weight: 0, karung: 0 };
+    prev.weight += toNumber(row.weight);
+    prev.karung += toNumber(row.quantity);
+    soldMap.set(product, prev);
+  });
   return soldMap;
 };
 
@@ -101,6 +127,44 @@ const groupIncomingLotsByProductCode = (incomingRows) => {
   return groups;
 };
 
+const groupIncomingLotsByProduct = (incomingRows) => {
+  const groups = new Map();
+  (incomingRows || []).filter(isRegularIncomingLot).forEach((row) => {
+    const key = normalizeName(row.goods_name);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  });
+  groups.forEach((lots) => {
+    lots.sort((a, b) => {
+      const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return (toNumber(a.id) || 0) - (toNumber(b.id) || 0);
+    });
+  });
+  return groups;
+};
+
+const soldForLotCode = (soldMap, productName, code) => {
+  const exact = soldMap.get(productCodeKey(productName, code));
+  if (exact) return exact;
+  // Fallback: scan keys for loose code match under same product
+  const product = normalizeName(productName);
+  const prefix = `${product}|`;
+  let weight = 0;
+  let karung = 0;
+  let matched = false;
+  soldMap.forEach((value, key) => {
+    if (!key.startsWith(prefix)) return;
+    const soldCode = key.slice(prefix.length);
+    if (codesMatch(soldCode, code) || (!soldCode && !code)) {
+      weight += value.weight;
+      karung += value.karung;
+      matched = true;
+    }
+  });
+  return matched ? { weight, karung } : { weight: 0, karung: 0 };
+};
+
 /** Attach remaining_* fields to incoming lots based on outgoing sales. */
 const withRemainingStock = (incomingRows, outgoingRows) => {
   const soldMap = buildSoldByProductCode(outgoingRows);
@@ -108,15 +172,63 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   const result = [];
 
   groups.forEach((lots, key) => {
-    const sold = soldMap.get(key) || { weight: 0, karung: 0 };
+    const [, codePart] = key.split('|');
+    const productName = lots[0]?.goods_name || '';
+    const sold = soldForLotCode(soldMap, productName, codePart);
+    // Also include uncoded product sales proportionally later via product remaining in fetch
     const withRemaining = applySoldFifoToLots(lots, sold.weight, sold.karung);
     result.push(...withRemaining);
   });
 
-  // Keep non-regular rows unchanged (returns etc.) if caller passed a mixed list
+  // Uncoded sales: subtract remaining FIFO across all product lots that still have remainder
+  const soldByProduct = buildSoldByProduct(outgoingRows);
+  const codedSoldByProduct = new Map();
+  soldMap.forEach((value, key) => {
+    const product = key.split('|')[0];
+    const prev = codedSoldByProduct.get(product) || { weight: 0, karung: 0 };
+    prev.weight += value.weight;
+    prev.karung += value.karung;
+    codedSoldByProduct.set(product, prev);
+  });
+
+  const byProduct = new Map();
+  result.filter((lot) => isRegularIncomingLot(lot)).forEach((lot) => {
+    const product = normalizeName(lot.goods_name);
+    if (!byProduct.has(product)) byProduct.set(product, []);
+    byProduct.get(product).push(lot);
+  });
+
+  const adjusted = [];
+  byProduct.forEach((lots, product) => {
+    const totalSold = soldByProduct.get(product) || { weight: 0, karung: 0 };
+    const codedSold = codedSoldByProduct.get(product) || { weight: 0, karung: 0 };
+    const uncodedWeight = Math.max(0, totalSold.weight - codedSold.weight);
+    const uncodedKarung = Math.max(0, totalSold.karung - codedSold.karung);
+    if (uncodedWeight < 0.0001 && uncodedKarung < 0.0001) {
+      adjusted.push(...lots);
+      return;
+    }
+    // Apply uncoded sold against remaining capacity FIFO
+    let remW = uncodedWeight;
+    let remK = uncodedKarung;
+    lots.forEach((lot) => {
+      const cutW = Math.min(toNumber(lot.remaining_weight), remW);
+      remW -= cutW;
+      const cutK = toNumber(lot.remaining_karung) > 0
+        ? Math.min(toNumber(lot.remaining_karung), Math.round(remK))
+        : 0;
+      remK -= cutK;
+      adjusted.push({
+        ...lot,
+        remaining_weight: Math.max(0, Math.round((toNumber(lot.remaining_weight) - cutW) * 1000) / 1000),
+        remaining_karung: Math.max(0, toNumber(lot.remaining_karung) - cutK)
+      });
+    });
+  });
+
   (incomingRows || []).forEach((row) => {
     if (!isRegularIncomingLot(row)) {
-      result.push({
+      adjusted.push({
         ...row,
         original_weight: toNumber(row.weight),
         original_jumlah_karung: toNumber(row.jumlah_karung),
@@ -126,7 +238,7 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
     }
   });
 
-  return result;
+  return adjusted;
 };
 
 const loadIncomingAndOutgoing = (callback) => {
@@ -152,78 +264,106 @@ const loadIncomingAndOutgoing = (callback) => {
   );
 };
 
+const pushLotUpdate = (updates, lot, weight, jumlahKarung) => {
+  updates.push({
+    id: lot.id,
+    weight: Math.round(Math.max(0, weight) * 1000) / 1000,
+    jumlah_karung: Math.max(0, Math.round(jumlahKarung)),
+    price_per_kg: toNumber(lot.price_per_kg)
+  });
+};
+
 /**
- * Restore incoming_stock.weight/jumlah_karung that were reduced by old potong-stok logic.
- * original ≈ current_remaining + sold_for_that_code (equal-split across lots in the group when fully zeroed).
+ * Restore incoming weights reduced by legacy potong-stok.
+ * Product-level: original ≈ current_remaining + sold (only when clearly damaged).
  */
 const restoreIncomingWeightsFromOutgoing = (callback) => {
   loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
     if (err) return callback(err);
 
-    const soldMap = buildSoldByProductCode(outgoingRows);
-    const groups = groupIncomingLotsByProductCode(incomingRows);
+    const soldByProduct = buildSoldByProduct(outgoingRows);
+    const groups = groupIncomingLotsByProduct(incomingRows);
     const updates = [];
+    const touchedProducts = [];
 
-    groups.forEach((lots, key) => {
-      const sold = soldMap.get(key) || { weight: 0, karung: 0 };
+    groups.forEach((lots, product) => {
+      const sold = soldByProduct.get(product) || { weight: 0, karung: 0 };
       if (sold.weight < 0.0001 && sold.karung < 0.0001) return;
 
       const currentWeight = lots.reduce((sum, lot) => sum + toNumber(lot.weight), 0);
       const currentKarung = lots.reduce((sum, lot) => sum + toNumber(lot.jumlah_karung), 0);
+      const zeroLots = lots.filter((lot) => toNumber(lot.weight) <= 0.0001);
+      const nonzeroLots = lots.filter((lot) => toNumber(lot.weight) > 0.0001);
+
+      // Only repair damaged data: zeroed lots after sales, or masuk < keluar (rekap minus)
+      const needsRestore = zeroLots.length > 0 || currentWeight + 0.0001 < sold.weight;
+      if (!needsRestore) return;
+
       const targetWeight = currentWeight + sold.weight;
       const targetKarung = currentKarung + sold.karung;
-
-      if (Math.abs(targetWeight - currentWeight) < 0.0001 && Math.abs(targetKarung - currentKarung) < 0.0001) {
-        return;
-      }
+      touchedProducts.push(product);
 
       if (lots.length === 1) {
-        const lot = lots[0];
-        updates.push({
-          id: lot.id,
-          weight: targetWeight,
-          jumlah_karung: Math.max(0, Math.round(targetKarung)),
-          price_per_kg: toNumber(lot.price_per_kg)
+        pushLotUpdate(updates, lots[0], targetWeight, targetKarung);
+        return;
+      }
+
+      if (zeroLots.length > 0) {
+        // Keep remaining lots as-is; put reconstructed sold mass onto zeroed lots (FIFO victims)
+        const nonzeroWeight = nonzeroLots.reduce((sum, lot) => sum + toNumber(lot.weight), 0);
+        const nonzeroKarung = nonzeroLots.reduce((sum, lot) => sum + toNumber(lot.jumlah_karung), 0);
+        const restoreWeight = Math.max(0, targetWeight - nonzeroWeight);
+        const restoreKarung = Math.max(0, targetKarung - nonzeroKarung);
+
+        nonzeroLots.forEach((lot) => {
+          pushLotUpdate(updates, lot, toNumber(lot.weight), toNumber(lot.jumlah_karung));
+        });
+
+        const weightEach = restoreWeight / zeroLots.length;
+        const karungBase = Math.floor(restoreKarung / zeroLots.length);
+        let karungRemainder = Math.round(restoreKarung) - karungBase * zeroLots.length;
+        zeroLots.forEach((lot) => {
+          const extra = karungRemainder > 0 ? 1 : 0;
+          if (karungRemainder > 0) karungRemainder -= 1;
+          pushLotUpdate(updates, lot, weightEach, karungBase + extra);
         });
         return;
       }
 
-      if (currentWeight > 0.0001) {
-        lots.forEach((lot) => {
-          const share = toNumber(lot.weight) / currentWeight;
-          const newWeight = toNumber(lot.weight) + sold.weight * share;
-          const karungShare = currentKarung > 0
-            ? toNumber(lot.jumlah_karung) / currentKarung
-            : 1 / lots.length;
-          const newKarung = toNumber(lot.jumlah_karung) + sold.karung * karungShare;
-          updates.push({
-            id: lot.id,
-            weight: Math.round(newWeight * 1000) / 1000,
-            jumlah_karung: Math.max(0, Math.round(newKarung)),
-            price_per_kg: toNumber(lot.price_per_kg)
-          });
-        });
-        return;
-      }
-
-      // Fully zeroed multi-lot group: equal split of reconstructed original
-      const weightEach = targetWeight / lots.length;
-      const karungBase = Math.floor(targetKarung / lots.length);
-      let karungRemainder = Math.round(targetKarung) - karungBase * lots.length;
+      // All lots still > 0 but masuk < keluar: add sold back proportionally
       lots.forEach((lot) => {
-        const extraKarung = karungRemainder > 0 ? 1 : 0;
-        if (karungRemainder > 0) karungRemainder -= 1;
-        updates.push({
-          id: lot.id,
-          weight: Math.round(weightEach * 1000) / 1000,
-          jumlah_karung: Math.max(0, karungBase + extraKarung),
-          price_per_kg: toNumber(lot.price_per_kg)
-        });
+        const share = currentWeight > 0 ? toNumber(lot.weight) / currentWeight : 1 / lots.length;
+        const karungShare = currentKarung > 0
+          ? toNumber(lot.jumlah_karung) / currentKarung
+          : 1 / lots.length;
+        pushLotUpdate(
+          updates,
+          lot,
+          toNumber(lot.weight) + sold.weight * share,
+          toNumber(lot.jumlah_karung) + sold.karung * karungShare
+        );
       });
     });
 
-    if (updates.length === 0) {
-      return callback(null, { updated: 0, message: 'Tidak ada lot yang perlu dipulihkan' });
+    // Deduplicate by id (keep last)
+    const byId = new Map();
+    updates.forEach((item) => byId.set(item.id, item));
+    const uniqueUpdates = Array.from(byId.values())
+      .filter((item) => {
+        const original = (incomingRows || []).find((row) => row.id === item.id);
+        if (!original) return true;
+        return (
+          Math.abs(toNumber(original.weight) - item.weight) > 0.0001 ||
+          Math.round(toNumber(original.jumlah_karung)) !== item.jumlah_karung
+        );
+      });
+
+    if (uniqueUpdates.length === 0) {
+      return callback(null, {
+        updated: 0,
+        products: touchedProducts,
+        message: 'Tidak ada lot yang perlu dipulihkan'
+      });
     }
 
     let index = 0;
@@ -231,13 +371,14 @@ const restoreIncomingWeightsFromOutgoing = (callback) => {
     let errors = 0;
 
     const next = () => {
-      if (index >= updates.length) {
+      if (index >= uniqueUpdates.length) {
         return callback(errors > 0 ? new Error(`${errors} error saat restore`) : null, {
           updated,
-          attempted: updates.length
+          attempted: uniqueUpdates.length,
+          products: touchedProducts
         });
       }
-      const item = updates[index++];
+      const item = uniqueUpdates[index++];
       const totalPrice = item.weight * item.price_per_kg;
       db.run(
         `UPDATE incoming_stock
@@ -291,11 +432,11 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
             .filter((lot) => isRegularIncomingLot(lot));
 
           if (normalizedCodes.length > 0) {
-            const codeSet = new Set(normalizedCodes);
-            lots = lots.filter((lot) => codeSet.has(normalizeCode(lot.code)));
+            lots = lots.filter((lot) =>
+              normalizedCodes.some((code) => codesMatch(lot.code, code))
+            );
           }
 
-          // Expose remaining as weight/jumlah_karung for allocateStockCuts compatibility
           const forCut = lots
             .map((lot) => ({
               ...lot,
@@ -314,10 +455,13 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
 module.exports = {
   normalizeCode,
   normalizeName,
+  baseCode,
+  codesMatch,
   parseSupplierCodes,
   productCodeKey,
   isRegularIncomingLot,
   buildSoldByProductCode,
+  buildSoldByProduct,
   applySoldFifoToLots,
   withRemainingStock,
   restoreIncomingWeightsFromOutgoing,

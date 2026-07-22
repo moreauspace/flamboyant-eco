@@ -10,7 +10,7 @@ const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
 const { restoreIncomingWeightsFromOutgoing } = require('../utils/stockAvailability');
-const { runIncomingWeightRestoreMigration } = require('../utils/incomingWeightRestoreMigration');
+const { runIncomingWeightRestoreMigration, clearMigration, MIGRATION_ID } = require('../utils/incomingWeightRestoreMigration');
 const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const {
@@ -1455,9 +1455,15 @@ router.post('/restore-incoming-weights', (req, res) => {
             restore: result
           });
         }
-        res.json({
-          message: 'Berat stok masuk dipulihkan dan stock dihitung ulang',
-          restore: result
+        // Mark v2 done after a successful forced run so startup won't repeat incorrectly
+        clearMigration(MIGRATION_ID, () => {
+          const { markMigration } = require('../utils/incomingWeightRestoreMigration');
+          markMigration(MIGRATION_ID, () => {
+            res.json({
+              message: 'Berat stok masuk dipulihkan dan stock dihitung ulang',
+              restore: result
+            });
+          });
         });
       });
     });
@@ -1476,12 +1482,12 @@ router.post('/restore-incoming-weights', (req, res) => {
       }
       if (migResult?.skipped) {
         return res.json({
-          message: 'Migrasi sudah pernah dijalankan. Kirim { "force": true } untuk menjalankan lagi.',
+          message: 'Migrasi v2 sudah pernah dijalankan. Kirim { "force": true } untuk menjalankan lagi.',
           restore: migResult
         });
       }
       res.json({
-        message: 'Migrasi restore berat stok masuk selesai',
+        message: 'Migrasi restore berat stok masuk v2 selesai',
         restore: migResult
       });
     }
