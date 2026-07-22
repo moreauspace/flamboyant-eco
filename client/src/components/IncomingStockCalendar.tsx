@@ -238,6 +238,7 @@ const IncomingStockCalendar: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState('');
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
+  const [factoryReturnTypes, setFactoryReturnTypes] = useState<ProductType[]>([]);
   const dpAutoLoadRef = useRef<string>('');
   const nextRowKeyRef = useRef(1);
   const isSavingRef = useRef(false);
@@ -318,6 +319,7 @@ const IncomingStockCalendar: React.FC = () => {
     fetchDatesWithData();
     fetchSupplierMasterList();
     fetchProductTypes();
+    fetchFactoryReturnTypes();
   }, []);
 
   useEffect(() => {
@@ -505,6 +507,16 @@ const IncomingStockCalendar: React.FC = () => {
     } catch (error) {
       console.error('Error fetching product types:', error);
       setProductTypes([]);
+    }
+  };
+
+  const fetchFactoryReturnTypes = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/factory-return-types');
+      setFactoryReturnTypes(response.data.data || []);
+    } catch (error) {
+      console.error('Error fetching factory return types:', error);
+      setFactoryReturnTypes([]);
     }
   };
 
@@ -1481,13 +1493,22 @@ const IncomingStockCalendar: React.FC = () => {
                   value={editFormData.goods_name}
                   onChange={(e) => setEditFormData({ ...editFormData, goods_name: e.target.value })}
                 >
-                  {editFormData.goods_name &&
-                    !productTypes.some((productType) => productType.name === editFormData.goods_name) && (
-                      <option value={editFormData.goods_name}>{editFormData.goods_name}</option>
-                    )}
-                  {productTypes.map((productType) => (
-                    <option key={productType.id} value={productType.name}>{productType.name}</option>
-                  ))}
+                  {(() => {
+                    const nameOptions = isFactoryReturnItem(editingItem)
+                      ? factoryReturnTypes
+                      : productTypes;
+                    return (
+                      <>
+                        {editFormData.goods_name &&
+                          !nameOptions.some((option) => option.name === editFormData.goods_name) && (
+                            <option value={editFormData.goods_name}>{editFormData.goods_name}</option>
+                          )}
+                        {nameOptions.map((option) => (
+                          <option key={option.id} value={option.name}>{option.name}</option>
+                        ))}
+                      </>
+                    );
+                  })()}
                 </select>
               </div>
               <div className="form-group">
@@ -2261,11 +2282,11 @@ const IncomingStockCalendar: React.FC = () => {
                             >
                               <option value="">Pilih Barang</option>
                               {item.goods_name &&
-                                !productTypes.some((productType) => productType.name === item.goods_name) && (
+                                !factoryReturnTypes.some((returnType) => returnType.name === item.goods_name) && (
                                   <option value={item.goods_name}>{item.goods_name}</option>
                                 )}
-                              {productTypes.map((productType) => (
-                                <option key={productType.id} value={productType.name}>{productType.name}</option>
+                              {factoryReturnTypes.map((returnType) => (
+                                <option key={returnType.id} value={returnType.name}>{returnType.name}</option>
                               ))}
                             </select>
                           </td>

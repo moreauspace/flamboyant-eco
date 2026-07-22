@@ -9,6 +9,8 @@ const { buildNotaPembelianHtml, buildOngkosLines, formatSupplierReturnNotaName }
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
+const { restoreIncomingWeightsFromOutgoing } = require('../utils/stockAvailability');
+const { runIncomingWeightRestoreMigration } = require('../utils/incomingWeightRestoreMigration');
 const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const {
@@ -16,6 +18,10 @@ const {
   listProductTypes,
   isDuplicateError
 } = require('../utils/productTypes');
+const {
+  ensureFactoryReturnTypesTable,
+  listFactoryReturnTypes
+} = require('../utils/factoryReturnTypes');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -339,6 +345,116 @@ router.delete('/product-types/:id', (req, res) => {
         return res.status(404).json({ error: 'Jenis barang tidak ditemukan' });
       }
       res.json({ message: 'Jenis barang berhasil dihapus' });
+    });
+  });
+});
+
+// =========================
+// Daftar Retur Pabrik (master)
+// =========================
+
+router.get('/factory-return-types', (req, res) => {
+  listFactoryReturnTypes((err, rows) => {
+    if (err) {
+      console.error('Error fetching factory return types:', err);
+      return res.status(500).json({ error: 'Error mengambil daftar retur pabrik' });
+    }
+    res.json({ data: rows || [] });
+  });
+});
+
+router.post('/factory-return-types', (req, res) => {
+  const name = String(req.body.name || '').trim().toUpperCase();
+  if (!name) {
+    return res.status(400).json({ error: 'Nama barang retur pabrik wajib diisi' });
+  }
+
+  ensureFactoryReturnTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data retur pabrik' });
+    }
+    db.get(
+      'SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM factory_return_types',
+      [],
+      (orderErr, row) => {
+        if (orderErr) {
+          return res.status(500).json({ error: 'Error menentukan urutan retur pabrik' });
+        }
+        db.run(
+          'INSERT INTO factory_return_types (name, sort_order, created_by) VALUES (?, ?, ?)',
+          [name, toNumber(row?.max_order) + 1, req.user.id],
+          function(err) {
+            if (err) {
+              if (isDuplicateError(err)) {
+                return res.status(400).json({ error: 'Barang retur pabrik sudah ada' });
+              }
+              console.error('Error adding factory return type:', err);
+              return res.status(500).json({ error: 'Error menambah barang retur pabrik' });
+            }
+            res.status(201).json({
+              message: 'Barang retur pabrik berhasil ditambahkan',
+              id: this.lastID
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.put('/factory-return-types/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const name = String(req.body.name || '').trim().toUpperCase();
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID barang retur pabrik tidak valid' });
+  }
+  if (!name) {
+    return res.status(400).json({ error: 'Nama barang retur pabrik wajib diisi' });
+  }
+
+  ensureFactoryReturnTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data retur pabrik' });
+    }
+    db.run(
+      'UPDATE factory_return_types SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [name, id],
+      function(err) {
+        if (err) {
+          if (isDuplicateError(err)) {
+            return res.status(400).json({ error: 'Barang retur pabrik sudah ada' });
+          }
+          console.error('Error updating factory return type:', err);
+          return res.status(500).json({ error: 'Error mengubah barang retur pabrik' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Barang retur pabrik tidak ditemukan' });
+        }
+        res.json({ message: 'Barang retur pabrik berhasil diubah' });
+      }
+    );
+  });
+});
+
+router.delete('/factory-return-types/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID barang retur pabrik tidak valid' });
+  }
+
+  ensureFactoryReturnTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data retur pabrik' });
+    }
+    db.run('DELETE FROM factory_return_types WHERE id = ?', [id], function(err) {
+      if (err) {
+        console.error('Error deleting factory return type:', err);
+        return res.status(500).json({ error: 'Error menghapus barang retur pabrik' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Barang retur pabrik tidak ditemukan' });
+      }
+      res.json({ message: 'Barang retur pabrik berhasil dihapus' });
     });
   });
 });
@@ -1044,6 +1160,7 @@ router.get('/dashboard/total-weight', (req, res) => {
     `SELECT goods_name, SUM(weight) as total_quantity
      FROM incoming_stock
      WHERE is_return_goods = 0
+       AND COALESCE(return_type, '') != 'supplier'
      GROUP BY goods_name`,
     [],
     (incomingErr, incomingRows) => {
@@ -1321,6 +1438,56 @@ router.post('/sync-incoming-to-stock', (req, res) => {
   });
 });
 
+// One-shot / manual: restore incoming weights zeroed by old potong-stok, then recalculate
+router.post('/restore-incoming-weights', (req, res) => {
+  const force = Boolean(req.body?.force);
+  const run = () => {
+    restoreIncomingWeightsFromOutgoing((err, result) => {
+      if (err) {
+        console.error('Error restoring incoming weights:', err);
+        return res.status(500).json({ error: 'Error memulihkan berat stok masuk', details: err.message });
+      }
+      recalculateStock((recalcErr) => {
+        if (recalcErr) {
+          return res.status(500).json({
+            error: 'Berat dipulihkan tetapi gagal recalculate stock',
+            details: recalcErr.message,
+            restore: result
+          });
+        }
+        res.json({
+          message: 'Berat stok masuk dipulihkan dan stock dihitung ulang',
+          restore: result
+        });
+      });
+    });
+  };
+
+  if (force) {
+    return run();
+  }
+
+  runIncomingWeightRestoreMigration(
+    restoreIncomingWeightsFromOutgoing,
+    recalculateStock,
+    (migErr, migResult) => {
+      if (migErr) {
+        return res.status(500).json({ error: 'Error migrasi restore berat', details: migErr.message });
+      }
+      if (migResult?.skipped) {
+        return res.json({
+          message: 'Migrasi sudah pernah dijalankan. Kirim { "force": true } untuk menjalankan lagi.',
+          restore: migResult
+        });
+      }
+      res.json({
+        message: 'Migrasi restore berat stok masuk selesai',
+        restore: migResult
+      });
+    }
+  );
+});
+
 // Get return goods
 router.get('/return-goods', (req, res) => {
   db.all(
@@ -1335,6 +1502,99 @@ router.get('/return-goods', (req, res) => {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
       res.json({ data: rows });
+    }
+  );
+});
+
+// Stok Retur Supplier — barang retur ke supplier yang masih disimpan / sudah diambil
+router.get('/supplier-returns', (req, res) => {
+  const status = String(req.query.status || 'pending').toLowerCase();
+  let statusClause = 'AND i.supplier_return_taken_at IS NULL';
+  if (status === 'taken') {
+    statusClause = 'AND i.supplier_return_taken_at IS NOT NULL';
+  } else if (status === 'all') {
+    statusClause = '';
+  }
+
+  db.all(
+    `SELECT i.*, u.username as created_by_name
+     FROM incoming_stock i
+     LEFT JOIN users u ON i.created_by = u.id
+     WHERE i.return_type = 'supplier'
+     ${statusClause}
+     ORDER BY i.arrival_date DESC, i.supplier_name ASC, i.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching supplier returns:', err);
+        return res.status(500).json({ error: 'Error mengambil stok retur supplier' });
+      }
+      res.json({ data: (rows || []).map(normalizeIncomingStockRow) });
+    }
+  );
+});
+
+router.put('/supplier-returns/:id/taken', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur supplier tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, return_type, supplier_return_taken_at FROM incoming_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur supplier' });
+      }
+      if (!row || row.return_type !== 'supplier') {
+        return res.status(404).json({ error: 'Data retur supplier tidak ditemukan' });
+      }
+      if (row.supplier_return_taken_at) {
+        return res.json({ message: 'Barang retur sudah ditandai diambil sebelumnya' });
+      }
+      db.run(
+        `UPDATE incoming_stock SET supplier_return_taken_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error marking supplier return taken:', updateErr);
+            return res.status(500).json({ error: 'Error menandai retur sudah diambil' });
+          }
+          res.json({ message: 'Barang retur ditandai sudah diambil supplier' });
+        }
+      );
+    }
+  );
+});
+
+router.put('/supplier-returns/:id/restore', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur supplier tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, return_type FROM incoming_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur supplier' });
+      }
+      if (!row || row.return_type !== 'supplier') {
+        return res.status(404).json({ error: 'Data retur supplier tidak ditemukan' });
+      }
+      db.run(
+        `UPDATE incoming_stock SET supplier_return_taken_at = NULL WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error restoring supplier return:', updateErr);
+            return res.status(500).json({ error: 'Error mengembalikan retur ke daftar' });
+          }
+          res.json({ message: 'Barang retur dikembalikan ke daftar stok retur' });
+        }
+      );
     }
   );
 });
@@ -2028,9 +2288,10 @@ router.get('/rekap-stok', (req, res) => {
     : `${year}-${String(month + 1).padStart(2, '0')}-01`;
 
   db.all(
-    `SELECT goods_name, weight, total_price, arrival_date, is_return_goods
+    `SELECT goods_name, weight, total_price, arrival_date, is_return_goods, return_type
      FROM incoming_stock
-     WHERE arrival_date < ?`,
+     WHERE arrival_date < ?
+       AND COALESCE(return_type, '') != 'supplier'`,
     [nextMonth],
     (err, incomingRows) => {
       if (err) {
@@ -2063,6 +2324,13 @@ router.get('/rekap-stok', (req, res) => {
     }
   );
 });
+
+// One-time migration: restore incoming weights mutated by legacy potong-stok
+runIncomingWeightRestoreMigration(
+  restoreIncomingWeightsFromOutgoing,
+  recalculateStock,
+  () => {}
+);
 
 module.exports = router;
 

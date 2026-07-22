@@ -106,6 +106,14 @@ if (!forceSqlite && hasMySqlEnv) {
                    WHERE is_return_goods = 1 AND (return_type IS NULL OR return_type = '')`,
                   () => {}
                 );
+                pool.query(
+                  'ALTER TABLE incoming_stock ADD COLUMN supplier_return_taken_at DATETIME NULL',
+                  (takenErr) => {
+                    if (takenErr && !/duplicate column/i.test(takenErr.message)) {
+                      console.error('incoming_stock supplier_return_taken_at alter:', takenErr.message);
+                    }
+                  }
+                );
               }
             );
             return;

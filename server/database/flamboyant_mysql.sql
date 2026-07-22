@@ -29,6 +29,7 @@ DROP TABLE IF EXISTS customers;
 DROP TABLE IF EXISTS payment_accounts;
 DROP TABLE IF EXISTS supplier_dp;
 DROP TABLE IF EXISTS suppliers;
+DROP TABLE IF EXISTS factory_return_types;
 DROP TABLE IF EXISTS product_types;
 DROP TABLE IF EXISTS outgoing_stock;
 DROP TABLE IF EXISTS incoming_stock;
@@ -86,6 +87,7 @@ CREATE TABLE incoming_stock (
   is_return_goods INT NOT NULL DEFAULT 0,
   return_reason TEXT,
   return_type VARCHAR(20) NULL COMMENT 'null=barang baru, supplier=retur ke supplier, factory=retur pabrik',
+  supplier_return_taken_at DATETIME NULL COMMENT 'diisi saat retur ke supplier sudah diambil',
   price_old DECIMAL(18,6) NULL,
   created_by INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -159,6 +161,20 @@ CREATE TABLE product_types (
   PRIMARY KEY (id),
   UNIQUE KEY uq_product_types_name (name),
   CONSTRAINT fk_product_types_created_by
+    FOREIGN KEY (created_by) REFERENCES users(id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE factory_return_types (
+  id INT NOT NULL AUTO_INCREMENT,
+  name VARCHAR(255) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_factory_return_types_name (name),
+  CONSTRAINT fk_factory_return_types_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
     ON DELETE SET NULL
 ) ENGINE=InnoDB;

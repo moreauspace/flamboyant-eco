@@ -104,6 +104,7 @@ const normalizeIncomingStockRow = (row) => {
     payment_paid_amount: toNumber(row.payment_paid_amount),
     is_return_goods: row.is_return_goods === 1 || row.is_return_goods === true,
     return_type: row.return_type || null,
+    supplier_return_taken_at: row.supplier_return_taken_at || null,
   };
 };
 

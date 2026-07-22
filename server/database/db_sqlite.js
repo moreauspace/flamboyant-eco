@@ -85,6 +85,11 @@ db.serialize(() => {
     (err) => {}
   );
 
+  // Diisi saat barang retur ke supplier sudah diambil
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN supplier_return_taken_at DATETIME`, (err) => {
+    // Ignore error if column already exists
+  });
+
   // Add jumlah_karung column if it doesn't exist (migration)
   db.run(`ALTER TABLE incoming_stock ADD COLUMN jumlah_karung INTEGER DEFAULT 0`, (err) => {
     // Ignore error if column already exists
@@ -154,6 +159,16 @@ db.serialize(() => {
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS product_types (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS factory_return_types (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT UNIQUE NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,

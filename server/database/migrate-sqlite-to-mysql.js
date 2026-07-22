@@ -33,6 +33,7 @@ const TABLE_ORDER = [
   'money_accounts',
   'suppliers',
   'product_types',
+  'factory_return_types',
   'customers',
   'payment_accounts',
   'employees',

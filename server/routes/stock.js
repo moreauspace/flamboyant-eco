@@ -50,6 +50,7 @@ router.get('/stock/summary', (req, res) => {
       SUM(weight * COALESCE(price_per_kg, 0)) as weighted_price_sum
      FROM incoming_stock
      WHERE is_return_goods = 0
+       AND COALESCE(return_type, '') != 'supplier'
      GROUP BY goods_name`,
     [],
     (incomingErr, incomingRows) => {
@@ -135,7 +136,8 @@ router.get('/stock/total', (req, res) => {
   // Calculate from incoming_stock (excluding returns) - outgoing_stock
   // This ensures only current/active stock is counted (deleted items are automatically excluded)
   db.get(
-    `SELECT SUM(weight) as total FROM incoming_stock WHERE is_return_goods = 0`,
+    `SELECT SUM(weight) as total FROM incoming_stock
+     WHERE is_return_goods = 0 AND COALESCE(return_type, '') != 'supplier'`,
     [],
     (incomingErr, incomingRow) => {
       if (incomingErr) {

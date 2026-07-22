@@ -1313,13 +1313,21 @@ const OutgoingStockCalendar: React.FC = () => {
         departure_date: formData.departure_date || getJakartaToday()
       });
 
-      const response = await axios.get(`/api/sales/stock-info/${encodeURIComponent(item.product_name)}`);
-      const stockInfo = response.data.data || [];
-
-      const newItems = [...formData.items];
+      // Jangan andalkan refetch server untuk sisa: potong tidak mengubah incoming_stock.
+      // Kurangi sisa di UI lokal sampai nota tersimpan (baru masuk outgoing_stock).
       const stock = (stockOptions[rowIndex] || []).find(
         (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
       );
+      const updatedStockInfo = (stockOptions[rowIndex] || []).map((opt: any) => {
+        if (opt.supplier_code !== supplierCode) return opt;
+        return {
+          ...opt,
+          weight: Math.max(0, (Number(opt.weight) || 0) - cutWeight),
+          jumlah_karung: Math.max(0, (Number(opt.jumlah_karung) || 0) - cutKarung)
+        };
+      });
+
+      const newItems = [...formData.items];
       const updatedAllocations = {
         ...(newItems[rowIndex].code_allocations || {}),
         [supplierCode]: {
@@ -1332,20 +1340,28 @@ const OutgoingStockCalendar: React.FC = () => {
       newItems[rowIndex] = recalculateRowFromAllocations({
         ...newItems[rowIndex],
         code_allocations: updatedAllocations
-      }, stockInfo);
+      }, updatedStockInfo);
 
       setStockOptions((prev) => {
         const next = { ...prev };
+        next[rowIndex] = updatedStockInfo;
         newItems.forEach((row, idx) => {
-          if (row.product_name === item.product_name) {
-            next[idx] = stockInfo;
+          if (idx !== rowIndex && row.product_name === item.product_name) {
+            next[idx] = (prev[idx] || []).map((opt: any) => {
+              if (opt.supplier_code !== supplierCode) return opt;
+              return {
+                ...opt,
+                weight: Math.max(0, (Number(opt.weight) || 0) - cutWeight),
+                jumlah_karung: Math.max(0, (Number(opt.jumlah_karung) || 0) - cutKarung)
+              };
+            });
           }
         });
         return next;
       });
 
       setFormData({ ...formData, items: newItems });
-      setToast({ message: `Stok ${supplierCode} berhasil dipotong`, type: 'success' });
+      setToast({ message: `Stok ${supplierCode} berhasil dialokasikan`, type: 'success' });
     } catch (error: any) {
       setToast({
         message: error.response?.data?.error || 'Error memotong stok',

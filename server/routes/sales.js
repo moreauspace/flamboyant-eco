@@ -23,6 +23,12 @@ const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildRekapPenjualan } = require('../utils/rekapPenjualan');
 const { buildRekapPenjualanPdfBuffer } = require('../utils/rekapPenjualanPdf');
 const { postTagihanCustomerPayment } = require('../utils/moneyMutation');
+const {
+  normalizeCode,
+  fetchLotsWithRemainingForProduct,
+  withRemainingStock,
+  isRegularIncomingLot
+} = require('../utils/stockAvailability');
 
 // Read-only product types for Stok Keluar dropdowns (managed in Purchasing)
 router.get('/product-types', (req, res) => {
@@ -104,26 +110,18 @@ const restoreStockFromOutgoingStock = (goods_name, weight, departure_date, callb
   );
 };
 
-const normalizeCode = (value) => String(value || '').trim().toUpperCase();
+const normalizeCodeLocal = normalizeCode;
 
 const fetchIncomingStocksForCut = (productName, supplierCodes, callback) => {
-  const normalizedCodes = [...new Set(supplierCodes.map(normalizeCode).filter(Boolean))];
+  const normalizedCodes = [...new Set(supplierCodes.map(normalizeCodeLocal).filter(Boolean))];
   if (normalizedCodes.length === 0) {
     return callback(new Error('Kode supplier wajib dipilih'));
   }
 
-  const codePlaceholders = normalizedCodes.map(() => '?').join(', ');
-  db.all(
-    `SELECT id, code, goods_name, weight, jumlah_karung, price_per_kg, arrival_date
-     FROM incoming_stock
-     WHERE is_return_goods = 0
-       AND weight > 0
-       AND UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
-       AND UPPER(TRIM(code)) IN (${codePlaceholders})
-     ORDER BY arrival_date ASC, created_at ASC`,
-    [productName, ...normalizedCodes],
-    callback
-  );
+  fetchLotsWithRemainingForProduct(productName, normalizedCodes, (err, lotsForCut) => {
+    if (err) return callback(err);
+    callback(null, lotsForCut || []);
+  });
 };
 
 const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
@@ -193,45 +191,8 @@ const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
   return allocations;
 };
 
-const applyIncomingStockCut = (allocation, callback) => {
-  db.get(
-    'SELECT id, weight, jumlah_karung, price_per_kg FROM incoming_stock WHERE id = ?',
-    [allocation.id],
-    (err, row) => {
-      if (err) {
-        return callback(err);
-      }
-      if (!row) {
-        return callback(new Error('Data stok masuk tidak ditemukan'));
-      }
-
-      const currentWeight = parseFloat(row.weight) || 0;
-      const currentKarung = parseInt(row.jumlah_karung, 10) || 0;
-
-      if (allocation.cutWeight > currentWeight + 0.0001) {
-        return callback(new Error(`Berat stok ${allocation.code} tidak mencukupi`));
-      }
-      if (currentKarung > 0 && allocation.cutKarung > currentKarung) {
-        return callback(new Error(`Karung stok ${allocation.code} tidak mencukupi`));
-      }
-
-      const newWeight = Math.max(0, currentWeight - allocation.cutWeight);
-      const newKarung = currentKarung > 0
-        ? Math.max(0, currentKarung - allocation.cutKarung)
-        : 0;
-      const pricePerKg = parseFloat(row.price_per_kg) || allocation.pricePerKg || 0;
-      const newTotalPrice = newWeight * pricePerKg;
-
-      db.run(
-        `UPDATE incoming_stock
-         SET weight = ?, jumlah_karung = ?, total_price = ?
-         WHERE id = ?`,
-        [newWeight, newKarung, newTotalPrice, allocation.id],
-        callback
-      );
-    }
-  );
-};
+// Potong stok no longer mutates incoming_stock weights (avoids double-count with masuk-keluar).
+// Validation + allocation only; availability = original incoming − outgoing sales.
 
 // Get all outgoing stock
 router.get('/outgoing-stock', (req, res) => {
@@ -330,12 +291,7 @@ router.post('/outgoing-stock', (req, res) => {
         });
       };
 
-      if (stock_already_cut) {
-        finishResponse();
-        return;
-      }
-
-      // Sync to stock management (subtract from stock)
+      // Potong-stok no longer mutates incoming or stock cache — always sync on save.
       syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
         if (syncErr) {
           console.error('Warning: Error syncing to stock management:', syncErr);
@@ -515,6 +471,7 @@ router.get('/stock/summary', (req, res) => {
       'kg' as unit
      FROM incoming_stock
      WHERE is_return_goods = 0
+       AND COALESCE(return_type, '') != 'supplier'
      GROUP BY goods_name`,
     [],
     (incomingErr, incomingRows) => {
@@ -595,10 +552,11 @@ router.get('/stock/summary', (req, res) => {
 // Total Warehouse = (New Goods - Outgoing) + Return Goods = All Incoming - Outgoing
 router.get('/stock/total', (req, res) => {
   console.log('[SALES/STOCK/TOTAL] Endpoint called');
-  // Calculate from ALL incoming_stock (new goods + return goods) - outgoing_stock
-  // This matches the purchasing dashboard calculation
+  // Calculate from ALL incoming_stock (new goods + return factory) - outgoing_stock
+  // Exclude retur supplier (weight 0 / not warehouse stock)
   db.get(
-    `SELECT SUM(weight) as total FROM incoming_stock`,
+    `SELECT SUM(weight) as total FROM incoming_stock
+     WHERE COALESCE(return_type, '') != 'supplier'`,
     [],
     (incomingErr, incomingRow) => {
       if (incomingErr) {
@@ -657,9 +615,10 @@ router.get('/stock/total', (req, res) => {
 // This calculates net new goods stock after subtracting outgoing stock
 router.get('/stock/total-new-goods', (req, res) => {
   console.log('[SALES/STOCK/TOTAL-NEW-GOODS] Endpoint called');
-  // Get total incoming new goods (excluding return goods)
+  // Get total incoming new goods (excluding return goods / retur supplier)
   db.get(
-    `SELECT SUM(weight) as total FROM incoming_stock WHERE is_return_goods = 0`,
+    `SELECT SUM(weight) as total FROM incoming_stock
+     WHERE is_return_goods = 0 AND COALESCE(return_type, '') != 'supplier'`,
     [],
     (incomingErr, incomingRow) => {
       if (incomingErr) {
@@ -868,21 +827,18 @@ router.get('/stock-info-debug', (req, res) => {
   );
 });
 
-// Get stock information by supplier code
+// Get stock information by supplier code (remaining = masuk − keluar)
 router.get('/stock-info-by-code/:supplierCode', (req, res) => {
   const { supplierCode } = req.params;
   const decodedCode = decodeURIComponent(supplierCode);
-  
+
   console.log('Fetching stock info by supplier code:', decodedCode);
-  
-  // Try to extract just the code part if it contains product name (e.g., "PPW MERAH AJ6" -> "AJ6")
-  // Look for patterns like letters/numbers at the end
+
   const codeMatch = decodedCode.match(/([A-Z0-9]+)$/i);
   const searchCode = codeMatch ? codeMatch[1] : decodedCode.trim();
-  
+
   console.log('Searching for code:', searchCode);
-  
-  // Get stock entry by supplier code (case-insensitive, exact match first, then partial)
+
   db.all(
     `SELECT i.id,
             i.code,
@@ -890,56 +846,62 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
             i.arrival_date,
             i.weight,
             i.jumlah_karung,
-            i.price_per_kg as buy_price
+            i.price_per_kg,
+            i.is_return_goods,
+            i.return_type
      FROM incoming_stock i
      WHERE (UPPER(TRIM(i.code)) = UPPER(TRIM(?))
             OR UPPER(i.code) LIKE UPPER(?)
             OR UPPER(?) LIKE CONCAT('%', UPPER(i.code), '%'))
        AND i.is_return_goods = 0
-       AND i.weight > 0
-     ORDER BY 
-       CASE 
+       AND COALESCE(i.return_type, '') NOT IN ('supplier', 'factory')
+     ORDER BY
+       CASE
          WHEN UPPER(TRIM(i.code)) = UPPER(TRIM(?)) THEN 1
          WHEN UPPER(i.code) LIKE UPPER(?) THEN 2
          ELSE 3
        END,
-       i.arrival_date DESC, 
-       i.created_at DESC
-      `,
+       i.arrival_date DESC,
+       i.created_at DESC`,
     [searchCode, `%${searchCode}%`, searchCode, searchCode, `%${searchCode}%`],
-    (err, rows) => {
+    (err, incomingRows) => {
       if (err) {
         console.error('Error fetching stock info by code:', err);
         return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
       }
-      
-      console.log(`Found ${rows.length} stock entries for code "${searchCode}"`);
-      if (rows.length > 0) {
-        console.log('Sample entry:', {
-          code: rows[0].code,
-          goods_name: rows[0].goods_name,
-          weight: rows[0].weight,
-          jumlah_karung: rows[0].jumlah_karung
-        });
-      }
-      
-      // Format the response
-      const stockInfo = rows.map(row => ({
-        incoming_stock_id: row.id,
-        supplier_code: row.code || '',
-        goods_name: row.goods_name || '',
-        arrival_date: row.arrival_date || '',
-        weight: row.weight || 0,
-        jumlah_karung: row.jumlah_karung || 0,
-        buy_price: row.buy_price || 0
-      }));
-      
-      res.json({ data: stockInfo });
+
+      db.all(
+        `SELECT product_name, supplier_code, weight, quantity FROM outgoing_stock`,
+        [],
+        (outErr, outgoingRows) => {
+          if (outErr) {
+            return res.status(500).json({ error: 'Error mengambil data stock keluar' });
+          }
+
+          const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
+            .filter((lot) => isRegularIncomingLot(lot))
+            .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0);
+
+          const stockInfo = withRemaining.map((row) => ({
+            incoming_stock_id: row.id,
+            supplier_code: row.code || '',
+            goods_name: row.goods_name || '',
+            arrival_date: row.arrival_date || '',
+            weight: toNumber(row.remaining_weight),
+            jumlah_karung: toNumber(row.remaining_karung),
+            original_weight: toNumber(row.original_weight ?? row.weight),
+            original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
+            buy_price: toNumber(row.price_per_kg)
+          }));
+
+          res.json({ data: stockInfo });
+        }
+      );
     }
   );
 });
 
-// Cut stock from incoming_stock by product and supplier code(s)
+// Cut stock validation only — does NOT mutate incoming_stock (sisa = masuk − keluar)
 router.post('/potong-stok', (req, res) => {
   const {
     product_name,
@@ -977,7 +939,7 @@ router.post('/potong-stok', (req, res) => {
       return res.status(400).json({ error: fetchErr.message || 'Error mengambil stok' });
     }
     if (!stocks || stocks.length === 0) {
-      return res.status(400).json({ error: 'Stok untuk produk dan kode tersebut tidak ditemukan' });
+      return res.status(400).json({ error: 'Stok untuk produk dan kode tersebut tidak ditemukan / sudah habis' });
     }
 
     let allocations;
@@ -987,79 +949,49 @@ router.post('/potong-stok', (req, res) => {
       return res.status(400).json({ error: allocErr.message || 'Gagal mengalokasikan potong stok' });
     }
 
-    const applyNext = (index) => {
-      if (index >= allocations.length) {
-        const cutDate = departure_date || new Date().toISOString().slice(0, 10);
-        syncOutgoingStockToStock(String(product_name).trim(), cutWeight, cutDate, (syncErr) => {
-          if (syncErr) {
-            console.error('Warning: Error syncing potong stok to stock management:', syncErr);
-          }
-          return res.json({
-            message: 'Stok berhasil dipotong',
-            remaining: allocations.map((item) => ({
-              code: item.code,
-              cut_weight: item.cutWeight,
-              cut_karung: item.cutKarung
-            }))
-          });
-        });
-        return;
-      }
-
-      applyIncomingStockCut(allocations[index], (cutErr) => {
-        if (cutErr) {
-          return res.status(400).json({ error: cutErr.message || 'Error memotong stok' });
-        }
-        applyNext(index + 1);
-      });
-    };
-
-    applyNext(0);
+    // Important: do not UPDATE incoming_stock and do not subtract from stock cache here.
+    // Available stock is derived from incoming − outgoing; cutting is confirmed when nota is saved.
+    return res.json({
+      message: 'Alokasi stok valid (berat masuk tidak diubah)',
+      departure_date: departure_date || null,
+      remaining: allocations.map((item) => ({
+        code: item.code,
+        cut_weight: item.cutWeight,
+        cut_karung: item.cutKarung
+      }))
+    });
   });
 });
 
-// Get stock information by product name (for auto-fill in outgoing stock form)
+// Get stock information by product name (remaining = masuk − keluar per kode)
 router.get('/stock-info/:productName', (req, res) => {
   const { productName } = req.params;
   const decodedProductName = decodeURIComponent(productName);
-  
+
   console.log('Fetching stock info for product:', decodedProductName);
-  
-  // Hanya stok dengan nama barang yang sama persis (case-insensitive).
-  // Jangan pakai LIKE — supaya kode supplier produk lain tidak ikut muncul di modal.
-  db.all(
-    `SELECT i.id,
-            i.code,
-            i.arrival_date,
-            i.weight,
-            i.jumlah_karung,
-            i.price_per_kg as buy_price,
-            i.goods_name
-     FROM incoming_stock i
-     WHERE UPPER(TRIM(i.goods_name)) = UPPER(TRIM(?))
-       AND i.is_return_goods = 0
-       AND i.weight > 0
-     ORDER BY i.arrival_date DESC, i.created_at DESC`,
-    [decodedProductName],
-    (err, rows) => {
-      if (err) {
-        console.error('Error fetching stock info:', err);
-        return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
-      }
-      
-      const stockInfo = rows.map(row => ({
-        incoming_stock_id: row.id,
-        supplier_code: row.code || '',
-        goods_name: row.goods_name || '',
-        arrival_date: row.arrival_date || '',
-        weight: row.weight || 0,
-        jumlah_karung: row.jumlah_karung || 0,
-        buy_price: row.buy_price || 0
-      }));
-      
-      res.json({ data: stockInfo });
+
+  fetchLotsWithRemainingForProduct(decodedProductName, [], (err, _forCut, allLots) => {
+    if (err) {
+      console.error('Error fetching stock info:', err);
+      return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
     }
-  );
+
+    const stockInfo = (allLots || [])
+      .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0)
+      .map((lot) => ({
+        incoming_stock_id: lot.id,
+        supplier_code: lot.code || '',
+        goods_name: lot.goods_name || '',
+        arrival_date: lot.arrival_date || '',
+        weight: toNumber(lot.remaining_weight),
+        jumlah_karung: toNumber(lot.remaining_karung),
+        original_weight: toNumber(lot.original_weight ?? lot.weight),
+        original_jumlah_karung: toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung),
+        buy_price: toNumber(lot.price_per_kg)
+      }));
+
+    res.json({ data: stockInfo });
+  });
 });
 
 // =========================

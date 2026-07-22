@@ -51,6 +51,7 @@ const stockRoutes = require('./routes/stock');
 const db = require('./database/db');
 const { ensurePasswordPlainColumn } = require('./utils/passwordVisible');
 const { ensureProductTypesTable } = require('./utils/productTypes');
+const { ensureFactoryReturnTypesTable } = require('./utils/factoryReturnTypes');
 
 // Ensure manager-visible password column exists (MySQL + SQLite)
 ensurePasswordPlainColumn(db);
@@ -59,6 +60,13 @@ ensureProductTypesTable((err) => {
     console.error('❌ Gagal menyiapkan tabel product_types:', err.message);
   } else {
     console.log('✅ Tabel product_types siap');
+  }
+});
+ensureFactoryReturnTypesTable((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan tabel factory_return_types:', err.message);
+  } else {
+    console.log('✅ Tabel factory_return_types siap');
   }
 });
 
