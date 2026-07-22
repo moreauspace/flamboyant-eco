@@ -162,6 +162,9 @@ const IncomingStockCalendar: React.FC = () => {
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
   const dpAutoLoadRef = useRef<string>('');
+  const [showEntryTypeMenu, setShowEntryTypeMenu] = useState(false);
+  /** 'new' = barang baru, 'return' = retur pabrik, 'both' = mode edit (tampilkan semua) */
+  const [entryMode, setEntryMode] = useState<'new' | 'return' | 'both'>('new');
 
   const showNotification = (message: string) => {
     setSuccessMessage(message);
@@ -420,6 +423,7 @@ const IncomingStockCalendar: React.FC = () => {
     });
     setEditingStockContext(null);
     dpAutoLoadRef.current = '';
+    setEntryMode('new');
   };
 
   const populateFormFromSupplierItems = async (
@@ -503,6 +507,7 @@ const IncomingStockCalendar: React.FC = () => {
         originalSupplierName: supplier.supplier_name,
         originalItemIds: items.map((item) => item.id)
       });
+      setEntryMode('both');
       setShowNewForm(true);
     } catch (error: any) {
       console.error('Error loading supplier for edit:', error);
@@ -511,12 +516,51 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleOpenNewStockForm = () => {
+    setShowEntryTypeMenu(true);
+  };
+
+  const handleSelectEntryType = (mode: 'new' | 'return') => {
     resetStockForm();
+    setEntryMode(mode);
+    setShowEntryTypeMenu(false);
+
+    if (mode === 'new') {
+      setFormData((prev) => ({
+        ...prev,
+        items: [
+          {
+            goods_name: '',
+            weight: '',
+            jumlah_karung: '',
+            price_per_kg: '',
+            potongan: '',
+            information: '',
+          },
+        ],
+        return_items: [],
+      }));
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        items: [],
+        return_items: [
+          {
+            goods_name: '',
+            weight: '',
+            jumlah_karung: '',
+            price_per_kg: '',
+            return_reason: '',
+          },
+        ],
+      }));
+    }
+
     setShowNewForm(true);
   };
 
   const handleCloseStockForm = () => {
     setShowNewForm(false);
+    setShowEntryTypeMenu(false);
     resetStockForm();
   };
 
@@ -726,9 +770,12 @@ const IncomingStockCalendar: React.FC = () => {
   const validateStockForm = () => {
     const issues: string[] = [];
 
-    formData.items
-      .filter((item) => item.goods_name)
-      .forEach((item, index) => {
+    if (entryMode === 'new' || entryMode === 'both') {
+      const namedItems = formData.items.filter((item) => item.goods_name);
+      if (entryMode === 'new' && namedItems.length === 0) {
+        issues.push('Harap tambahkan minimal satu barang baru');
+      }
+      namedItems.forEach((item, index) => {
         const rowNo = index + 1;
         const weight = parseThousandsNumber(item.weight);
         const pricePerKg = parseThousandsNumber(item.price_per_kg);
@@ -740,10 +787,14 @@ const IncomingStockCalendar: React.FC = () => {
           issues.push(`Barang baru baris ${rowNo} (${item.goods_name}): harga per kg harus diisi`);
         }
       });
+    }
 
-    formData.return_items
-      .filter((item) => item.goods_name)
-      .forEach((item, index) => {
+    if (entryMode === 'return' || entryMode === 'both') {
+      const namedReturns = formData.return_items.filter((item) => item.goods_name);
+      if (entryMode === 'return' && namedReturns.length === 0) {
+        issues.push('Harap tambahkan minimal satu barang retur pabrik');
+      }
+      namedReturns.forEach((item, index) => {
         const rowNo = index + 1;
         const weight = parseThousandsNumber(item.weight);
         const pricePerKg = parseThousandsNumber(item.price_per_kg);
@@ -755,6 +806,7 @@ const IncomingStockCalendar: React.FC = () => {
           issues.push(`Barang retur baris ${rowNo} (${item.goods_name}): harga per kg tidak boleh negatif`);
         }
       });
+    }
 
     if (issues.length > 0) {
       alert(issues.join('\n'));
@@ -1472,7 +1524,13 @@ const IncomingStockCalendar: React.FC = () => {
     return (
       <div className="new-stock-form-container">
         <button className="btn-back" onClick={handleCloseStockForm}>← Kembali</button>
-        <h2>{isEditing ? 'Update Barang Masuk' : 'Catat Barang Masuk'}</h2>
+        <h2>
+          {isEditing
+            ? 'Update Barang Masuk'
+            : entryMode === 'return'
+              ? 'Catat Barang Retur Pabrik'
+              : 'Catat Barang Baru'}
+        </h2>
         <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
           <div className="form-section">
             <div className="form-row">
@@ -1677,6 +1735,7 @@ const IncomingStockCalendar: React.FC = () => {
             )}
           </div>
 
+          {(entryMode === 'new' || entryMode === 'both') && (
           <div className="form-section">
             <h3>Tabel Barang Baru</h3>
             <div className="table-container">
@@ -1795,9 +1854,11 @@ const IncomingStockCalendar: React.FC = () => {
                 </button>
               </div>
           </div>
+          )}
 
+          {(entryMode === 'return' || entryMode === 'both') && (
           <div className="form-section">
-            <h3>Tabel Barang Retur (Optional)</h3>
+            <h3>{entryMode === 'return' ? 'Tabel Barang Retur Pabrik' : 'Tabel Barang Retur (Optional)'}</h3>
             <div className="table-container return-goods-table">
                 <table>
                   <thead>
@@ -1901,6 +1962,7 @@ const IncomingStockCalendar: React.FC = () => {
                 </button>
               </div>
           </div>
+          )}
 
           <div className="form-actions">
             <button type="button" className="btn-print-form" onClick={handlePrintNewNota}>
@@ -1950,6 +2012,34 @@ const IncomingStockCalendar: React.FC = () => {
         </div>
       )}
       {renderContent()}
+
+      {showEntryTypeMenu && (
+        <div className="entry-type-overlay" onClick={() => setShowEntryTypeMenu(false)}>
+          <div className="entry-type-modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Pilih Jenis Pencatatan</h3>
+            <p>Silakan pilih jenis barang yang akan dicatat.</p>
+            <div className="entry-type-actions">
+              <button
+                type="button"
+                className="btn-entry-type btn-entry-new"
+                onClick={() => handleSelectEntryType('new')}
+              >
+                Barang Baru
+              </button>
+              <button
+                type="button"
+                className="btn-entry-type btn-entry-return"
+                onClick={() => handleSelectEntryType('return')}
+              >
+                Barang Retur Pabrik
+              </button>
+            </div>
+            <button type="button" className="btn-entry-cancel" onClick={() => setShowEntryTypeMenu(false)}>
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
       
       {/* Success Notification */}
       {showSuccessNotification && (
