@@ -7,30 +7,8 @@ cd /d "%~dp0"
 REM "postpull" = launcher sudah di-restart setelah pull (jalankan versi terbaru file ini)
 if /I "%~1"=="postpull" goto AFTER_PULL
 
-REM Jika server sudah berjalan di port 5000 DAN frontend build ada,
-REM jangan restart — cukup buka browser.
-call :IS_SERVER_RUNNING
-if !ERRORLEVEL! EQU 0 (
-    if exist "client\build\index.html" (
-        cls
-        echo.
-        echo ================================================================
-        echo       FLAMBOYANT PLASTIK - LAUNCHER
-        echo ================================================================
-        echo.
-        echo [OK] Server sudah berjalan di port 5000.
-        echo      Membuka browser: http://localhost:5000
-        echo      Program/server tidak di-restart.
-        echo.
-        start "" "http://localhost:5000"
-        timeout /t 3 /nobreak >nul
-        exit
-    )
-    echo [PERINGATAN] Port 5000 aktif tapi client\build\index.html tidak ada.
-    echo              Server lama akan dihentikan, lalu build + start ulang.
-    echo.
-)
-
+REM Setiap kali dijalankan, selalu ulangi seluruh proses dari git pull —
+REM tidak ada shortcut walau server sudah berjalan di port 5000.
 cls
 echo.
 echo ================================================================
@@ -60,29 +38,8 @@ start "" cmd /c ""%~f0" postpull"
 exit
 
 :AFTER_PULL
-REM Safety: jika server sudah hidup DAN build ada, jangan restart
-call :IS_SERVER_RUNNING
-if !ERRORLEVEL! EQU 0 (
-    if exist "client\build\index.html" (
-        cls
-        echo.
-        echo ================================================================
-        echo       FLAMBOYANT PLASTIK - LAUNCHER
-        echo ================================================================
-        echo.
-        echo [OK] Server sudah berjalan di port 5000.
-        echo      Membuka browser: http://localhost:5000
-        echo      Program/server tidak di-restart.
-        echo.
-        start "" "http://localhost:5000"
-        timeout /t 3 /nobreak >nul
-        exit
-    )
-    echo [PERINGATAN] Port 5000 aktif tapi client\build\index.html tidak ada.
-    echo              Server lama akan dihentikan, lalu build + start ulang.
-    echo.
-)
-
+REM Selalu restart penuh di sini juga — server lama (jika ada) akan
+REM dihentikan nanti oleh langkah "Tutup proses Node lama" di LAN_MODE.
 cls
 echo.
 echo ================================================================
@@ -103,6 +60,29 @@ REM ================================================================
 :IS_SERVER_RUNNING
 powershell -NoProfile -Command "try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',5000); $c.Close(); exit 0 } catch { exit 1 }" >nul 2>&1
 exit /b %ERRORLEVEL%
+
+REM ================================================================
+REM  Hentikan ngrok lama (jika ada), lalu buka tunnel baru ke port 5000
+REM ================================================================
+:START_NGROK
+where ngrok >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    echo [PERINGATAN] ngrok tidak ditemukan di PATH.
+    echo              Tunnel publik dilewati - server lokal tetap berjalan.
+    echo              Install ngrok lalu tambahkan ke PATH: https://ngrok.com/download
+    echo.
+    exit /b 1
+)
+
+echo Menghentikan ngrok lama ^(jika ada^)...
+taskkill /F /IM ngrok.exe >nul 2>&1
+timeout /t 1 /nobreak >nul
+
+echo Membuka tunnel ngrok ke http://localhost:5000 ...
+start "ngrok - Flamboyant Plastik" cmd /k ngrok http 5000
+echo [OK] Tunnel ngrok dibuka di jendela terpisah.
+echo.
+exit /b 0
 
 REM ================================================================
 REM  Pemeriksaan umum
@@ -372,6 +352,9 @@ if "!SERVER_READY!"=="1" (
 )
 start "" "!APP_URL!"
 echo.
+
+call :START_NGROK
+
 echo Jendela launcher ini akan tertutup otomatis.
 timeout /t 4 /nobreak >nul
 exit
