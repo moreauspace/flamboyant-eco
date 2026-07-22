@@ -22,13 +22,40 @@ function isPrivateLanHost(hostname) {
   );
 }
 
+function isPublicTunnelHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return (
+    host.endsWith('.ngrok-free.app') ||
+    host.endsWith('.ngrok-free.dev') ||
+    host.endsWith('.ngrok.app') ||
+    host.endsWith('.ngrok.io') ||
+    host.endsWith('.loca.lt') ||
+    host.endsWith('.trycloudflare.com')
+  );
+}
+
+function isAllowedOriginHost(hostname) {
+  if (isPrivateLanHost(hostname) || isPublicTunnelHost(hostname)) return true;
+  const extra = String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  return extra.some((allowed) => {
+    try {
+      return new URL(allowed).hostname.toLowerCase() === hostname.toLowerCase();
+    } catch (_) {
+      return allowed === hostname.toLowerCase();
+    }
+  });
+}
+
 // Middleware
 app.use(cors({
   origin(origin, callback) {
     if (!origin) return callback(null, true);
     try {
       const { hostname } = new URL(origin);
-      if (isPrivateLanHost(hostname)) return callback(null, true);
+      if (isAllowedOriginHost(hostname)) return callback(null, true);
     } catch (_) {
       return callback(null, true);
     }
@@ -36,7 +63,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning']
 }));
 app.use(bodyParser.json({ limit: '3mb' }));
 app.use(bodyParser.urlencoded({ extended: true }));

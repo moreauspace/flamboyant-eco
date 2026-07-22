@@ -1,9 +1,26 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 
-// Use same host as the browser (works on localhost and WiFi/LAN via dev proxy)
+// Use same host as the browser (works on localhost, WiFi/LAN, and ngrok)
 axios.defaults.baseURL = process.env.REACT_APP_API_URL || '';
-axios.defaults.timeout = 10000;
+axios.defaults.timeout = 20000;
+
+const isNgrokHost = () => {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return (
+    host.includes('ngrok-free.app') ||
+    host.includes('ngrok-free.dev') ||
+    host.includes('ngrok.app') ||
+    host.includes('ngrok.io')
+  );
+};
+
+// Free ngrok shows an HTML interstitial that breaks login/API unless this header is set
+if (isNgrokHost()) {
+  axios.defaults.headers.common['ngrok-skip-browser-warning'] = 'true';
+  axios.defaults.timeout = 30000;
+}
 
 interface User {
   id: number;
@@ -95,7 +112,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw error;
       } else if (error.request) {
         // Request was made but no response received
-        const connectionError = new Error('Tidak dapat terhubung ke server. Pastikan server sedang berjalan di port 5000 dan React dev server sudah di-restart.');
+        const connectionError = new Error(
+          'Tidak dapat terhubung ke server. Jika memakai ngrok, pastikan URL dari jendela ngrok dipakai (https://….ngrok-free.app) dan server di port 5000 sedang berjalan.'
+        );
         (connectionError as any).request = error.request;
         throw connectionError;
       } else if (error.code === 'ECONNABORTED') {
