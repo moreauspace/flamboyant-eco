@@ -86,7 +86,7 @@ const buildRekapPembelian = (rows, month, year) => {
     const dpAwal = Number(nota.dp_awal) || 0;
     const sisaDp = Number(nota.sisa_dp) || 0;
     const dpUsed = dpAwal > 0 ? Math.max(0, dpAwal - sisaDp) : 0;
-    const nominalTransfer = Math.max(0, totalAmount - dpUsed - ongkosTotal);
+    const nominalTransfer = totalAmount - dpUsed - ongkosTotal;
     const paymentInfo = computeNotaPayment(
       totalAmount - ongkosTotal,
       nota.dp_awal,

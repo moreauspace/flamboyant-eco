@@ -811,7 +811,8 @@ const IncomingStockCalendar: React.FC = () => {
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
     const ongkosTotal = calculateOngkosTotal();
-    return Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
+    // Boleh negatif: Total - (DP - Sisa DP) - Ongkos
+    return totalAmount - (dpAwal - sisaDp) - ongkosTotal;
   };
 
   const buildNotaPrintData = (notaOrder: number) => {
@@ -828,7 +829,7 @@ const IncomingStockCalendar: React.FC = () => {
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
     const ongkosTotal = calculateOngkosTotal();
-    const finalPayment = Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
+    const finalPayment = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
 
     const ongkos_lines = buildOngkosLines({
       ongkos_mode: formData.ongkos_mode,
@@ -1544,7 +1545,7 @@ const IncomingStockCalendar: React.FC = () => {
               </div>
               <div className="payment-summary">
                 <div><strong>Harga Total Barang:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
-                <div><strong>Rumus:</strong> Harga total barang - (Total DP - Sisa DP) - Beban Ongkos</div>
+                <div><strong>Rumus:</strong> Harga total barang - (Total DP - Sisa DP) - Beban Ongkos (boleh negatif)</div>
                 <div><strong>Harga Akhir Dibayar Supplier:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
               </div>
             </div>

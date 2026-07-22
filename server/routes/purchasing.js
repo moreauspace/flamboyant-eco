@@ -1803,7 +1803,8 @@ router.get('/print-nota', (req, res) => {
         }
         const dpAwal = dpFields?.dp_awal ?? dpAwalFromRows;
         const sisaDp = dpFields?.sisa_dp ?? sisaDpFromRows;
-        const finalTransfer = Math.max(0, totalAmount - (dpAwal - sisaDp) - ongkosTotal);
+        // Boleh negatif: Total - (DP - Sisa DP) - Ongkos
+        const finalTransfer = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
 
       const renderNotaHTML = (notaOrder) => {
         const html = buildNotaPembelianHtml({
