@@ -1487,7 +1487,7 @@ const IncomingStockCalendar: React.FC = () => {
                   <option value="">Pilih Supplier</option>
                   {supplierMasterList.map((supplier) => (
                     <option key={supplier.id} value={supplier.supplier_name}>
-                      {supplier.supplier_name}
+                      {formatSupplierLabel(supplier)}
                     </option>
                   ))}
                 </select>
