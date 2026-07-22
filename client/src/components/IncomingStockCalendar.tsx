@@ -89,6 +89,16 @@ interface ProductType {
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
+const formatSupplierLabel = (
+  supplier: { supplier_name?: string; address?: string | null } | null | undefined,
+): string => {
+  if (!supplier) return 'Supplier';
+  const name = String(supplier.supplier_name || '').trim();
+  const address = String(supplier.address || '').trim();
+  if (name && address) return `${name} ${address}`;
+  return name || address || 'Supplier';
+};
+
 const fetchSupplierDpFields = async (supplierName: string) => {
   const empty = { dpAwal: '', sisaDp: '', latestAmount: 0, remaining: 0 };
   if (!String(supplierName || '').trim()) return empty;
