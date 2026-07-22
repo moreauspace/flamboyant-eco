@@ -1,6 +1,10 @@
 # Diagram Sistem — CV. Flamboyant Plastik (Monitoring Stok)
 
-Dokumen ini berisi diagram untuk laporan Tugas Akhir.  
+> **Versi lengkap semua akun:** lihat [`TA_DIAGRAMS_LENGKAP.md`](./TA_DIAGRAMS_LENGKAP.md)  
+> (Purchasing · Sales · Accounting · Manager — use case, activity, sequence, class, DFD, state)
+
+Dokumen di bawah ini adalah **ringkasan**. Untuk laporan TA disarankan memakai file lengkap.
+
 Cara pakai: salin blok Mermaid ke [mermaid.live](https://mermaid.live) → Export PNG/SVG → sisipkan ke Word/LaTeX.
 
 **Judul sistem (usulan):** Sistem Informasi Monitoring Stok dan Keuangan Multi-Role berbasis Web pada CV. Flamboyant Plastik
