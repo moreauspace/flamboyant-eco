@@ -21,6 +21,7 @@ interface OutgoingStockItem {
   jenis_kendaraan?: string;
   plat_nomor?: string;
   product_name: string;
+  supplier_code?: string;
   weight: number;
   speleng?: number;
   quantity: number;
@@ -275,6 +276,7 @@ const buildNotaPenjualanHtml = (params: {
 };
 
 const emptyFormItem = () => ({
+  id: undefined as number | undefined,
   product_name: '',
   supplier_code: '',
   selected_supplier_codes: [] as string[],
@@ -304,6 +306,13 @@ const OutgoingStockCalendar: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [datesWithData, setDatesWithData] = useState<Set<string>>(new Set());
   const [editingItem, setEditingItem] = useState<OutgoingStockItem | null>(null);
+  const [editingCustomerContext, setEditingCustomerContext] = useState<{
+    date: string;
+    originalCustomerName: string;
+    originalItemIds: number[];
+  } | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [customerToDelete, setCustomerToDelete] = useState<CustomerGroup | null>(null);
   const [editFormData, setEditFormData] = useState({
     product_name: '',
     weight: '',
@@ -635,6 +644,129 @@ const OutgoingStockCalendar: React.FC = () => {
   const handleBackToCustomers = () => {
     setSelectedCustomer(null);
     setCustomerItems([]);
+  };
+
+  const populateFormFromCustomerItems = async (
+    customerName: string,
+    date: string,
+    items: OutgoingStockItem[],
+  ) => {
+    const firstItem = items[0];
+    let dpAwalNum = Number(firstItem?.dp_awal) || 0;
+    const savedSisaDp = Number(firstItem?.sisa_dp);
+    let sisaDpNum = Number.isFinite(savedSisaDp) ? savedSisaDp : 0;
+
+    try {
+      if (dpAwalNum <= 0) {
+        const response = await axios.get(
+          `/api/sales/customer-dp/total/${encodeURIComponent(customerName)}`,
+        );
+        const totalDp = Number(response.data.remaining ?? response.data.total_dp) || 0;
+        if (totalDp > 0) {
+          dpAwalNum = totalDp;
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching customer DP for edit form:', error);
+    }
+
+    setFormData({
+      customer_name: customerName,
+      customer_address: firstItem.customer_address || '',
+      departure_date: date,
+      account_name: firstItem.account_name || '',
+      dp_awal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
+      sisa_dp: formatIntegerRupiahInput(String(Math.round(sisaDpNum))),
+      items: items.map((item) => {
+        const codes = String(item.supplier_code || '')
+          .split(',')
+          .map((code) => code.trim())
+          .filter(Boolean);
+        return {
+          id: item.id,
+          product_name: item.product_name,
+          supplier_code: codes.join(','),
+          selected_supplier_codes: codes,
+          code_allocations: {},
+          arrival_date: '',
+          weight: String(item.weight),
+          speleng: String(item.speleng ?? 0),
+          quantity: String(item.quantity),
+          jumlah_karung: String(item.quantity),
+          buy_price: String(item.buy_price),
+          sell_price: String(item.sell_price),
+          revenue_before_fee: String(item.revenue_before_fee),
+          revenue_after_fee: String(item.revenue_after_fee),
+          payment_status: item.payment_status,
+          information: item.information || '',
+          stock_cut: true,
+        };
+      }),
+    });
+    setSuratJalanData({
+      nama_sopir: firstItem.nama_sopir || '',
+      jenis_kendaraan: firstItem.jenis_kendaraan || '',
+      plat_nomor: firstItem.plat_nomor || '',
+    });
+  };
+
+  const handleEditCustomer = async (customer: CustomerGroup, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!selectedDate) return;
+
+    try {
+      const response = await axios.get(
+        `/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodeURIComponent(customer.customer_name)}`,
+      );
+      const items: OutgoingStockItem[] = response.data.data || [];
+      if (items.length === 0) {
+        alert('Tidak ada data untuk diedit');
+        return;
+      }
+
+      await populateFormFromCustomerItems(customer.customer_name, selectedDate, items);
+      setEditingCustomerContext({
+        date: selectedDate,
+        originalCustomerName: customer.customer_name,
+        originalItemIds: items.map((item) => item.id),
+      });
+      setEditingItem(null);
+      setShowNewForm(true);
+    } catch (error: any) {
+      console.error('Error loading customer for edit:', error);
+      alert(error.response?.data?.error || 'Error memuat data customer');
+    }
+  };
+
+  const handleDeleteCustomer = (customer: CustomerGroup) => {
+    setCustomerToDelete(customer);
+    setShowDeleteConfirm(true);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!customerToDelete || !selectedDate) return;
+
+    try {
+      const encodedCustomer = encodeURIComponent(customerToDelete.customer_name);
+      await axios.delete(`/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodedCustomer}`);
+
+      await fetchCustomersByDate(selectedDate);
+      await fetchDatesWithData();
+
+      setShowDeleteConfirm(false);
+      setCustomerToDelete(null);
+      setToast({ message: 'Data berhasil dihapus', type: 'success' });
+    } catch (error: any) {
+      console.error('Error deleting customer data:', error);
+      alert(error.response?.data?.error || 'Error menghapus data');
+      setShowDeleteConfirm(false);
+      setCustomerToDelete(null);
+    }
+  };
+
+  const handleDeleteCancel = () => {
+    setShowDeleteConfirm(false);
+    setCustomerToDelete(null);
   };
 
   const handleAddRow = () => {
@@ -1342,6 +1474,98 @@ const OutgoingStockCalendar: React.FC = () => {
       return;
     }
 
+    if (editingCustomerContext) {
+      try {
+        const itemsWithProduct = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
+        for (const item of itemsWithProduct) {
+          if (item.id) continue;
+          const codes = (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+            ? item.selected_supplier_codes
+            : (item.supplier_code ? [item.supplier_code] : []);
+          if (codes.length > 0 && !item.stock_cut) {
+            setToast({ message: 'Potong stok setiap kode supplier di modal pemilihan kode', type: 'error' });
+            return;
+          }
+        }
+
+        const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
+        const sisaDpSave = computeAutoSisaDpNumber();
+        const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
+
+        const itemsToSave = syncedItems
+          .filter((item) => item.product_name && item.product_name.trim() !== '')
+          .map((item) => ({
+            id: item.id,
+            customer_name: formData.customer_name,
+            customer_address: formData.customer_address || '',
+            departure_date: formData.departure_date,
+            account_name: formData.account_name,
+            nama_sopir: suratJalanData.nama_sopir || '',
+            jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
+            plat_nomor: suratJalanData.plat_nomor || '',
+            product_name: item.product_name,
+            supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+              ? item.selected_supplier_codes.join(',')
+              : (item.supplier_code || ''),
+            weight: parseFloat(item.weight) || 0,
+            speleng: parseFloat(item.speleng) || 0,
+            quantity: parseFloat(item.quantity) || 0,
+            buy_price: parseFloat(item.buy_price) || 0,
+            sell_price: parseFloat(item.sell_price) || 0,
+            revenue_before_fee: parseFloat(item.revenue_before_fee) || 0,
+            revenue_after_fee: parseFloat(item.revenue_after_fee) || 0,
+            payment_status: item.payment_status,
+            information: item.information || '',
+            stock_already_cut: item.stock_cut || Boolean(item.id),
+            dp_awal: dpAwalSave,
+            sisa_dp: sisaDpSave,
+          }));
+
+        if (itemsToSave.length === 0) {
+          setToast({ message: 'Harap tambahkan minimal satu barang', type: 'error' });
+          return;
+        }
+
+        const keptIds = itemsToSave.filter((item) => item.id).map((item) => item.id as number);
+        const idsToDelete = editingCustomerContext.originalItemIds.filter((id) => !keptIds.includes(id));
+
+        for (const id of idsToDelete) {
+          await axios.delete(`/api/sales/outgoing-stock/${id}`);
+        }
+
+        for (const item of itemsToSave) {
+          const { id, ...payload } = item;
+          if (id) {
+            await axios.put(`/api/sales/outgoing-stock/${id}`, payload);
+          } else {
+            await axios.post('/api/sales/outgoing-stock', payload);
+          }
+        }
+
+        setToast({ message: 'Data berhasil diupdate!', type: 'success' });
+        setEditingCustomerContext(null);
+        setShowNewForm(false);
+        setSuratJalanData({ nama_sopir: '', jenis_kendaraan: '', plat_nomor: '' });
+        setFormData({
+          customer_name: '',
+          customer_address: '',
+          departure_date: '',
+          account_name: '',
+          dp_awal: '',
+          sisa_dp: '',
+          items: [emptyFormItem()],
+        });
+        setStockOptions({});
+        fetchDatesWithData();
+        if (selectedDate) {
+          fetchCustomersByDate(selectedDate);
+        }
+      } catch (error: any) {
+        setToast({ message: error.response?.data?.error || 'Error mengupdate data', type: 'error' });
+      }
+      return;
+    }
+
     try {
       const itemsWithProduct = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
       for (const item of itemsWithProduct) {
@@ -1454,6 +1678,7 @@ const OutgoingStockCalendar: React.FC = () => {
       dp_awal: dpAwal,
       sisa_dp: sisaDp,
       items: [{
+        id: item.id,
         product_name: item.product_name,
         supplier_code: '',
         selected_supplier_codes: [],
@@ -1628,32 +1853,44 @@ const OutgoingStockCalendar: React.FC = () => {
           <div className="customers-list">
             {customers.map((customer, index) => (
               <div key={index} className="customer-item">
-                <div 
-                  className="customer-name" 
+                <div
+                  className="customer-name"
                   onClick={() => handleCustomerClick(customer.customer_name)}
+                  style={{ cursor: 'pointer' }}
+                  title="Klik untuk lihat detail barang"
                 >
                   {customer.customer_name}
                 </div>
-                <div className="customer-info">
-                  <span>Total: {customer.total_weight} kg</span>
-                  <span>Revenue: Rp {customer.total_revenue.toLocaleString('id-ID')}</span>
-                </div>
-                <div className="customer-item-actions-left">
+                <div style={{ display: 'flex', gap: '8px' }}>
                   <button
                     type="button"
-                    className="customer-print-btn"
-                    onClick={() => handlePrintSuratJalanFromCustomer(customer, index + 1)}
-                    title="Unduh Surat Jalan (PNG)"
+                    className="btn-edit-customer"
+                    onClick={(e) => handleEditCustomer(customer, e)}
+                    title="Edit Data"
                   >
-                    🖨 SJ
+                    ✏️
                   </button>
                   <button
                     type="button"
-                    className="customer-print-btn"
-                    onClick={() => handlePrintNotaPenjualanFromCustomer(customer, index + 1)}
-                    title="Unduh Nota Penjualan (PNG)"
+                    className="btn-print"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePrintNotaPenjualanFromCustomer(customer, index + 1);
+                    }}
+                    title="Lihat Nota (PNG)"
                   >
-                    🖨 NP
+                    🖨️
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-delete-customer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteCustomer(customer);
+                    }}
+                    title="Hapus Data"
+                  >
+                    🗑️
                   </button>
                 </div>
               </div>
@@ -1821,10 +2058,26 @@ const OutgoingStockCalendar: React.FC = () => {
 
   // Render new form
   const renderNewForm = () => {
+    const isEditingNota = Boolean(editingCustomerContext);
     return (
       <div className="new-stock-form-container">
-        <button className="btn-back" onClick={() => { setShowNewForm(false); setEditingItem(null); }}>← Kembali</button>
-        <h2>{editingItem ? 'Edit Barang Keluar' : 'Catat Barang Keluar'}</h2>
+        <button
+          className="btn-back"
+          onClick={() => {
+            setShowNewForm(false);
+            setEditingItem(null);
+            setEditingCustomerContext(null);
+          }}
+        >
+          ← Kembali
+        </button>
+        <h2>
+          {isEditingNota
+            ? 'Update Barang Keluar'
+            : editingItem
+              ? 'Edit Barang Keluar'
+              : 'Catat Barang Keluar'}
+        </h2>
         <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
           <div className="form-section">
             <div className="form-row">
@@ -1834,6 +2087,7 @@ const OutgoingStockCalendar: React.FC = () => {
                   value={formData.customer_name}
                   onChange={(e) => handleCustomerSelect(e.target.value)}
                   required
+                  disabled={isEditingNota}
                 >
                   <option value="">-- Pilih Customer --</option>
                   {formData.customer_name &&
@@ -1863,6 +2117,7 @@ const OutgoingStockCalendar: React.FC = () => {
                   value={formData.departure_date}
                   onChange={(e) => setFormData({ ...formData, departure_date: e.target.value })}
                   required
+                  readOnly={isEditingNota}
                 />
               </div>
               <div className="form-group">
@@ -2271,6 +2526,22 @@ const OutgoingStockCalendar: React.FC = () => {
     );
   };
 
+  const handleOpenNewForm = () => {
+    setEditingItem(null);
+    setEditingCustomerContext(null);
+    setFormData({
+      customer_name: '',
+      customer_address: '',
+      departure_date: '',
+      account_name: '',
+      dp_awal: '',
+      sisa_dp: '',
+      items: [emptyFormItem()],
+    });
+    setSuratJalanData({ nama_sopir: '', jenis_kendaraan: '', plat_nomor: '' });
+    setShowNewForm(true);
+  };
+
   // Main render
   const renderContent = () => {
     if (showNewForm) return renderNewForm();
@@ -2291,7 +2562,7 @@ const OutgoingStockCalendar: React.FC = () => {
               Rekap Penjualan
             </button>
           </div>
-          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => setShowNewForm(true)}>
+          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={handleOpenNewForm}>
             + Catat Barang Keluar
           </button>
         </div>
@@ -2304,6 +2575,71 @@ const OutgoingStockCalendar: React.FC = () => {
         </div>
       )}
       {renderContent()}
+
+      {showDeleteConfirm && customerToDelete && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 3000
+        }}>
+          <div style={{
+            backgroundColor: 'white',
+            padding: '30px',
+            borderRadius: '8px',
+            maxWidth: '400px',
+            boxShadow: '0 4px 20px rgba(0, 0, 0, 0.3)'
+          }}>
+            <h3 style={{ marginTop: 0, marginBottom: '15px', color: '#333' }}>Konfirmasi Hapus</h3>
+            <p style={{ marginBottom: '20px', color: '#666', lineHeight: '1.5' }}>
+              Apakah Anda yakin ingin menghapus semua data barang keluar dari{' '}
+              <strong>{customerToDelete.customer_name}</strong> pada tanggal{' '}
+              <strong>{selectedDate}</strong>?
+              <br />
+              Stok akan dikembalikan secara otomatis.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={handleDeleteCancel}
+                style={{
+                  padding: '10px 20px',
+                  backgroundColor: '#f0f0f0',
+                  border: '1px solid #ddd',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '14px',
+                  color: '#333'
+                }}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteConfirm}
+                style={{
+                  padding: '10px 20px',
+                  backgroundColor: '#f44336',
+                  border: 'none',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '14px',
+                  color: 'white',
+                  fontWeight: 'bold'
+                }}
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

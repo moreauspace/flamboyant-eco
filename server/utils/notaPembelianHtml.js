@@ -41,6 +41,15 @@ const buildOngkosLines = (params) => {
 
 const formatRupiah = (value) => `Rp ${Math.round(toNumber(value)).toLocaleString('id-ID')}`;
 
+const formatSupplierReturnNotaName = (goodsName, jumlahKarung, returnReason) => {
+  const name = String(goodsName || '').trim();
+  const reason = String(returnReason || '').trim();
+  const karung = Number(jumlahKarung) || 0;
+  const detail = reason ? `${name} ${reason}` : name;
+  const karungPart = karung > 0 ? `${karung} karung` : '';
+  return `RETUR ${detail}${karungPart ? ` ${karungPart}` : ''}`.trim();
+};
+
 const formatQty = (value) => {
   const n = toNumber(value);
   if (n === 0) return '';
@@ -55,19 +64,33 @@ const buildNotaPembelianHtml = (data) => {
   const ongkosTotal = (data.ongkos_lines || []).reduce((sum, line) => sum + toNumber(line.total), 0);
   const netJumlah = toNumber(data.total_amount) - ongkosTotal;
 
+  let regularRowNo = 0;
   const itemRowsHtml = data.items
-    .map(
-      (item, index) => `
+    .map((item) => {
+      if (item.is_supplier_return) {
+        return `
+      <tr class="supplier-return-row">
+        <td class="col-no"></td>
+        <td class="col-name">${item.goods_name}</td>
+        <td class="col-bal"></td>
+        <td class="col-kg"></td>
+        <td class="col-pot"></td>
+        <td class="col-money"></td>
+        <td class="col-money">-</td>
+      </tr>`;
+      }
+      regularRowNo += 1;
+      return `
       <tr>
-        <td class="col-no">${index + 1}</td>
+        <td class="col-no">${regularRowNo}</td>
         <td class="col-name">${item.goods_name}</td>
         <td class="col-bal">${item.bal || ''}</td>
         <td class="col-kg">${formatQty(item.kg)}</td>
         <td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   const ongkosRowsHtml = (data.ongkos_lines || [])
@@ -318,5 +341,6 @@ const buildNotaPembelianHtml = (data) => {
 
 module.exports = {
   buildOngkosLines,
-  buildNotaPembelianHtml
+  buildNotaPembelianHtml,
+  formatSupplierReturnNotaName
 };

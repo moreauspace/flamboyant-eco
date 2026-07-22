@@ -8,7 +8,7 @@ import {
   getJakartaToday,
 } from '../utils/dateUtils';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
-import { buildNotaPembelianHtml, buildOngkosLines } from '../utils/notaPembelianHtml';
+import { buildNotaPembelianHtml, buildOngkosLines, formatSupplierReturnNotaName } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
   parseThousandsNumber,
@@ -31,6 +31,7 @@ interface IncomingStockItem {
   arrival_date: string;
   information: string;
   is_return_goods: boolean;
+  return_type?: 'supplier' | 'factory' | null;
   return_reason?: string;
   jumlah_karung?: number;
   potongan_persen?: number;
@@ -58,6 +59,7 @@ interface SupplierGroup {
 
 interface FormItem {
   id?: number;
+  rowKey: number;
   goods_name: string;
   weight: string;
   jumlah_karung: string;
@@ -68,10 +70,19 @@ interface FormItem {
 
 interface ReturnItem {
   id?: number;
+  rowKey: number;
   goods_name: string;
   weight: string;
   jumlah_karung: string;
   price_per_kg: string;
+  return_reason: string;
+}
+
+interface SupplierReturnItem {
+  id?: number;
+  rowKey: number;
+  goods_name: string;
+  jumlah_karung: string;
   return_reason: string;
 }
 
@@ -88,6 +99,72 @@ interface ProductType {
 }
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+const isRegularIncomingItem = (item: IncomingStockItem) =>
+  !item.is_return_goods && item.return_type !== 'supplier' && item.return_type !== 'factory';
+
+const isFactoryReturnItem = (item: IncomingStockItem) =>
+  Boolean(item.is_return_goods) || item.return_type === 'factory';
+
+const isSupplierReturnItem = (item: IncomingStockItem) => item.return_type === 'supplier';
+
+const buildFormItemDedupeKey = (item: {
+  goods_name: string;
+  weight: string;
+  jumlah_karung: string;
+  price_per_kg: string;
+  potongan?: string;
+}) =>
+  [
+    String(item.goods_name || '').trim().toLowerCase(),
+    parseThousandsNumber(item.weight),
+    parseThousandsInteger(item.jumlah_karung),
+    parseThousandsNumber(item.price_per_kg),
+    parseDecimalPercent(item.potongan || '0'),
+  ].join('|');
+
+const dedupeFormItems = <T extends FormItem>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!String(item.goods_name || '').trim()) return true;
+    const key = buildFormItemDedupeKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const dedupeReturnItems = <T extends ReturnItem>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!String(item.goods_name || '').trim()) return true;
+    const key = [
+      String(item.goods_name || '').trim().toLowerCase(),
+      parseThousandsNumber(item.weight),
+      parseThousandsInteger(item.jumlah_karung),
+      parseThousandsNumber(item.price_per_kg),
+      String(item.return_reason || '').trim().toLowerCase(),
+    ].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const dedupeSupplierReturnItems = <T extends SupplierReturnItem>(items: T[]): T[] => {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!String(item.goods_name || '').trim()) return true;
+    const key = [
+      String(item.goods_name || '').trim().toLowerCase(),
+      parseThousandsInteger(item.jumlah_karung),
+      String(item.return_reason || '').trim().toLowerCase(),
+    ].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
 
 const formatSupplierLabel = (
   supplier: { supplier_name?: string; address?: string | null } | null | undefined,
@@ -162,6 +239,9 @@ const IncomingStockCalendar: React.FC = () => {
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
   const dpAutoLoadRef = useRef<string>('');
+  const nextRowKeyRef = useRef(1);
+  const isSavingRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [showEntryTypeMenu, setShowEntryTypeMenu] = useState(false);
   /** 'new' = barang baru, 'return' = retur pabrik, 'both' = mode edit (tampilkan semua) */
   const [entryMode, setEntryMode] = useState<'new' | 'return' | 'both'>('new');
@@ -174,6 +254,34 @@ const IncomingStockCalendar: React.FC = () => {
       setSuccessMessage('');
     }, 3000); // Notification disappears after 3 seconds
   };
+
+  const allocRowKey = () => nextRowKeyRef.current++;
+
+  const createEmptyFormItem = (): FormItem => ({
+    rowKey: allocRowKey(),
+    goods_name: '',
+    weight: '',
+    jumlah_karung: '',
+    price_per_kg: '',
+    potongan: '',
+    information: '',
+  });
+
+  const createEmptyReturnItem = (): ReturnItem => ({
+    rowKey: allocRowKey(),
+    goods_name: '',
+    weight: '',
+    jumlah_karung: '',
+    price_per_kg: '',
+    return_reason: '',
+  });
+
+  const createEmptySupplierReturnItem = (): SupplierReturnItem => ({
+    rowKey: allocRowKey(),
+    goods_name: '',
+    jumlah_karung: '',
+    return_reason: '',
+  });
 
   // Form state for new input
   const [formData, setFormData] = useState<{
@@ -188,6 +296,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_keterangan: string;
     ongkos_keterangan_non_tonase: string;
     items: FormItem[];
+    supplier_return_items: SupplierReturnItem[];
     return_items: ReturnItem[];
   }>({
     supplier_name: '',
@@ -201,6 +310,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_keterangan: '',
     ongkos_keterangan_non_tonase: '',
     items: [],
+    supplier_return_items: [],
     return_items: []
   });
 
@@ -407,6 +517,7 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const resetStockForm = () => {
+    nextRowKeyRef.current = 1;
     setFormData({
       supplier_name: '',
       arrival_date: '',
@@ -419,6 +530,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_keterangan: '',
       ongkos_keterangan_non_tonase: '',
       items: [],
+      supplier_return_items: [],
       return_items: []
     });
     setEditingStockContext(null);
@@ -432,8 +544,9 @@ const IncomingStockCalendar: React.FC = () => {
     items: IncomingStockItem[],
     itemCode?: string
   ) => {
-    const regular = items.filter((item) => !item.is_return_goods);
-    const returns = items.filter((item) => item.is_return_goods);
+    const regular = items.filter(isRegularIncomingItem);
+    const supplierReturns = items.filter(isSupplierReturnItem);
+    const factoryReturns = items.filter(isFactoryReturnItem);
     const firstItem = items[0];
     const masterSupplier = supplierMasterList.find((s) => s.supplier_name === supplierName);
     const supplierCode =
@@ -469,6 +582,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_keterangan_non_tonase: firstItem?.ongkos_keterangan_non_tonase || '',
       items: regular.map((item) => ({
         id: item.id,
+        rowKey: item.id ?? allocRowKey(),
         goods_name: item.goods_name,
         weight: formatThousandsInput(String(item.weight)),
         jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
@@ -476,15 +590,31 @@ const IncomingStockCalendar: React.FC = () => {
         potongan: item.potongan_persen ? String(item.potongan_persen) : '',
         information: item.information || ''
       })),
-      return_items: returns.map((item) => ({
+      supplier_return_items: supplierReturns.map((item) => ({
         id: item.id,
+        rowKey: item.id ?? allocRowKey(),
+        goods_name: item.goods_name,
+        jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
+        return_reason: item.return_reason || item.information || '',
+      })),
+      return_items: factoryReturns.map((item) => ({
+        id: item.id,
+        rowKey: item.id ?? allocRowKey(),
         goods_name: item.goods_name,
         weight: formatThousandsInput(String(item.weight)),
         jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
         price_per_kg: formatPricePerKgInput(String(parseThousandsNumber(item.price_per_kg))),
-        return_reason: item.return_reason || item.information || ''
-      }))
+        return_reason: item.return_reason || item.information || '',
+      })),
     });
+
+    setEntryMode(
+      factoryReturns.length > 0 && regular.length === 0 && supplierReturns.length === 0
+        ? 'return'
+        : factoryReturns.length > 0
+          ? 'both'
+          : 'new',
+    );
   };
 
   const handleEditSupplier = async (supplier: SupplierGroup, e: React.MouseEvent) => {
@@ -507,7 +637,6 @@ const IncomingStockCalendar: React.FC = () => {
         originalSupplierName: supplier.supplier_name,
         originalItemIds: items.map((item) => item.id)
       });
-      setEntryMode('both');
       setShowNewForm(true);
     } catch (error: any) {
       console.error('Error loading supplier for edit:', error);
@@ -520,40 +649,27 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleSelectEntryType = (mode: 'new' | 'return') => {
-    resetStockForm();
-    setEntryMode(mode);
     setShowEntryTypeMenu(false);
+    setEntryMode(mode);
+    setEditingStockContext(null);
+    dpAutoLoadRef.current = '';
+    nextRowKeyRef.current = 1;
 
-    if (mode === 'new') {
-      setFormData((prev) => ({
-        ...prev,
-        items: [
-          {
-            goods_name: '',
-            weight: '',
-            jumlah_karung: '',
-            price_per_kg: '',
-            potongan: '',
-            information: '',
-          },
-        ],
-        return_items: [],
-      }));
-    } else {
-      setFormData((prev) => ({
-        ...prev,
-        items: [],
-        return_items: [
-          {
-            goods_name: '',
-            weight: '',
-            jumlah_karung: '',
-            price_per_kg: '',
-            return_reason: '',
-          },
-        ],
-      }));
-    }
+    setFormData({
+      supplier_name: '',
+      arrival_date: '',
+      supplier_code: '',
+      dp_awal: '',
+      sisa_dp: '',
+      ongkos_mode: 'none',
+      ongkos_harga_tonase: '',
+      ongkos_harga_non_tonase: '',
+      ongkos_keterangan: '',
+      ongkos_keterangan_non_tonase: '',
+      items: mode === 'new' ? [createEmptyFormItem()] : [],
+      supplier_return_items: [],
+      return_items: mode === 'return' ? [createEmptyReturnItem()] : [],
+    });
 
     setShowNewForm(true);
   };
@@ -683,28 +799,25 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleAddRow = () => {
-    setFormData({
-      ...formData,
-      items: [...formData.items, {
-        goods_name: '',
-        weight: '',
-        jumlah_karung: '',
-        price_per_kg: '',
-        potongan: '',
-        information: ''
-      }]
-    });
+    setFormData((prev) => ({
+      ...prev,
+      items: [...prev.items, createEmptyFormItem()],
+    }));
   };
 
   const handleRemoveRow = (index: number) => {
-    const newItems = formData.items.filter((_, i) => i !== index);
-    setFormData({ ...formData, items: newItems });
+    setFormData((prev) => ({
+      ...prev,
+      items: prev.items.filter((_, i) => i !== index),
+    }));
   };
 
   const handleItemChange = (index: number, field: string, value: string) => {
-    const newItems = [...formData.items];
-    newItems[index] = { ...newItems[index], [field]: value };
-    setFormData({ ...formData, items: newItems });
+    setFormData((prev) => {
+      const newItems = [...prev.items];
+      newItems[index] = { ...newItems[index], [field]: value };
+      return { ...prev, items: newItems };
+    });
   };
 
   const handleItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
@@ -713,27 +826,51 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleAddReturnRow = () => {
-    setFormData({
-      ...formData,
-      return_items: [...formData.return_items, {
-        goods_name: '',
-        weight: '',
-        jumlah_karung: '',
-        price_per_kg: '',
-        return_reason: ''
-      }]
+    setFormData((prev) => ({
+      ...prev,
+      return_items: [...prev.return_items, createEmptyReturnItem()],
+    }));
+  };
+
+  const handleAddSupplierReturnRow = () => {
+    setFormData((prev) => ({
+      ...prev,
+      supplier_return_items: [...prev.supplier_return_items, createEmptySupplierReturnItem()],
+    }));
+  };
+
+  const handleRemoveSupplierReturnRow = (index: number) => {
+    setFormData((prev) => ({
+      ...prev,
+      supplier_return_items: prev.supplier_return_items.filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleSupplierReturnItemChange = (index: number, field: string, value: string) => {
+    setFormData((prev) => {
+      const newItems = [...prev.supplier_return_items];
+      newItems[index] = { ...newItems[index], [field]: value };
+      return { ...prev, supplier_return_items: newItems };
     });
   };
 
+  const handleSupplierReturnKarungChange = (index: number, value: string) => {
+    handleSupplierReturnItemChange(index, 'jumlah_karung', formatThousandsInput(value));
+  };
+
   const handleRemoveReturnRow = (index: number) => {
-    const newReturnItems = formData.return_items.filter((_, i) => i !== index);
-    setFormData({ ...formData, return_items: newReturnItems });
+    setFormData((prev) => ({
+      ...prev,
+      return_items: prev.return_items.filter((_, i) => i !== index),
+    }));
   };
 
   const handleReturnItemChange = (index: number, field: string, value: string) => {
-    const newReturnItems = [...formData.return_items];
-    newReturnItems[index] = { ...newReturnItems[index], [field]: value };
-    setFormData({ ...formData, return_items: newReturnItems });
+    setFormData((prev) => {
+      const newReturnItems = [...prev.return_items];
+      newReturnItems[index] = { ...newReturnItems[index], [field]: value };
+      return { ...prev, return_items: newReturnItems };
+    });
   };
 
   const handleReturnItemNumericChange = (index: number, field: 'weight' | 'jumlah_karung' | 'price_per_kg', value: string) => {
@@ -787,6 +924,15 @@ const IncomingStockCalendar: React.FC = () => {
           issues.push(`Barang baru baris ${rowNo} (${item.goods_name}): harga per kg harus diisi`);
         }
       });
+
+      formData.supplier_return_items
+        .filter((item) => item.goods_name)
+        .forEach((item, index) => {
+          const rowNo = index + 1;
+          if (!item.goods_name.trim()) {
+            issues.push(`Retur supplier baris ${rowNo}: nama barang harus diisi`);
+          }
+        });
     }
 
     if (entryMode === 'return' || entryMode === 'both') {
@@ -902,19 +1048,41 @@ const IncomingStockCalendar: React.FC = () => {
       total_berat: calculateTotalWeight()
     });
 
-    return {
-      supplier_name: formData.supplier_name,
-      supplier_address: getSupplierAddress(formData.supplier_name),
-      date: formData.arrival_date,
-      notaOrder,
-      items: formData.items.map((item, index) => ({
+    const regularNotaItems = formData.items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.goods_name)
+      .map(({ item, index }) => ({
         goods_name: item.goods_name,
         bal: parseThousandsInteger(item.jumlah_karung),
         kg: parseThousandsNumber(item.weight),
         potongan: parsePotonganPercent(item.potongan || '0'),
         price: parseThousandsNumber(item.price_per_kg),
-        total: calculateItemTotal(index)
-      })),
+        total: calculateItemTotal(index),
+        is_supplier_return: false,
+      }));
+
+    const supplierReturnNotaItems = formData.supplier_return_items
+      .filter((item) => item.goods_name)
+      .map((item) => ({
+        goods_name: formatSupplierReturnNotaName(
+          item.goods_name,
+          parseThousandsInteger(item.jumlah_karung),
+          item.return_reason,
+        ),
+        bal: 0,
+        kg: 0,
+        potongan: 0,
+        price: 0,
+        total: 0,
+        is_supplier_return: true,
+      }));
+
+    return {
+      supplier_name: formData.supplier_name,
+      supplier_address: getSupplierAddress(formData.supplier_name),
+      date: formData.arrival_date,
+      notaOrder,
+      items: [...regularNotaItems, ...supplierReturnNotaItems],
       total_bal: totalBal,
       total_kg: totalKg,
       total_amount: totalAmount,
@@ -926,8 +1094,37 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const handleSaveNewStock = async () => {
+    if (isSavingRef.current) return;
+
     try {
       if (!validateStockForm()) {
+        return;
+      }
+
+      isSavingRef.current = true;
+      setIsSaving(true);
+
+      const dedupedItems = dedupeFormItems(formData.items);
+      const dedupedSupplierReturns = dedupeSupplierReturnItems(formData.supplier_return_items);
+      const dedupedReturnItems = dedupeReturnItems(formData.return_items);
+
+      const namedBefore =
+        formData.items.filter((item) => item.goods_name).length +
+        formData.supplier_return_items.filter((item) => item.goods_name).length +
+        formData.return_items.filter((item) => item.goods_name).length;
+      const namedAfter =
+        dedupedItems.filter((item) => item.goods_name).length +
+        dedupedSupplierReturns.filter((item) => item.goods_name).length +
+        dedupedReturnItems.filter((item) => item.goods_name).length;
+
+      if (namedAfter < namedBefore) {
+        setFormData((prev) => ({
+          ...prev,
+          items: dedupedItems,
+          supplier_return_items: dedupedSupplierReturns,
+          return_items: dedupedReturnItems,
+        }));
+        alert('Baris duplikat terdeteksi dan dihapus. Periksa daftar lalu simpan kembali.');
         return;
       }
 
@@ -946,7 +1143,7 @@ const IncomingStockCalendar: React.FC = () => {
       const ongkosTotalSave = calculateOngkosTotal();
       const ongkosHargaSave = ongkosHargaTonaseSave + ongkosHargaNonTonaseSave;
 
-      const itemsToSave = formData.items
+      const itemsToSave = dedupedItems
         .filter(item => item.goods_name)
         .map(item => ({
           id: item.id,
@@ -960,6 +1157,7 @@ const IncomingStockCalendar: React.FC = () => {
           jumlah_karung: parseThousandsInteger(item.jumlah_karung),
           potongan_persen: parsePotonganPercent(item.potongan || '0'),
           is_return_goods: false,
+          return_type: null,
           dp_awal: dpAwalSave,
           sisa_dp: sisaDpSave,
           ongkos_mode: ongkosModeSave,
@@ -972,7 +1170,35 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
         }));
 
-      const returnItemsToSave = formData.return_items
+      const supplierReturnItemsToSave = dedupedSupplierReturns
+        .filter((item) => item.goods_name)
+        .map((item) => ({
+          id: item.id,
+          supplier_name: formData.supplier_name,
+          goods_name: item.goods_name,
+          weight: 0,
+          price_per_kg: 0,
+          code: formData.supplier_code,
+          arrival_date: formData.arrival_date,
+          information: item.return_reason || '',
+          jumlah_karung: parseThousandsInteger(item.jumlah_karung),
+          potongan_persen: 0,
+          is_return_goods: false,
+          return_type: 'supplier',
+          return_reason: item.return_reason || '',
+          dp_awal: dpAwalSave,
+          sisa_dp: sisaDpSave,
+          ongkos_mode: ongkosModeSave,
+          ongkos_total_berat: ongkosTotalBeratSave,
+          ongkos_harga: ongkosHargaSave,
+          ongkos_total: ongkosTotalSave,
+          ongkos_harga_tonase: ongkosHargaTonaseSave,
+          ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
+          ongkos_keterangan: formData.ongkos_keterangan || '',
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
+        }));
+
+      const returnItemsToSave = dedupedReturnItems
         .filter(item => item.goods_name)
         .map(item => ({
           id: item.id,
@@ -985,6 +1211,7 @@ const IncomingStockCalendar: React.FC = () => {
           information: item.return_reason || '',
           jumlah_karung: parseThousandsInteger(item.jumlah_karung),
           is_return_goods: true,
+          return_type: 'factory',
           return_reason: item.return_reason || '',
           dp_awal: dpAwalSave,
           sisa_dp: sisaDpSave,
@@ -998,8 +1225,23 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
         }));
 
-      if (itemsToSave.length === 0 && returnItemsToSave.length === 0) {
-        alert('Harap tambahkan minimal satu barang baru atau barang retur');
+      const allToSave =
+        entryMode === 'return'
+          ? returnItemsToSave
+          : [...itemsToSave, ...supplierReturnItemsToSave, ...(entryMode === 'both' ? returnItemsToSave : [])];
+
+      if (entryMode === 'return') {
+        if (returnItemsToSave.length === 0) {
+          alert('Harap tambahkan minimal satu barang retur pabrik');
+          return;
+        }
+      } else if (itemsToSave.length === 0) {
+        alert('Harap tambahkan minimal satu barang baru');
+        return;
+      }
+
+      if (allToSave.length === 0) {
+        alert('Harap tambahkan minimal satu barang');
         return;
       }
 
@@ -1008,8 +1250,6 @@ const IncomingStockCalendar: React.FC = () => {
         alert('Kode Barang tidak valid. Pastikan supplier dan tanggal kedatangan sudah diisi.');
         return;
       }
-
-      const allToSave = [...itemsToSave, ...returnItemsToSave];
 
       if (editingStockContext) {
         const keptIds = allToSave.filter((item) => item.id).map((item) => item.id as number);
@@ -1050,6 +1290,9 @@ const IncomingStockCalendar: React.FC = () => {
     } catch (error: any) {
       console.error('Error saving stock:', error);
       alert(error.response?.data?.error || 'Error menyimpan data');
+    } finally {
+      isSavingRef.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -1219,8 +1462,9 @@ const IncomingStockCalendar: React.FC = () => {
     }
 
     // Separate regular goods and return goods
-    const regularItems = supplierItems.filter(item => !item.is_return_goods);
-    const returnItems = supplierItems.filter(item => item.is_return_goods);
+    const regularItems = supplierItems.filter(isRegularIncomingItem);
+    const supplierReturnItems = supplierItems.filter(isSupplierReturnItem);
+    const factoryReturnItems = supplierItems.filter(isFactoryReturnItem);
 
     return (
       <div className="supplier-items-container">
@@ -1370,10 +1614,42 @@ const IncomingStockCalendar: React.FC = () => {
           </div>
         )}
 
-        {/* Return Goods Table */}
-        {returnItems.length > 0 && (
+        {/* Retur ke Supplier (di nota) */}
+        {supplierReturnItems.length > 0 && (
           <div className="items-table-container">
-            <h3>Barang Return ({returnItems.length})</h3>
+            <h3>Barang Retur ke Supplier ({supplierReturnItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Jumlah Karung</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {supplierReturnItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{formatSupplierReturnNotaName(item.goods_name, item.jumlah_karung || 0, item.return_reason)}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>{item.return_reason || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Retur Pabrik */}
+        {factoryReturnItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Retur Pabrik ({factoryReturnItems.length})</h3>
             <table>
               <thead>
                 <tr>
@@ -1383,12 +1659,12 @@ const IncomingStockCalendar: React.FC = () => {
                   <th>Jumlah Karung</th>
                   <th>Harga per kg</th>
                   <th>Total Harga</th>
-                  <th>Alasan Return</th>
+                  <th>Alasan Retur</th>
                   <th>Aksi</th>
                 </tr>
               </thead>
               <tbody>
-                {returnItems.map((item, index) => (
+                {factoryReturnItems.map((item, index) => (
                   <tr key={item.id}>
                     <td>{index + 1}</td>
                     <td>{item.goods_name}</td>
@@ -1408,7 +1684,7 @@ const IncomingStockCalendar: React.FC = () => {
           </div>
         )}
 
-        {regularItems.length === 0 && returnItems.length === 0 && (
+        {regularItems.length === 0 && supplierReturnItems.length === 0 && factoryReturnItems.length === 0 && (
           <div className="items-table-container">
             <p className="empty-state">Tidak ada data</p>
           </div>
@@ -1527,9 +1803,9 @@ const IncomingStockCalendar: React.FC = () => {
         <h2>
           {isEditing
             ? 'Update Barang Masuk'
-            : entryMode === 'return'
+              : entryMode === 'return'
               ? 'Catat Barang Retur Pabrik'
-              : 'Catat Barang Baru'}
+              : 'Catat Barang Baru dari Supplier'}
         </h2>
         <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
           <div className="form-section">
@@ -1582,6 +1858,8 @@ const IncomingStockCalendar: React.FC = () => {
                 />
               </div>
             </div>
+            {entryMode !== 'return' && (
+            <>
             <div className="dp-summary-box">
               <div className="dp-grid">
                 <div className="form-group">
@@ -1733,6 +2011,8 @@ const IncomingStockCalendar: React.FC = () => {
                 </div>
               </div>
             )}
+            </>
+            )}
           </div>
 
           {(entryMode === 'new' || entryMode === 'both') && (
@@ -1762,7 +2042,7 @@ const IncomingStockCalendar: React.FC = () => {
                       </tr>
                     ) : (
                       formData.items.map((item, index) => (
-                        <tr key={index}>
+                        <tr key={item.rowKey}>
                           <td>{index + 1}</td>
                           <td>
                             <select
@@ -1856,9 +2136,99 @@ const IncomingStockCalendar: React.FC = () => {
           </div>
           )}
 
+          {(entryMode === 'new' || entryMode === 'both') && (
+          <div className="form-section">
+            <h3>Tabel Barang Retur dari Supplier (Optional)</h3>
+            <p className="form-hint">Barang dikembalikan ke supplier — akan muncul di nota pembelian dengan format RETUR.</p>
+            <div className="table-container return-goods-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>No</th>
+                    <th>Nama Barang</th>
+                    <th>Jumlah Karung</th>
+                    <th>Keterangan (contoh: (CAMPUR))</th>
+                    <th>Preview Nota</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {formData.supplier_return_items.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
+                        Tidak ada retur supplier. Klik "+ Add Row" jika ada barang dikembalikan ke supplier.
+                      </td>
+                    </tr>
+                  ) : (
+                    formData.supplier_return_items.map((item, index) => (
+                      <tr key={item.rowKey}>
+                        <td>{index + 1}</td>
+                        <td>
+                          <select
+                            value={item.goods_name}
+                            onChange={(e) => handleSupplierReturnItemChange(index, 'goods_name', e.target.value)}
+                          >
+                            <option value="">Pilih Barang</option>
+                            {item.goods_name &&
+                              !productTypes.some((productType) => productType.name === item.goods_name) && (
+                                <option value={item.goods_name}>{item.goods_name}</option>
+                              )}
+                            {productTypes.map((productType) => (
+                              <option key={productType.id} value={productType.name}>{productType.name}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={item.jumlah_karung}
+                            onChange={(e) => handleSupplierReturnKarungChange(index, e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={item.return_reason}
+                            onChange={(e) => handleSupplierReturnItemChange(index, 'return_reason', e.target.value)}
+                            placeholder="(CAMPUR)"
+                          />
+                        </td>
+                        <td className="nota-preview-cell">
+                          {item.goods_name
+                            ? formatSupplierReturnNotaName(
+                                item.goods_name,
+                                parseThousandsInteger(item.jumlah_karung),
+                                item.return_reason,
+                              )
+                            : '-'}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSupplierReturnRow(index)}
+                            className="btn-delete-row"
+                            title="Hapus baris ini"
+                          >
+                            🗑️
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              <button type="button" className="btn-add-row" onClick={handleAddSupplierReturnRow}>
+                + Add Row
+              </button>
+            </div>
+          </div>
+          )}
+
           {(entryMode === 'return' || entryMode === 'both') && (
           <div className="form-section">
-            <h3>{entryMode === 'return' ? 'Tabel Barang Retur Pabrik' : 'Tabel Barang Retur (Optional)'}</h3>
+            <h3>{entryMode === 'return' ? 'Tabel Barang Retur Pabrik' : 'Tabel Barang Retur Pabrik (Optional)'}</h3>
+            <p className="form-hint">Masuk ke stok barang retur — tidak tercantum di nota pembelian supplier.</p>
             <div className="table-container return-goods-table">
                 <table>
                   <thead>
@@ -1882,7 +2252,7 @@ const IncomingStockCalendar: React.FC = () => {
                       </tr>
                     ) : (
                       formData.return_items.map((item, index) => (
-                        <tr key={index}>
+                        <tr key={item.rowKey}>
                           <td>{index + 1}</td>
                           <td>
                             <select
@@ -1968,8 +2338,8 @@ const IncomingStockCalendar: React.FC = () => {
             <button type="button" className="btn-print-form" onClick={handlePrintNewNota}>
               🖼️ Lihat PNG
             </button>
-            <button type="submit" className="btn-save-form">
-              💾 {isEditing ? 'Update' : 'Simpan'}
+            <button type="submit" className="btn-save-form" disabled={isSaving}>
+              💾 {isSaving ? 'Menyimpan...' : isEditing ? 'Update' : 'Simpan'}
             </button>
           </div>
         </form>
@@ -2024,7 +2394,7 @@ const IncomingStockCalendar: React.FC = () => {
                 className="btn-entry-type btn-entry-new"
                 onClick={() => handleSelectEntryType('new')}
               >
-                Barang Baru
+                Barang Baru dari Supplier
               </button>
               <button
                 type="button"

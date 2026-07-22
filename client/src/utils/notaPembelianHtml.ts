@@ -8,7 +8,22 @@ export interface NotaItemRow {
   potongan: number;
   price: number;
   total: number;
+  /** Baris retur ke supplier: tanpa nomor/volume/harga, jumlah "-" */
+  is_supplier_return?: boolean;
 }
+
+export const formatSupplierReturnNotaName = (
+  goodsName: string,
+  jumlahKarung: number,
+  returnReason?: string,
+): string => {
+  const name = String(goodsName || '').trim();
+  const reason = String(returnReason || '').trim();
+  const karung = Number(jumlahKarung) || 0;
+  const detail = reason ? `${name} ${reason}` : name;
+  const karungPart = karung > 0 ? `${karung} karung` : '';
+  return `RETUR ${detail}${karungPart ? ` ${karungPart}` : ''}`.trim();
+};
 
 export interface NotaOngkosLine {
   label: string;
@@ -92,19 +107,33 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
     return n.toLocaleString('id-ID', { maximumFractionDigits: 3 });
   };
 
+  let regularRowNo = 0;
   const itemRowsHtml = data.items
-    .map(
-      (item, index) => `
+    .map((item) => {
+      if (item.is_supplier_return) {
+        return `
+      <tr class="supplier-return-row">
+        <td class="col-no"></td>
+        <td class="col-name">${item.goods_name}</td>
+        <td class="col-bal"></td>
+        <td class="col-kg"></td>
+        <td class="col-pot"></td>
+        <td class="col-money"></td>
+        <td class="col-money">-</td>
+      </tr>`;
+      }
+      regularRowNo += 1;
+      return `
       <tr>
-        <td class="col-no">${index + 1}</td>
+        <td class="col-no">${regularRowNo}</td>
         <td class="col-name">${item.goods_name}</td>
         <td class="col-bal">${item.bal || ''}</td>
         <td class="col-kg">${formatQty(item.kg)}</td>
         <td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   const ongkosRowsHtml = data.ongkos_lines

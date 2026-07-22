@@ -103,6 +103,7 @@ const normalizeIncomingStockRow = (row) => {
     ongkos_harga_non_tonase: toNumber(row.ongkos_harga_non_tonase),
     payment_paid_amount: toNumber(row.payment_paid_amount),
     is_return_goods: row.is_return_goods === 1 || row.is_return_goods === true,
+    return_type: row.return_type || null,
   };
 };
 

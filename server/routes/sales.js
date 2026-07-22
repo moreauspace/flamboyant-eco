@@ -794,6 +794,63 @@ router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   });
 });
 
+// Delete all outgoing stock for a customer on a specific date
+router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
+  const { date, customer } = req.params;
+  const decodedCustomer = decodeURIComponent(customer);
+
+  db.all(
+    'SELECT id, product_name, weight, departure_date, customer_name FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?',
+    [date, decodedCustomer],
+    (err, items) => {
+      if (err) {
+        console.error('Error fetching outgoing items to delete:', err);
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+
+      if (items.length === 0) {
+        return res.status(404).json({ error: 'Tidak ada data untuk dihapus' });
+      }
+
+      let errors = 0;
+      const processItem = (index) => {
+        if (index >= items.length) {
+          if (errors > 0) {
+            return res.status(500).json({ error: `Error menghapus ${errors} dari ${items.length} data` });
+          }
+          reconcileCustomerDpRecords(decodedCustomer, (dpErr) => {
+            if (dpErr) {
+              console.error('Warning: Error reconciling customer DP after bulk delete:', dpErr);
+            }
+            return res.json({
+              message: `${items.length} data berhasil dihapus`,
+              deleted: items.length,
+            });
+          });
+          return;
+        }
+
+        const item = items[index];
+        restoreStockFromOutgoingStock(item.product_name, item.weight, item.departure_date, (restoreErr) => {
+          if (restoreErr) {
+            console.error(`Warning: Error restoring stock for ${item.product_name}:`, restoreErr);
+          }
+
+          db.run('DELETE FROM outgoing_stock WHERE id = ?', [item.id], (deleteErr) => {
+            if (deleteErr) {
+              errors += 1;
+              console.error(`Error deleting outgoing stock ID ${item.id}:`, deleteErr);
+            }
+            processItem(index + 1);
+          });
+        });
+      };
+
+      processItem(0);
+    }
+  );
+});
+
 // Debug endpoint to see available products in incoming stock
 router.get('/stock-info-debug', (req, res) => {
   db.all(

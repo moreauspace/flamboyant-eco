@@ -5,7 +5,7 @@ const { authenticateToken, checkRole } = require('../middleware/auth');
 const router = express.Router();
 
 const { parseLocalDate, formatDateId } = require('../utils/dateUtils');
-const { buildNotaPembelianHtml, buildOngkosLines } = require('../utils/notaPembelianHtml');
+const { buildNotaPembelianHtml, buildOngkosLines, formatSupplierReturnNotaName } = require('../utils/notaPembelianHtml');
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
@@ -33,11 +33,30 @@ const validateIncomingStockPayload = (body) => {
     price_per_kg,
     code,
     arrival_date,
-    is_return_goods
+    is_return_goods,
+    return_type: returnTypeRaw
   } = body;
+
+  const returnType = returnTypeRaw ? String(returnTypeRaw).trim() : null;
+  const isSupplierReturn = returnType === 'supplier';
 
   if (isBlank(supplier_name) || isBlank(goods_name) || isBlank(code) || isBlank(arrival_date)) {
     return { ok: false, error: 'Data tidak lengkap' };
+  }
+
+  if (isSupplierReturn) {
+    const weightNum = isBlank(weight) ? 0 : parseThousandsNumber(weight);
+    if (!isBlank(weight) && (Number.isNaN(weightNum) || weightNum < 0)) {
+      return { ok: false, error: 'Berat tidak valid' };
+    }
+    return {
+      ok: true,
+      weightNum: weightNum || 0,
+      pricePerKgNum: 0,
+      isReturn: false,
+      isSupplierReturn: true,
+      returnType: 'supplier'
+    };
   }
 
   if (isBlank(weight)) {
@@ -58,7 +77,7 @@ const validateIncomingStockPayload = (body) => {
     return { ok: false, error: 'Harga per kg harus berupa angka yang valid' };
   }
 
-  const isReturn = Boolean(is_return_goods);
+  const isReturn = Boolean(is_return_goods) || returnType === 'factory';
   if (!isReturn && pricePerKgNum <= 0) {
     return { ok: false, error: 'Harga per kg harus lebih dari 0' };
   }
@@ -67,15 +86,22 @@ const validateIncomingStockPayload = (body) => {
     return { ok: false, error: 'Harga per kg tidak boleh negatif' };
   }
 
-  return { ok: true, weightNum, pricePerKgNum, isReturn };
+  return {
+    ok: true,
+    weightNum,
+    pricePerKgNum,
+    isReturn,
+    isSupplierReturn: false,
+    returnType: isReturn ? 'factory' : null
+  };
 };
 
 // Helper function to sync incoming stock to stock management
 // If incomingStockId is provided, mark it as synced after successful sync
 // If incomingStockId is null, it's an automatic sync (don't check synced flag)
-const syncIncomingStockToStock = (incomingStockId, goods_name, weight, arrival_date, isReturn, userId, callback) => {
-  // Skip return goods from stock calculation (or handle separately)
-  if (isReturn) {
+const syncIncomingStockToStock = (incomingStockId, goods_name, weight, arrival_date, isReturn, userId, callback, returnType) => {
+  // Skip retur pabrik dan retur ke supplier dari perhitungan stok barang baru
+  if (isReturn || returnType === 'supplier') {
     if (incomingStockId) {
       // Mark return goods as synced even though we skip them
       db.run('UPDATE incoming_stock SET synced = 1 WHERE id = ?', [incomingStockId], () => {});
@@ -161,8 +187,8 @@ const syncIncomingStockToStock = (incomingStockId, goods_name, weight, arrival_d
 };
 
 // Helper function to remove stock when incoming stock is deleted or updated
-const removeStockFromIncomingStock = (goods_name, weight, arrival_date, isReturn, callback) => {
-  if (isReturn) {
+const removeStockFromIncomingStock = (goods_name, weight, arrival_date, isReturn, callback, returnType) => {
+  if (isReturn || returnType === 'supplier') {
     return callback(null);
   }
 
@@ -1169,7 +1195,7 @@ const recalculateStock = (callback) => {
         is_return_goods,
         created_by
        FROM incoming_stock
-       WHERE is_return_goods = 0
+       WHERE is_return_goods = 0 AND COALESCE(return_type, '') != 'supplier'
        ORDER BY arrival_date`,
       [],
       (incomingErr, incomingStocks) => {
@@ -1325,6 +1351,7 @@ router.post('/incoming-stock', (req, res) => {
     information,
     is_return_goods,
     return_reason,
+    return_type,
     jumlah_karung,
     dp_awal,
     sisa_dp,
@@ -1344,10 +1371,11 @@ router.post('/incoming-stock', (req, res) => {
     return res.status(400).json({ error: validation.error });
   }
 
-  const { weightNum, pricePerKgNum } = validation;
+  const { weightNum, pricePerKgNum, isReturn, returnType } = validation;
   const potonganSafe = Math.min(100, Math.max(0, parseFloat(potongan_persen) || 0));
-  const total_price = calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
-  const isReturn = validation.isReturn ? 1 : 0;
+  const total_price = returnType === 'supplier' ? 0 : calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
+  const isReturnFlag = isReturn ? 1 : 0;
+  const returnTypeSafe = returnType || null;
 
   const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
     ? parseFloat(dp_awal)
@@ -1378,9 +1406,9 @@ router.post('/incoming-stock', (req, res) => {
   const persistIncomingStock = (finalDpAwal, finalSisaDp) => {
     db.run(
     `INSERT INTO incoming_stock 
-     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe],
+     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, return_type, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe],
     function(err) {
       if (err) {
         console.error('='.repeat(50));
@@ -1390,7 +1418,7 @@ router.post('/incoming-stock', (req, res) => {
         console.error('Error code:', err.code);
         console.error('Data being saved:', {
           supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, 
-          information, isReturn, return_reason, created_by: req.user.id
+          information, isReturn: isReturnFlag, return_reason, return_type: returnTypeSafe, created_by: req.user.id
         });
         console.error('='.repeat(50));
         return res.status(500).json({ 
@@ -1405,7 +1433,7 @@ router.post('/incoming-stock', (req, res) => {
         if (syncErr) {
           console.error('Warning: Error syncing to stock management:', syncErr);
         }
-      });
+      }, returnTypeSafe);
 
       reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
         if (dpErr) {
@@ -1448,6 +1476,7 @@ router.put('/incoming-stock/:id', (req, res) => {
     information,
     is_return_goods,
     return_reason,
+    return_type,
     jumlah_karung,
     dp_awal,
     sisa_dp,
@@ -1467,10 +1496,11 @@ router.put('/incoming-stock/:id', (req, res) => {
     return res.status(400).json({ error: validation.error });
   }
 
-  const { weightNum, pricePerKgNum } = validation;
+  const { weightNum, pricePerKgNum, isReturn, returnType } = validation;
   const potonganSafe = Math.min(100, Math.max(0, parseFloat(potongan_persen) || 0));
-  const total_price = calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
-  const isReturn = validation.isReturn ? 1 : 0;
+  const total_price = returnType === 'supplier' ? 0 : calculateTotalPrice(weightNum, pricePerKgNum, potonganSafe);
+  const isReturnFlag = isReturn ? 1 : 0;
+  const returnTypeSafe = returnType || null;
 
   const dpAwalNum = dp_awal !== undefined && dp_awal !== null && dp_awal !== ''
     ? parseFloat(dp_awal)
@@ -1536,15 +1566,15 @@ router.put('/incoming-stock/:id', (req, res) => {
     db.run(
       `UPDATE incoming_stock 
        SET supplier_name = ?, goods_name = ?, weight = ?, price_per_kg = ?, total_price = ?, code = ?, 
-           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?
+           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, return_type = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?
        WHERE id = ?`,
-      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturn, return_reason || '', jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, id],
+      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, id],
       function(updateErr) {
         if (updateErr) {
           console.error('Error updating incoming stock:', updateErr);
           console.error('Data being updated:', {
             id, supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, 
-            information, isReturn, return_reason
+            information, isReturn: isReturnFlag, return_reason, return_type: returnTypeSafe
           });
           return res.status(500).json({ 
             error: 'Error mengupdate data',
@@ -1556,20 +1586,25 @@ router.put('/incoming-stock/:id', (req, res) => {
         }
 
         // Sync stock: Remove old stock, add new stock
-        removeStockFromIncomingStock(oldData.goods_name, oldData.weight, oldData.arrival_date, oldData.is_return_goods, (removeErr) => {
+        removeStockFromIncomingStock(
+          oldData.goods_name,
+          oldData.weight,
+          oldData.arrival_date,
+          oldData.is_return_goods,
+          (removeErr) => {
           if (removeErr) {
             console.error('Warning: Error removing old stock:', removeErr);
           }
           // Reset synced flag and add new stock
           db.run('UPDATE incoming_stock SET synced = 0 WHERE id = ?', [id], () => {
-            // Add new stock
             syncIncomingStockToStock(id, goods_name, weightNum, arrival_date, isReturn, req.user.id, (syncErr) => {
               if (syncErr) {
                 console.error('Warning: Error syncing new stock:', syncErr);
               }
-            });
+            }, returnTypeSafe);
           });
-        });
+        },
+        oldData.return_type || null);
 
         reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
           if (dpErr) {
@@ -1600,7 +1635,7 @@ router.delete('/incoming-stock/:id', (req, res) => {
   const { id } = req.params;
 
   // Get data first to sync stock
-  db.get('SELECT supplier_name, goods_name, weight, arrival_date, is_return_goods FROM incoming_stock WHERE id = ?', [id], (err, data) => {
+  db.get('SELECT supplier_name, goods_name, weight, arrival_date, is_return_goods, return_type FROM incoming_stock WHERE id = ?', [id], (err, data) => {
     if (err) {
       return res.status(500).json({ error: 'Error mengambil data' });
     }
@@ -1623,7 +1658,7 @@ router.delete('/incoming-stock/:id', (req, res) => {
         if (syncErr) {
           console.error('Warning: Error removing stock:', syncErr);
         }
-      });
+      }, data.return_type || null);
 
       reconcileSupplierDpRecords(data.supplier_name, (dpErr) => {
         if (dpErr) {
@@ -1745,7 +1780,7 @@ router.get('/print-nota', (req, res) => {
     `SELECT i.* 
      FROM incoming_stock i 
      WHERE i.arrival_date = ? AND i.supplier_name = ? AND i.is_return_goods = 0
-     ORDER BY i.created_at`,
+     ORDER BY CASE WHEN COALESCE(i.return_type, '') = 'supplier' THEN 1 ELSE 0 END, i.created_at`,
     [date, supplier],
     (err, rows) => {
       if (err) {
@@ -1762,31 +1797,44 @@ router.get('/print-nota', (req, res) => {
       lookupSupplierAddress(supplier, codeHint, (lookupErr, lookedUpAddress) => {
         const supplierAddress = lookedUpAddress || addressOverride;
       
-      // Calculate totals
+      const regularRows = rows.filter((row) => row.return_type !== 'supplier');
+      const supplierReturnRows = rows.filter((row) => row.return_type === 'supplier');
+
+      // Calculate totals (hanya barang baru)
       let totalBal = 0;
       let totalKg = 0;
       let totalAmount = 0;
-      const code = rows[0].code;
       
-      const items = rows.map((row, index) => {
+      const regularItems = regularRows.map((row) => {
         totalBal += toNumber(row.jumlah_karung);
         totalKg += toNumber(row.weight);
         totalAmount += toNumber(row.total_price);
         
         return {
-          no: index + 1,
           goods_name: row.goods_name,
           bal: toNumber(row.jumlah_karung),
           kg: toNumber(row.weight),
           potongan: toNumber(row.potongan_persen),
           price: toNumber(row.price_per_kg),
-          total: toNumber(row.total_price)
+          total: toNumber(row.total_price),
+          is_supplier_return: false
         };
       });
 
+      const supplierReturnItems = supplierReturnRows.map((row) => ({
+        goods_name: formatSupplierReturnNotaName(row.goods_name, row.jumlah_karung, row.return_reason),
+        bal: 0,
+        kg: 0,
+        potongan: 0,
+        price: 0,
+        total: 0,
+        is_supplier_return: true
+      }));
+
+      const items = [...regularItems, ...supplierReturnItems];
+      const firstRow = regularRows[0] || rows[0];
       const dpAwalFromRows = rows.reduce((m, r) => Math.max(m, Number(r.dp_awal) || 0), 0);
       const sisaDpFromRows = rows.reduce((m, r) => Math.max(m, Number(r.sisa_dp) || 0), 0);
-      const firstRow = rows[0];
       const ongkos_lines = buildOngkosLines({
         ongkos_mode: firstRow.ongkos_mode,
         ongkos_harga_tonase: firstRow.ongkos_harga_tonase,
@@ -1818,7 +1866,8 @@ router.get('/print-nota', (req, res) => {
             kg: item.kg,
             potongan: item.potongan,
             price: item.price,
-            total: item.total
+            total: item.total,
+            is_supplier_return: item.is_supplier_return
           })),
           total_bal: totalBal,
           total_kg: totalKg,

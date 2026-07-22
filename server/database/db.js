@@ -95,6 +95,19 @@ if (!forceSqlite && hasMySqlEnv) {
         const next = () => {
           if (i >= alters.length) {
             console.log('✅ Kolom Tanda Terima outgoing_stock siap');
+            pool.query(
+              'ALTER TABLE incoming_stock ADD COLUMN return_type VARCHAR(20) NULL',
+              (rtErr) => {
+                if (rtErr && !/duplicate column/i.test(rtErr.message)) {
+                  console.error('incoming_stock return_type alter:', rtErr.message);
+                }
+                pool.query(
+                  `UPDATE incoming_stock SET return_type = 'factory'
+                   WHERE is_return_goods = 1 AND (return_type IS NULL OR return_type = '')`,
+                  () => {}
+                );
+              }
+            );
             return;
           }
           const sql = alters[i++];

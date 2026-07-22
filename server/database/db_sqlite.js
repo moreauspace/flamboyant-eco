@@ -76,6 +76,15 @@ db.serialize(() => {
     // Ignore error if column already exists
   });
 
+  // return_type: null = barang baru, 'supplier' = retur ke supplier (di nota), 'factory' = retur pabrik
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN return_type TEXT`, (err) => {
+    // Ignore error if column already exists
+  });
+  db.run(
+    `UPDATE incoming_stock SET return_type = 'factory' WHERE is_return_goods = 1 AND (return_type IS NULL OR return_type = '')`,
+    (err) => {}
+  );
+
   // Add jumlah_karung column if it doesn't exist (migration)
   db.run(`ALTER TABLE incoming_stock ADD COLUMN jumlah_karung INTEGER DEFAULT 0`, (err) => {
     // Ignore error if column already exists

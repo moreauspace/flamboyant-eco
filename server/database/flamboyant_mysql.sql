@@ -85,6 +85,7 @@ CREATE TABLE incoming_stock (
   information TEXT,
   is_return_goods INT NOT NULL DEFAULT 0,
   return_reason TEXT,
+  return_type VARCHAR(20) NULL COMMENT 'null=barang baru, supplier=retur ke supplier, factory=retur pabrik',
   price_old DECIMAL(18,6) NULL,
   created_by INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
