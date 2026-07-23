@@ -227,6 +227,10 @@ db.serialize(() => {
     'ALTER TABLE outgoing_stock ADD COLUMN retur_amount REAL DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN rekap_notes TEXT',
     'ALTER TABLE outgoing_stock ADD COLUMN factory_return_taken_at DATETIME',
+    'ALTER TABLE outgoing_stock ADD COLUMN tt_bruto REAL',
+    'ALTER TABLE outgoing_stock ADD COLUMN tt_potongan_persen REAL DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN tt_disc_persen REAL DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN tt_manual INTEGER DEFAULT 0',
   ].forEach((sql) => {
     db.run(sql, () => {});
   });

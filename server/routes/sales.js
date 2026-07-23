@@ -1409,6 +1409,10 @@ router.get('/tagihan-customer/detail', (req, res) => {
           received_weight: i.received_weight != null ? Number(i.received_weight) : null,
           received_quantity: i.received_quantity != null ? Number(i.received_quantity) : null,
           retur_amount: Number(i.retur_amount) || 0,
+          tt_bruto: i.tt_bruto != null ? Number(i.tt_bruto) : null,
+          tt_potongan_persen: Number(i.tt_potongan_persen) || 0,
+          tt_disc_persen: Number(i.tt_disc_persen) || 0,
+          tt_manual: Number(i.tt_manual) === 1,
           tanda_terima_at: i.tanda_terima_at || null,
           information: i.information,
         })),
@@ -1428,7 +1432,8 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
   }
 
   db.all(
-    `SELECT id, weight, quantity, sell_price
+    `SELECT id, weight, quantity, sell_price, customer_address, dp_awal, sisa_dp,
+            nama_sopir, jenis_kendaraan, plat_nomor, payment_status
      FROM outgoing_stock
      WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
     [customer_name, departure_date, account_name],
@@ -1442,19 +1447,41 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
       }
 
       const allowedIds = new Set(notaRows.map((r) => Number(r.id)));
+      const template = notaRows[0];
+
       for (const item of items) {
         const id = Number(item.id);
-        if (!allowedIds.has(id)) {
+        const isNew = !Number.isInteger(id) || id <= 0;
+        if (!isNew && !allowedIds.has(id)) {
           return res.status(400).json({ error: `Barang #${item.id} tidak termasuk nota ini` });
+        }
+        const productName = String(item.product_name || '').trim();
+        if (!productName) {
+          return res.status(400).json({ error: 'Nama barang wajib diisi' });
         }
         const rw = parseFloat(item.received_weight);
         const rq = parseInt(item.received_quantity, 10);
         const returAmount = Math.max(0, parseFloat(item.retur_amount) || 0);
+        const sellPrice = parseFloat(item.sell_price);
+        const bruto = item.tt_bruto == null || item.tt_bruto === ''
+          ? NaN
+          : parseFloat(item.tt_bruto);
+        const potongan = Math.max(0, parseFloat(item.tt_potongan_persen) || 0);
+        const disc = Math.max(0, parseFloat(item.tt_disc_persen) || 0);
         if (Number.isNaN(rw) || rw < 0) {
-          return res.status(400).json({ error: 'Berat diterima tidak valid' });
+          return res.status(400).json({ error: `Berat (KG) tidak valid untuk ${productName}` });
         }
         if (Number.isNaN(rq) || rq < 0) {
-          return res.status(400).json({ error: 'Jumlah ball/karung diterima tidak valid' });
+          return res.status(400).json({ error: `J.KRG tidak valid untuk ${productName}` });
+        }
+        if (Number.isNaN(sellPrice) || sellPrice < 0) {
+          return res.status(400).json({ error: `Harga tidak valid untuk ${productName}` });
+        }
+        if (!Number.isNaN(bruto) && bruto < 0) {
+          return res.status(400).json({ error: `Bruto tidak valid untuk ${productName}` });
+        }
+        if (potongan > 100 || disc > 100) {
+          return res.status(400).json({ error: `Potongan/DISC% tidak boleh lebih dari 100 untuk ${productName}` });
         }
         if (Number.isNaN(returAmount) || returAmount < 0) {
           return res.status(400).json({ error: 'Nilai retur tidak valid' });
@@ -1464,49 +1491,122 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
       let index = 0;
 
-      const updateNext = () => {
-        if (index >= items.length) {
-          fetchNotaTagihanSummary(customer_name, departure_date, account_name, (sumErr, summary) => {
-            if (sumErr) {
-              return res.json({ message: 'Tanda Terima berhasil disimpan' });
-            }
-            res.json({
-              message: 'Tanda Terima berhasil disimpan',
-              summary: summary
-                ? {
-                    total_amount: Number(summary.total_amount) || 0,
-                    nominal: Number(summary.nominal) || 0,
-                    pendapatan_bersih: Number(summary.pendapatan_bersih) || 0,
-                    payment_status: summary.payment_status,
-                  }
-                : null,
-            });
+      const finishSave = () => {
+        fetchNotaTagihanSummary(customer_name, departure_date, account_name, (sumErr, summary) => {
+          if (sumErr) {
+            return res.json({ message: 'Tanda Terima berhasil disimpan' });
+          }
+          res.json({
+            message: 'Tanda Terima berhasil disimpan',
+            summary: summary
+              ? {
+                  total_amount: Number(summary.total_amount) || 0,
+                  nominal: Number(summary.nominal) || 0,
+                  pendapatan_bersih: Number(summary.pendapatan_bersih) || 0,
+                  payment_status: summary.payment_status,
+                }
+              : null,
           });
-          return;
+        });
+      };
+
+      const saveNext = () => {
+        if (index >= items.length) {
+          return finishSave();
         }
 
         const item = items[index++];
         const id = Number(item.id);
+        const isNew = !Number.isInteger(id) || id <= 0;
+        const productName = String(item.product_name || '').trim();
         const receivedWeight = parseFloat(item.received_weight);
         const receivedQuantity = parseInt(item.received_quantity, 10);
         const returAmount = Math.max(0, parseFloat(item.retur_amount) || 0);
+        const sellPrice = parseFloat(item.sell_price) || 0;
+        const brutoRaw = item.tt_bruto == null || item.tt_bruto === ''
+          ? null
+          : parseFloat(item.tt_bruto);
+        const bruto = brutoRaw == null || Number.isNaN(brutoRaw) ? receivedWeight : brutoRaw;
+        const potongan = Math.max(0, parseFloat(item.tt_potongan_persen) || 0);
+        const disc = Math.max(0, parseFloat(item.tt_disc_persen) || 0);
+        const hargaAkhir = sellPrice * (1 - disc / 100);
+        const revenue = Math.round(receivedWeight * hargaAkhir * 1000) / 1000;
+
+        if (isNew) {
+          const shipWeight = receivedWeight;
+          const shipQty = receivedQuantity;
+          const susutKg = 0;
+          db.run(
+            `INSERT INTO outgoing_stock
+             (customer_name, customer_address, departure_date, account_name, product_name,
+              supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity,
+              buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+              information, created_by, dp_awal, sisa_dp,
+              received_weight, received_quantity, tanda_terima_at, susut_kg, retur_amount,
+              tt_bruto, tt_potongan_persen, tt_disc_persen, tt_manual)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?,
+                     ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+            [
+              customer_name,
+              template.customer_address || '',
+              departure_date,
+              account_name,
+              productName,
+              template.nama_sopir || '',
+              template.jenis_kendaraan || '',
+              template.plat_nomor || '',
+              shipWeight,
+              shipQty,
+              sellPrice,
+              revenue,
+              revenue,
+              template.payment_status || 'unpaid',
+              'Ditambah dari Edit Tanda Terima',
+              req.user.id,
+              Number(template.dp_awal) || 0,
+              Number(template.sisa_dp) || 0,
+              receivedWeight,
+              receivedQuantity,
+              now,
+              susutKg,
+              returAmount,
+              bruto,
+              potongan,
+              disc,
+            ],
+            (insErr) => {
+              if (insErr) {
+                console.error('Error inserting tanda terima row:', insErr);
+                return res.status(500).json({ error: 'Error menambah baris Tanda Terima' });
+              }
+              saveNext();
+            }
+          );
+          return;
+        }
+
         const row = notaRows.find((r) => Number(r.id) === id);
-        const sellPrice = parseFloat(row?.sell_price) || 0;
         const shipWeight = parseFloat(row?.weight) || 0;
-        const revenue = Math.round(receivedWeight * sellPrice * 1000) / 1000;
         const susutKg = Math.max(0, Math.round((shipWeight - receivedWeight) * 1000) / 1000);
 
         db.run(
           `UPDATE outgoing_stock
-           SET received_weight = ?,
+           SET product_name = ?,
+               sell_price = ?,
+               received_weight = ?,
                received_quantity = ?,
                tanda_terima_at = ?,
                susut_kg = ?,
                retur_amount = ?,
                revenue_before_fee = ?,
-               revenue_after_fee = ?
+               revenue_after_fee = ?,
+               tt_bruto = ?,
+               tt_potongan_persen = ?,
+               tt_disc_persen = ?
            WHERE id = ? AND customer_name = ? AND departure_date = ? AND account_name = ?`,
           [
+            productName,
+            sellPrice,
             receivedWeight,
             receivedQuantity,
             now,
@@ -1514,6 +1614,9 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
             returAmount,
             revenue,
             revenue,
+            bruto,
+            potongan,
+            disc,
             id,
             customer_name,
             departure_date,
@@ -1524,12 +1627,12 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
               console.error('Error updating tanda terima item:', updErr);
               return res.status(500).json({ error: 'Error menyimpan Tanda Terima' });
             }
-            updateNext();
+            saveNext();
           }
         );
       };
 
-      updateNext();
+      saveNext();
     }
   );
 });
