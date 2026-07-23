@@ -49,7 +49,7 @@ const SupplierReturnStock: React.FC = () => {
   const fetchItems = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await axios.get('/api/sales/supplier-returns', {
+      const response = await axios.get('/api/purchasing/supplier-returns', {
         params: { status }
       });
       setItems(response.data.data || []);
@@ -74,7 +74,7 @@ const SupplierReturnStock: React.FC = () => {
 
     try {
       setBusyId(item.id);
-      await axios.put(`/api/sales/supplier-returns/${item.id}/taken`);
+      await axios.put(`/api/purchasing/supplier-returns/${item.id}/taken`);
       await fetchItems();
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal menandai retur sudah diambil'));
@@ -91,7 +91,7 @@ const SupplierReturnStock: React.FC = () => {
 
     try {
       setBusyId(item.id);
-      await axios.put(`/api/sales/supplier-returns/${item.id}/restore`);
+      await axios.put(`/api/purchasing/supplier-returns/${item.id}/restore`);
       await fetchItems();
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal mengembalikan data ke daftar'));

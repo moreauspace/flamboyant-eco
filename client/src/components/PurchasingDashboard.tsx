@@ -8,6 +8,7 @@ import SupplierList from './SupplierList';
 import SupplierDP from './SupplierDP';
 import ProductTypeList from './ProductTypeList';
 import FactoryReturnList from './FactoryReturnList';
+import SupplierReturnStock from './SupplierReturnStock';
 import JadwalPengambilan from './jadwalPengambilan/JadwalPengambilan';
 
 const PurchasingDashboard: React.FC = () => {
@@ -22,6 +23,7 @@ const PurchasingDashboard: React.FC = () => {
         <Route path="/jadwal-pengambilan" element={<JadwalPengambilan />} />
         <Route path="/product-types" element={<ProductTypeList />} />
         <Route path="/retur-pabrik" element={<FactoryReturnList />} />
+        <Route path="/stok-retur-supplier" element={<SupplierReturnStock />} />
       </Routes>
     </Layout>
   );

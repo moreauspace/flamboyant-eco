@@ -15,10 +15,11 @@ const parseSupplierCodes = (value) =>
 
 const productCodeKey = (productName, code) => `${normalizeName(productName)}|${baseCode(code)}`;
 
+/** Sellable warehouse lots for Catat Barang Keluar: barang baru + retur pabrik.
+ *  Exclude only retur ke supplier (bukan stok jual). */
 const isRegularIncomingLot = (row) => {
   const returnType = String(row.return_type || '').trim().toLowerCase();
-  const isReturn = row.is_return_goods === 1 || row.is_return_goods === true;
-  return !isReturn && returnType !== 'supplier' && returnType !== 'factory';
+  return returnType !== 'supplier';
 };
 
 const codesMatch = (a, b) => {
@@ -412,8 +413,7 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
     `SELECT id, code, goods_name, weight, jumlah_karung, price_per_kg, arrival_date, created_at,
             is_return_goods, return_type
      FROM incoming_stock
-     WHERE is_return_goods = 0
-       AND COALESCE(return_type, '') NOT IN ('supplier', 'factory')
+     WHERE COALESCE(return_type, '') != 'supplier'
        AND UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
      ORDER BY arrival_date ASC, id ASC`,
     [product],
