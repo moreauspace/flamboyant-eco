@@ -142,7 +142,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/tagihan') && !location.pathname.includes('/customers') && !location.pathname.includes('/payment-accounts') && !location.pathname.includes('/customer-dp') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/tagihan') && !location.pathname.includes('/customers') && !location.pathname.includes('/payment-accounts') && !location.pathname.includes('/customer-dp') && !location.pathname.includes('/stok-retur-pabrik') ? 'active' : ''}
                 >
                   📤 Stok Keluar
                 </Link>
@@ -161,6 +161,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   className={isActive(`${basePath}/tagihan`) ? 'active' : ''}
                 >
                   💰 Tagihan
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/stok-retur-pabrik`}
+                  className={isActive(`${basePath}/stok-retur-pabrik`) ? 'active' : ''}
+                >
+                  📦 Stok Retur Pabrik
                 </Link>
               </li>
               <li>

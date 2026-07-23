@@ -1535,6 +1535,123 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
   );
 });
 
+// =========================
+// Stok Retur Pabrik (dari Retur di Tanda Terima)
+// =========================
+
+router.get('/factory-returns', (req, res) => {
+  const status = String(req.query.status || 'pending').toLowerCase();
+  let statusClause = 'AND o.factory_return_taken_at IS NULL';
+  if (status === 'taken') {
+    statusClause = 'AND o.factory_return_taken_at IS NOT NULL';
+  } else if (status === 'all') {
+    statusClause = '';
+  }
+
+  db.all(
+    `SELECT o.*, u.username as created_by_name
+     FROM outgoing_stock o
+     LEFT JOIN users u ON o.created_by = u.id
+     WHERE o.retur_amount > 0
+       AND o.tanda_terima_at IS NOT NULL
+       ${statusClause}
+     ORDER BY o.departure_date DESC, o.customer_name ASC, o.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching factory returns:', err);
+        return res.status(500).json({ error: 'Error mengambil stok retur pabrik' });
+      }
+
+      const data = (rows || []).map((row) => {
+        const weight = toNumber(row.weight);
+        const quantity = toNumber(row.quantity);
+        const receivedWeight = row.received_weight == null ? weight : toNumber(row.received_weight);
+        const receivedQuantity = row.received_quantity == null ? quantity : toNumber(row.received_quantity);
+        return {
+          ...normalizeOutgoingStockRow(row),
+          received_weight: receivedWeight,
+          received_quantity: receivedQuantity,
+          retur_kg: Math.max(0, weight - receivedWeight),
+          retur_ball: Math.max(0, quantity - receivedQuantity),
+          retur_amount: toNumber(row.retur_amount),
+          factory_return_taken_at: row.factory_return_taken_at || null,
+          tanda_terima_at: row.tanda_terima_at || null,
+          created_by_name: row.created_by_name || null
+        };
+      });
+
+      res.json({ data });
+    }
+  );
+});
+
+router.put('/factory-returns/:id/taken', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur pabrik tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, retur_amount, tanda_terima_at, factory_return_taken_at
+     FROM outgoing_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur pabrik' });
+      }
+      if (!row || !(toNumber(row.retur_amount) > 0) || !row.tanda_terima_at) {
+        return res.status(404).json({ error: 'Data retur pabrik tidak ditemukan' });
+      }
+      if (row.factory_return_taken_at) {
+        return res.json({ message: 'Retur sudah ditandai diambil sebelumnya' });
+      }
+      db.run(
+        `UPDATE outgoing_stock SET factory_return_taken_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error marking factory return taken:', updateErr);
+            return res.status(500).json({ error: 'Error menandai retur sudah diambil' });
+          }
+          res.json({ message: 'Retur pabrik ditandai sudah diambil' });
+        }
+      );
+    }
+  );
+});
+
+router.put('/factory-returns/:id/restore', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur pabrik tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, retur_amount, tanda_terima_at FROM outgoing_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur pabrik' });
+      }
+      if (!row || !(toNumber(row.retur_amount) > 0) || !row.tanda_terima_at) {
+        return res.status(404).json({ error: 'Data retur pabrik tidak ditemukan' });
+      }
+      db.run(
+        `UPDATE outgoing_stock SET factory_return_taken_at = NULL WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error restoring factory return:', updateErr);
+            return res.status(500).json({ error: 'Error mengembalikan retur ke daftar' });
+          }
+          res.json({ message: 'Retur pabrik dikembalikan ke daftar stok retur' });
+        }
+      );
+    }
+  );
+});
+
 router.put('/tagihan-customer/lunas', (req, res) => {
   const { customer_name, departure_date, account_name, amount, informasi_tambahan } = req.body;
 

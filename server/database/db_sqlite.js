@@ -226,6 +226,7 @@ db.serialize(() => {
     'ALTER TABLE outgoing_stock ADD COLUMN susut_kg REAL DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN retur_amount REAL DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN rekap_notes TEXT',
+    'ALTER TABLE outgoing_stock ADD COLUMN factory_return_taken_at DATETIME',
   ].forEach((sql) => {
     db.run(sql, () => {});
   });

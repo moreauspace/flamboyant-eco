@@ -90,6 +90,7 @@ if (!forceSqlite && hasMySqlEnv) {
           'ALTER TABLE outgoing_stock ADD COLUMN susut_kg DECIMAL(18,3) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN retur_amount DECIMAL(18,3) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN rekap_notes TEXT',
+          'ALTER TABLE outgoing_stock ADD COLUMN factory_return_taken_at DATETIME NULL',
         ];
         let i = 0;
         const next = () => {

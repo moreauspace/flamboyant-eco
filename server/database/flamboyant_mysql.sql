@@ -144,6 +144,7 @@ CREATE TABLE outgoing_stock (
   susut_kg DECIMAL(18,3) NOT NULL DEFAULT 0,
   retur_amount DECIMAL(18,3) NOT NULL DEFAULT 0,
   rekap_notes TEXT,
+  factory_return_taken_at DATETIME NULL COMMENT 'diisi saat retur dari Tanda Terima sudah diproses/diambil',
   created_by INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
