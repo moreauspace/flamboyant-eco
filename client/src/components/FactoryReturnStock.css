@@ -88,6 +88,17 @@
   color: #1f2937;
 }
 
+.factory-return-stock-products {
+  margin: 0;
+  padding-left: 18px;
+  color: #1f2937;
+  line-height: 1.45;
+}
+
+.factory-return-stock-products li + li {
+  margin-top: 2px;
+}
+
 .factory-return-stock-preview {
   font-weight: 600;
   color: #9a3412;

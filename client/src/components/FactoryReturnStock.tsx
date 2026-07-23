@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import './FactoryReturnStock.css';
 
@@ -18,6 +18,17 @@ interface FactoryReturnItem {
   sell_price?: number;
   tanda_terima_at?: string | null;
   factory_return_taken_at?: string | null;
+}
+
+interface FactoryReturnGroup {
+  key: string;
+  customer_name: string;
+  departure_date: string;
+  product_names: string[];
+  retur_ball: number;
+  retur_kg: number;
+  retur_amount: number;
+  ids: number[];
 }
 
 type ListStatus = 'pending' | 'taken';
@@ -48,11 +59,48 @@ const formatDateId = (value: string) => {
 const formatRupiah = (value: number) =>
   `Rp ${Math.round(Number(value) || 0).toLocaleString('id-ID')}`;
 
+const groupFactoryReturns = (items: FactoryReturnItem[]): FactoryReturnGroup[] => {
+  const map = new Map<string, FactoryReturnGroup>();
+
+  items.forEach((item) => {
+    const dateKey = String(item.departure_date || '').slice(0, 10);
+    const customer = String(item.customer_name || '').trim();
+    const key = `${dateKey}||${customer.toLowerCase()}`;
+    const existing = map.get(key);
+
+    if (!existing) {
+      map.set(key, {
+        key,
+        customer_name: customer,
+        departure_date: dateKey,
+        product_names: [item.product_name],
+        retur_ball: Number(item.retur_ball) || 0,
+        retur_kg: Number(item.retur_kg) || 0,
+        retur_amount: Number(item.retur_amount) || 0,
+        ids: [item.id],
+      });
+      return;
+    }
+
+    if (item.product_name && !existing.product_names.includes(item.product_name)) {
+      existing.product_names.push(item.product_name);
+    }
+    existing.retur_ball += Number(item.retur_ball) || 0;
+    existing.retur_kg += Number(item.retur_kg) || 0;
+    existing.retur_amount += Number(item.retur_amount) || 0;
+    existing.ids.push(item.id);
+  });
+
+  return Array.from(map.values());
+};
+
 const FactoryReturnStock: React.FC = () => {
   const [items, setItems] = useState<FactoryReturnItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [status, setStatus] = useState<ListStatus>('pending');
+
+  const groups = useMemo(() => groupFactoryReturns(items), [items]);
 
   const fetchItems = useCallback(async () => {
     try {
@@ -74,37 +122,63 @@ const FactoryReturnStock: React.FC = () => {
     fetchItems();
   }, [fetchItems]);
 
-  const handleMarkTaken = async (item: FactoryReturnItem) => {
+  const updateGroupStatus = async (
+    group: FactoryReturnGroup,
+    action: 'taken' | 'restore'
+  ) => {
+    const endpoint =
+      action === 'taken'
+        ? (id: number) => `/api/sales/factory-returns/${id}/taken`
+        : (id: number) => `/api/sales/factory-returns/${id}/restore`;
+
+    const results = await Promise.allSettled(
+      group.ids.map((id) => axios.put(endpoint(id)))
+    );
+    const failed = results.filter((result) => result.status === 'rejected');
+    if (failed.length > 0) {
+      throw (failed[0] as PromiseRejectedResult).reason;
+    }
+  };
+
+  const handleMarkTaken = async (group: FactoryReturnGroup) => {
+    const itemLabel =
+      group.product_names.length > 1
+        ? `${group.product_names.length} barang`
+        : group.product_names[0] || 'barang';
     const confirmed = window.confirm(
-      `Tandai retur "${item.product_name}" dari ${item.customer_name} sudah diambil?\n\nData akan hilang dari daftar "Belum diambil", tetapi tetap tersimpan di Tanda Terima / Tagihan.`
+      `Tandai retur ${itemLabel} dari ${group.customer_name} (${formatDateId(group.departure_date)}) sudah diambil?\n\nSemua barang pada nota yang sama akan ditandai sekaligus. Data tetap tersimpan di Tanda Terima / Tagihan.`
     );
     if (!confirmed) return;
 
     try {
-      setBusyId(item.id);
-      await axios.put(`/api/sales/factory-returns/${item.id}/taken`);
+      setBusyKey(group.key);
+      await updateGroupStatus(group, 'taken');
       await fetchItems();
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal menandai retur sudah diambil'));
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
-  const handleRestore = async (item: FactoryReturnItem) => {
+  const handleRestore = async (group: FactoryReturnGroup) => {
+    const itemLabel =
+      group.product_names.length > 1
+        ? `${group.product_names.length} barang`
+        : group.product_names[0] || 'barang';
     const confirmed = window.confirm(
-      `Kembalikan "${item.product_name}" dari ${item.customer_name} ke daftar belum diambil?`
+      `Kembalikan retur ${itemLabel} dari ${group.customer_name} (${formatDateId(group.departure_date)}) ke daftar belum diambil?`
     );
     if (!confirmed) return;
 
     try {
-      setBusyId(item.id);
-      await axios.put(`/api/sales/factory-returns/${item.id}/restore`);
+      setBusyKey(group.key);
+      await updateGroupStatus(group, 'restore');
       await fetchItems();
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal mengembalikan data ke daftar'));
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
@@ -117,6 +191,7 @@ const FactoryReturnStock: React.FC = () => {
             <p>
               Daftar barang retur dari customer/pabrik yang masih disimpan.
               Data masuk otomatis dari tombol Retur pada Tanda Terima.
+              Satu baris = satu customer dan tanggal nota yang sama.
             </p>
           </div>
           <div className="factory-return-stock-tabs">
@@ -155,7 +230,7 @@ const FactoryReturnStock: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {items.length === 0 ? (
+                {groups.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="factory-return-stock-message">
                       {status === 'pending'
@@ -164,35 +239,41 @@ const FactoryReturnStock: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  items.map((item, index) => (
-                    <tr key={item.id}>
+                  groups.map((group, index) => (
+                    <tr key={group.key}>
                       <td>{index + 1}</td>
-                      <td>{formatDateId(item.departure_date)}</td>
-                      <td className="factory-return-stock-strong">{item.customer_name}</td>
-                      <td>{item.product_name}</td>
-                      <td>{item.retur_ball || 0}</td>
-                      <td>{Number(item.retur_kg || 0).toLocaleString('id-ID')}</td>
+                      <td>{formatDateId(group.departure_date)}</td>
+                      <td className="factory-return-stock-strong">{group.customer_name}</td>
+                      <td>
+                        <ul className="factory-return-stock-products">
+                          {group.product_names.map((name) => (
+                            <li key={name}>{name}</li>
+                          ))}
+                        </ul>
+                      </td>
+                      <td>{group.retur_ball || 0}</td>
+                      <td>{Number(group.retur_kg || 0).toLocaleString('id-ID')}</td>
                       <td className="factory-return-stock-preview">
-                        {formatRupiah(item.retur_amount)}
+                        {formatRupiah(group.retur_amount)}
                       </td>
                       <td className="factory-return-stock-actions">
                         {status === 'pending' ? (
                           <button
                             type="button"
                             className="factory-return-stock-take"
-                            onClick={() => handleMarkTaken(item)}
-                            disabled={busyId === item.id}
+                            onClick={() => handleMarkTaken(group)}
+                            disabled={busyKey === group.key}
                           >
-                            {busyId === item.id ? 'Menyimpan...' : 'Sudah Diambil'}
+                            {busyKey === group.key ? 'Menyimpan...' : 'Sudah Diambil'}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className="factory-return-stock-restore"
-                            onClick={() => handleRestore(item)}
-                            disabled={busyId === item.id}
+                            onClick={() => handleRestore(group)}
+                            disabled={busyKey === group.key}
                           >
-                            {busyId === item.id ? 'Menyimpan...' : 'Kembalikan'}
+                            {busyKey === group.key ? 'Menyimpan...' : 'Kembalikan'}
                           </button>
                         )}
                       </td>

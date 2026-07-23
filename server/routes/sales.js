@@ -1,7 +1,7 @@
 const express = require('express');
 const isBlankValue = (value) => value === undefined || value === null || value === '';
 
-const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat');
+const { toNumber, normalizeOutgoingStockRow, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
 const { listProductTypes } = require('../utils/productTypes');
@@ -1531,6 +1531,102 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
       };
 
       updateNext();
+    }
+  );
+});
+
+// =========================
+// Stok Retur Supplier (dari Tabel Retur Supplier di Catat Barang Masuk)
+// =========================
+
+router.get('/supplier-returns', (req, res) => {
+  const status = String(req.query.status || 'pending').toLowerCase();
+  let statusClause = 'AND i.supplier_return_taken_at IS NULL';
+  if (status === 'taken') {
+    statusClause = 'AND i.supplier_return_taken_at IS NOT NULL';
+  } else if (status === 'all') {
+    statusClause = '';
+  }
+
+  db.all(
+    `SELECT i.*, u.username as created_by_name
+     FROM incoming_stock i
+     LEFT JOIN users u ON i.created_by = u.id
+     WHERE i.return_type = 'supplier'
+     ${statusClause}
+     ORDER BY i.arrival_date DESC, i.supplier_name ASC, i.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error fetching supplier returns:', err);
+        return res.status(500).json({ error: 'Error mengambil stok retur supplier' });
+      }
+      res.json({ data: (rows || []).map(normalizeIncomingStockRow) });
+    }
+  );
+});
+
+router.put('/supplier-returns/:id/taken', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur supplier tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, return_type, supplier_return_taken_at FROM incoming_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur supplier' });
+      }
+      if (!row || row.return_type !== 'supplier') {
+        return res.status(404).json({ error: 'Data retur supplier tidak ditemukan' });
+      }
+      if (row.supplier_return_taken_at) {
+        return res.json({ message: 'Barang retur sudah ditandai diambil sebelumnya' });
+      }
+      db.run(
+        `UPDATE incoming_stock SET supplier_return_taken_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error marking supplier return taken:', updateErr);
+            return res.status(500).json({ error: 'Error menandai retur sudah diambil' });
+          }
+          res.json({ message: 'Barang retur ditandai sudah diambil supplier' });
+        }
+      );
+    }
+  );
+});
+
+router.put('/supplier-returns/:id/restore', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID retur supplier tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, return_type FROM incoming_stock WHERE id = ?`,
+    [id],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error memeriksa data retur supplier' });
+      }
+      if (!row || row.return_type !== 'supplier') {
+        return res.status(404).json({ error: 'Data retur supplier tidak ditemukan' });
+      }
+      db.run(
+        `UPDATE incoming_stock SET supplier_return_taken_at = NULL WHERE id = ?`,
+        [id],
+        function(updateErr) {
+          if (updateErr) {
+            console.error('Error restoring supplier return:', updateErr);
+            return res.status(500).json({ error: 'Error mengembalikan retur ke daftar' });
+          }
+          res.json({ message: 'Barang retur dikembalikan ke daftar stok retur' });
+        }
+      );
     }
   );
 });

@@ -114,10 +114,10 @@ const FactoryReturnList: React.FC = () => {
         <div className="factory-return-header">
           <div>
             <h1>Daftar Retur Pabrik</h1>
-            <p>Daftar ini digunakan pada pilihan Nama Barang di Catat Barang Retur Pabrik.</p>
+            <p>Daftar ini digunakan pada pilihan Lokasi Retur Pabrik di Catat Barang Retur Pabrik.</p>
           </div>
           <button type="button" className="factory-return-add" onClick={openAddModal}>
-            + Tambah Barang Retur
+            + Tambah Lokasi Retur
           </button>
         </div>
 
@@ -129,7 +129,7 @@ const FactoryReturnList: React.FC = () => {
               <thead>
                 <tr>
                   <th>No</th>
-                  <th>Nama Barang Retur Pabrik</th>
+                  <th>Nama Lokasi Retur Pabrik</th>
                   <th>Aksi</th>
                 </tr>
               </thead>
@@ -137,7 +137,7 @@ const FactoryReturnList: React.FC = () => {
                 {items.length === 0 ? (
                   <tr>
                     <td colSpan={3} className="factory-return-message">
-                      Belum ada barang retur pabrik
+                      Belum ada lokasi retur pabrik
                     </td>
                   </tr>
                 ) : (
@@ -181,7 +181,7 @@ const FactoryReturnList: React.FC = () => {
           >
             <div className="factory-return-modal-header">
               <h2 id="factory-return-modal-title">
-                {editingItem ? 'Edit Barang Retur Pabrik' : 'Tambah Barang Retur Pabrik'}
+                {editingItem ? 'Edit Lokasi Retur Pabrik' : 'Tambah Lokasi Retur Pabrik'}
               </h2>
               <button
                 type="button"
@@ -194,13 +194,13 @@ const FactoryReturnList: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSubmit}>
-              <label htmlFor="factory-return-name">Nama Barang Retur Pabrik *</label>
+              <label htmlFor="factory-return-name">Nama Lokasi Retur Pabrik *</label>
               <input
                 id="factory-return-name"
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value.toUpperCase())}
-                placeholder="CONTOH: RETUR PPW MERAH"
+                placeholder="CONTOH: NUSANTARA"
                 maxLength={255}
                 required
                 autoFocus

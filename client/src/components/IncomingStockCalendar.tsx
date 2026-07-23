@@ -335,7 +335,7 @@ const IncomingStockCalendar: React.FC = () => {
   }, [selectedDate, selectedSupplier]);
 
   useEffect(() => {
-    if (!showNewForm || editingStockContext || !formData.supplier_name) {
+    if (!showNewForm || editingStockContext || !formData.supplier_name || entryMode === 'return') {
       return;
     }
 
@@ -363,7 +363,7 @@ const IncomingStockCalendar: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [showNewForm, editingStockContext, formData.supplier_name]);
+  }, [showNewForm, editingStockContext, formData.supplier_name, entryMode]);
 
   const fetchDatesWithData = async () => {
     try {
@@ -692,7 +692,27 @@ const IncomingStockCalendar: React.FC = () => {
     resetStockForm();
   };
 
+  const makeFactoryReturnCode = (name: string) =>
+    String(name || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 12);
+
   const handleSupplierSelection = async (supplierName: string) => {
+    // Mode retur pabrik: pilihan dari Daftar Retur Pabrik (bukan Daftar Supplier)
+    if (entryMode === 'return') {
+      dpAutoLoadRef.current = '';
+      setFormData((prev) => ({
+        ...prev,
+        supplier_name: supplierName,
+        supplier_code: makeFactoryReturnCode(supplierName),
+        dp_awal: '',
+        sisa_dp: '',
+      }));
+      return;
+    }
+
     const selectedSupplier = findSupplierMaster(supplierName);
     const { dpAwal } = await fetchSupplierDpFields(supplierName);
 
@@ -1494,9 +1514,8 @@ const IncomingStockCalendar: React.FC = () => {
                   onChange={(e) => setEditFormData({ ...editFormData, goods_name: e.target.value })}
                 >
                   {(() => {
-                    const nameOptions = isFactoryReturnItem(editingItem)
-                      ? factoryReturnTypes
-                      : productTypes;
+                    // Retur pabrik: nama barang dari Jenis Barang; lokasi dari Daftar Retur Pabrik
+                    const nameOptions = productTypes;
                     return (
                       <>
                         {editFormData.goods_name &&
@@ -1832,19 +1851,36 @@ const IncomingStockCalendar: React.FC = () => {
           <div className="form-section">
             <div className="form-row">
               <div className="form-group">
-                <label>Nama Supplier *</label>
+                <label>{entryMode === 'return' ? 'Lokasi Retur Pabrik *' : 'Nama Supplier *'}</label>
                 <select
                   value={formData.supplier_name}
                   onChange={(e) => handleSupplierSelection(e.target.value)}
                   required
                   disabled={isEditing}
                 >
-                  <option value="">Pilih Supplier</option>
-                  {supplierMasterList.map((supplier) => (
-                    <option key={supplier.id} value={supplier.supplier_name}>
-                      {formatSupplierLabel(supplier)}
-                    </option>
-                  ))}
+                  {entryMode === 'return' ? (
+                    <>
+                      <option value="">Pilih Lokasi Retur Pabrik</option>
+                      {formData.supplier_name &&
+                        !factoryReturnTypes.some((item) => item.name === formData.supplier_name) && (
+                          <option value={formData.supplier_name}>{formData.supplier_name}</option>
+                        )}
+                      {factoryReturnTypes.map((item) => (
+                        <option key={item.id} value={item.name}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </>
+                  ) : (
+                    <>
+                      <option value="">Pilih Supplier</option>
+                      {supplierMasterList.map((supplier) => (
+                        <option key={supplier.id} value={supplier.supplier_name}>
+                          {formatSupplierLabel(supplier)}
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
               </div>
               <div className="form-group">
@@ -1858,12 +1894,16 @@ const IncomingStockCalendar: React.FC = () => {
                 />
               </div>
               <div className="form-group">
-                <label>Kode Supplier *</label>
+                <label>{entryMode === 'return' ? 'Kode Lokasi *' : 'Kode Supplier *'}</label>
                 <input
                   type="text"
                   value={formData.supplier_code}
                   readOnly
-                  placeholder="Terisi otomatis dari Daftar Supplier"
+                  placeholder={
+                    entryMode === 'return'
+                      ? 'Terisi otomatis dari Daftar Retur Pabrik'
+                      : 'Terisi otomatis dari Daftar Supplier'
+                  }
                 />
               </div>
             </div>
@@ -2282,11 +2322,11 @@ const IncomingStockCalendar: React.FC = () => {
                             >
                               <option value="">Pilih Barang</option>
                               {item.goods_name &&
-                                !factoryReturnTypes.some((returnType) => returnType.name === item.goods_name) && (
+                                !productTypes.some((productType) => productType.name === item.goods_name) && (
                                   <option value={item.goods_name}>{item.goods_name}</option>
                                 )}
-                              {factoryReturnTypes.map((returnType) => (
-                                <option key={returnType.id} value={returnType.name}>{returnType.name}</option>
+                              {productTypes.map((productType) => (
+                                <option key={productType.id} value={productType.name}>{productType.name}</option>
                               ))}
                             </select>
                           </td>
