@@ -101,26 +101,36 @@ const ensureProductTypesTable = (callback) => {
       return finishProductTypesInitialization(createErr);
     }
 
-    const insertSql = isMySql
-      ? 'INSERT IGNORE INTO product_types (name, sort_order) VALUES (?, ?)'
-      : 'INSERT OR IGNORE INTO product_types (name, sort_order) VALUES (?, ?)';
-    let index = 0;
+    const priceAlterSql = isMySql
+      ? 'ALTER TABLE product_types ADD COLUMN latest_price DECIMAL(18,3) NULL'
+      : 'ALTER TABLE product_types ADD COLUMN latest_price REAL';
 
-    const seedNext = () => {
-      if (index >= DEFAULT_PRODUCT_TYPES.length) {
-        return finishProductTypesInitialization(null);
+    db.run(priceAlterSql, [], (alterErr) => {
+      if (alterErr && !/duplicate column/i.test(String(alterErr.message || ''))) {
+        console.error('Error adding product_types.latest_price:', alterErr);
       }
-      const currentIndex = index++;
-      db.run(insertSql, [DEFAULT_PRODUCT_TYPES[currentIndex], currentIndex + 1], (seedErr) => {
-        if (seedErr) {
-          console.error('Error seeding product types:', seedErr);
-          return finishProductTypesInitialization(seedErr);
-        }
-        seedNext();
-      });
-    };
 
-    seedNext();
+      const insertSql = isMySql
+        ? 'INSERT IGNORE INTO product_types (name, sort_order) VALUES (?, ?)'
+        : 'INSERT OR IGNORE INTO product_types (name, sort_order) VALUES (?, ?)';
+      let index = 0;
+
+      const seedNext = () => {
+        if (index >= DEFAULT_PRODUCT_TYPES.length) {
+          return finishProductTypesInitialization(null);
+        }
+        const currentIndex = index++;
+        db.run(insertSql, [DEFAULT_PRODUCT_TYPES[currentIndex], currentIndex + 1], (seedErr) => {
+          if (seedErr) {
+            console.error('Error seeding product types:', seedErr);
+            return finishProductTypesInitialization(seedErr);
+          }
+          seedNext();
+        });
+      };
+
+      seedNext();
+    });
   });
 };
 
@@ -128,7 +138,7 @@ const listProductTypes = (callback) => {
   ensureProductTypesTable((readyErr) => {
     if (readyErr) return callback(readyErr);
     db.all(
-      `SELECT id, name, sort_order, created_at, updated_at
+      `SELECT id, name, sort_order, latest_price, created_at, updated_at
        FROM product_types
        ORDER BY sort_order ASC, name ASC`,
       [],

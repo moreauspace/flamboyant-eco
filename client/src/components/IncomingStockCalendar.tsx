@@ -96,6 +96,7 @@ interface SupplierMaster {
 interface ProductType {
   id: number;
   name: string;
+  latest_price?: number | null;
 }
 
 const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -239,6 +240,9 @@ const IncomingStockCalendar: React.FC = () => {
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
   const [factoryReturnTypes, setFactoryReturnTypes] = useState<ProductType[]>([]);
+  const [showHargaBarangModal, setShowHargaBarangModal] = useState(false);
+  const [hargaBarangDraft, setHargaBarangDraft] = useState<Record<number, string>>({});
+  const [hargaBarangSaving, setHargaBarangSaving] = useState(false);
   const dpAutoLoadRef = useRef<string>('');
   const nextRowKeyRef = useRef(1);
   const isSavingRef = useRef(false);
@@ -508,6 +512,67 @@ const IncomingStockCalendar: React.FC = () => {
       console.error('Error fetching product types:', error);
       setProductTypes([]);
     }
+  };
+
+  const openHargaBarangModal = async () => {
+    setHargaBarangDraft({});
+    await fetchProductTypes();
+    setShowHargaBarangModal(true);
+  };
+
+  const closeHargaBarangModal = () => {
+    if (hargaBarangSaving) return;
+    setShowHargaBarangModal(false);
+  };
+
+  const updateHargaBarangDraft = (id: number, value: string) => {
+    setHargaBarangDraft((prev) => ({
+      ...prev,
+      [id]: formatPricePerKgInput(value),
+    }));
+  };
+
+  const getHargaBarangDisplay = (item: ProductType) => {
+    if (Object.prototype.hasOwnProperty.call(hargaBarangDraft, item.id)) {
+      return hargaBarangDraft[item.id];
+    }
+    if (item.latest_price == null || Number(item.latest_price) <= 0) return '';
+    return formatPricePerKgInput(String(Math.round(Number(item.latest_price))));
+  };
+
+  const saveHargaBarang = async () => {
+    try {
+      setHargaBarangSaving(true);
+      const items = productTypes.map((item) => {
+        const raw = getHargaBarangDisplay(item);
+        const parsed = raw.trim() === '' ? null : parseThousandsNumber(raw);
+        if (parsed != null && (Number.isNaN(parsed) || parsed < 0)) {
+          throw new Error(`Harga tidak valid untuk ${item.name}`);
+        }
+        return {
+          id: item.id,
+          latest_price: parsed,
+        };
+      });
+
+      await axios.put('/api/purchasing/product-types-prices', { items });
+      setHargaBarangDraft({});
+      await fetchProductTypes();
+      setShowHargaBarangModal(false);
+      showNotification('Harga barang berhasil disimpan');
+    } catch (error: any) {
+      alert(error?.message || error?.response?.data?.error || 'Gagal menyimpan harga barang');
+    } finally {
+      setHargaBarangSaving(false);
+    }
+  };
+
+  const getLatestPriceForGoods = (goodsName: string) => {
+    const match = productTypes.find(
+      (item) => String(item.name || '').trim().toUpperCase() === String(goodsName || '').trim().toUpperCase()
+    );
+    const price = Number(match?.latest_price);
+    return Number.isFinite(price) && price > 0 ? price : null;
   };
 
   const fetchFactoryReturnTypes = async () => {
@@ -847,7 +912,14 @@ const IncomingStockCalendar: React.FC = () => {
   const handleItemChange = (index: number, field: string, value: string) => {
     setFormData((prev) => {
       const newItems = [...prev.items];
-      newItems[index] = { ...newItems[index], [field]: value };
+      const nextItem = { ...newItems[index], [field]: value };
+      if (field === 'goods_name') {
+        const latestPrice = getLatestPriceForGoods(value);
+        if (latestPrice != null) {
+          nextItem.price_per_kg = formatPricePerKgInput(String(Math.round(latestPrice)));
+        }
+      }
+      newItems[index] = nextItem;
       return { ...prev, items: newItems };
     });
   };
@@ -2430,6 +2502,9 @@ const IncomingStockCalendar: React.FC = () => {
       {!showNewForm && !selectedDate && (
         <div className="calendar-action-bar">
           <div className="calendar-action-group">
+            <button type="button" className="btn-action-bar" onClick={openHargaBarangModal}>
+              Harga Barang
+            </button>
             <button type="button" className="btn-action-bar" onClick={openRekapSpreadsheet}>
               Rekap Pembelian
             </button>
@@ -2443,6 +2518,69 @@ const IncomingStockCalendar: React.FC = () => {
         </div>
       )}
       {renderContent()}
+
+      {showHargaBarangModal && (
+        <div className="harga-barang-overlay" onClick={closeHargaBarangModal}>
+          <div className="harga-barang-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="harga-barang-header">
+              <div>
+                <h3>Harga Barang</h3>
+                <p>Update harga terbaru per jenis barang. Harga ini otomatis mengisi Harga per kg saat Catat Barang Baru dari Supplier.</p>
+              </div>
+              <button type="button" className="harga-barang-close" onClick={closeHargaBarangModal} disabled={hargaBarangSaving}>
+                ×
+              </button>
+            </div>
+            <div className="harga-barang-body">
+              {productTypes.length === 0 ? (
+                <p className="harga-barang-empty">Belum ada jenis barang. Tambahkan dulu di menu Jenis Barang.</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Jenis Barang</th>
+                      <th>Harga Terbaru (per kg)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {productTypes.map((item, index) => (
+                      <tr key={item.id}>
+                        <td>{index + 1}</td>
+                        <td className="harga-barang-name">{item.name}</td>
+                        <td>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            className="harga-barang-input"
+                            value={getHargaBarangDisplay(item)}
+                            onChange={(e) => updateHargaBarangDraft(item.id, e.target.value)}
+                            placeholder="Contoh: 6300"
+                            disabled={hargaBarangSaving}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="harga-barang-actions">
+              <button type="button" className="btn-harga-cancel" onClick={closeHargaBarangModal} disabled={hargaBarangSaving}>
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn-harga-save"
+                onClick={saveHargaBarang}
+                disabled={hargaBarangSaving || productTypes.length === 0}
+              >
+                {hargaBarangSaving ? 'Menyimpan...' : 'Simpan Harga'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showEntryTypeMenu && (
         <div className="entry-type-overlay" onClick={() => setShowEntryTypeMenu(false)}>

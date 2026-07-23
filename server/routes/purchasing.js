@@ -294,21 +294,55 @@ router.post('/product-types', (req, res) => {
 
 router.put('/product-types/:id', (req, res) => {
   const id = Number(req.params.id);
-  const name = String(req.body.name || '').trim().toUpperCase();
   if (!Number.isInteger(id) || id <= 0) {
     return res.status(400).json({ error: 'ID jenis barang tidak valid' });
   }
-  if (!name) {
+
+  const hasName = Object.prototype.hasOwnProperty.call(req.body || {}, 'name');
+  const hasPrice = Object.prototype.hasOwnProperty.call(req.body || {}, 'latest_price');
+  if (!hasName && !hasPrice) {
+    return res.status(400).json({ error: 'Tidak ada data yang diubah' });
+  }
+
+  const name = hasName ? String(req.body.name || '').trim().toUpperCase() : null;
+  if (hasName && !name) {
     return res.status(400).json({ error: 'Nama jenis barang wajib diisi' });
+  }
+
+  let latestPrice = null;
+  if (hasPrice) {
+    if (req.body.latest_price === null || req.body.latest_price === '') {
+      latestPrice = null;
+    } else {
+      const parsed = parseThousandsNumber(req.body.latest_price);
+      if (Number.isNaN(parsed) || parsed < 0) {
+        return res.status(400).json({ error: 'Harga barang tidak valid' });
+      }
+      latestPrice = parsed;
+    }
   }
 
   ensureProductTypesTable((readyErr) => {
     if (readyErr) {
       return res.status(500).json({ error: 'Error menyiapkan data jenis barang' });
     }
+
+    const sets = [];
+    const params = [];
+    if (hasName) {
+      sets.push('name = ?');
+      params.push(name);
+    }
+    if (hasPrice) {
+      sets.push('latest_price = ?');
+      params.push(latestPrice);
+    }
+    sets.push('updated_at = CURRENT_TIMESTAMP');
+    params.push(id);
+
     db.run(
-      'UPDATE product_types SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [name, id],
+      `UPDATE product_types SET ${sets.join(', ')} WHERE id = ?`,
+      params,
       function(err) {
         if (err) {
           if (isDuplicateError(err)) {
@@ -323,6 +357,59 @@ router.put('/product-types/:id', (req, res) => {
         res.json({ message: 'Jenis barang berhasil diubah' });
       }
     );
+  });
+});
+
+router.put('/product-types-prices', (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : null;
+  if (!items || items.length === 0) {
+    return res.status(400).json({ error: 'Daftar harga barang diperlukan' });
+  }
+
+  ensureProductTypesTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Error menyiapkan data jenis barang' });
+    }
+
+    const normalized = [];
+    for (const item of items) {
+      const id = Number(item.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'ID jenis barang tidak valid' });
+      }
+      let latestPrice = null;
+      if (item.latest_price !== null && item.latest_price !== undefined && item.latest_price !== '') {
+        const parsed = parseThousandsNumber(item.latest_price);
+        if (Number.isNaN(parsed) || parsed < 0) {
+          return res.status(400).json({ error: `Harga tidak valid untuk ID ${id}` });
+        }
+        latestPrice = parsed;
+      }
+      normalized.push({ id, latest_price: latestPrice });
+    }
+
+    let index = 0;
+    const updateNext = () => {
+      if (index >= normalized.length) {
+        return res.json({ message: 'Harga barang berhasil disimpan' });
+      }
+      const current = normalized[index++];
+      db.run(
+        `UPDATE product_types
+         SET latest_price = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [current.latest_price, current.id],
+        (updErr) => {
+          if (updErr) {
+            console.error('Error updating product type price:', updErr);
+            return res.status(500).json({ error: 'Error menyimpan harga barang' });
+          }
+          updateNext();
+        }
+      );
+    };
+
+    updateNext();
   });
 });
 
