@@ -123,6 +123,29 @@ if (!forceSqlite && hasMySqlEnv) {
                         if (ongkosErr && !/duplicate column/i.test(ongkosErr.message)) {
                           console.error('incoming_stock ongkos_ditanggung alter:', ongkosErr.message);
                         }
+                        pool.query(
+                          "ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung_tonase VARCHAR(20) NOT NULL DEFAULT 'supplier'",
+                          (tonaseErr) => {
+                            if (tonaseErr && !/duplicate column/i.test(tonaseErr.message)) {
+                              console.error('incoming_stock ongkos_ditanggung_tonase alter:', tonaseErr.message);
+                            }
+                            pool.query(
+                              "ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung_non_tonase VARCHAR(20) NOT NULL DEFAULT 'supplier'",
+                              (nonErr) => {
+                                if (nonErr && !/duplicate column/i.test(nonErr.message)) {
+                                  console.error('incoming_stock ongkos_ditanggung_non_tonase alter:', nonErr.message);
+                                }
+                                pool.query(
+                                  `UPDATE incoming_stock
+                                   SET ongkos_ditanggung_tonase = COALESCE(NULLIF(ongkos_ditanggung_tonase, ''), ongkos_ditanggung, 'supplier'),
+                                       ongkos_ditanggung_non_tonase = COALESCE(NULLIF(ongkos_ditanggung_non_tonase, ''), ongkos_ditanggung, 'supplier')
+                                   WHERE ongkos_ditanggung IS NOT NULL`,
+                                  () => {}
+                                );
+                              }
+                            );
+                          }
+                        );
                       }
                     );
                   }
@@ -198,7 +221,15 @@ if (!forceSqlite && hasMySqlEnv) {
               (pErr) => {
                 if (pErr) console.error('❌ employee_debt_payments ensure:', pErr.message);
                 else console.log('✅ Tabel employee_debt_payments siap');
-                ensureOutgoingTtColumns();
+                pool.query(
+                  'ALTER TABLE payment_accounts ADD COLUMN is_invoice TINYINT(1) NOT NULL DEFAULT 0',
+                  (invErr) => {
+                    if (invErr && !/duplicate column/i.test(invErr.message)) {
+                      console.error('payment_accounts is_invoice alter:', invErr.message);
+                    }
+                    ensureOutgoingTtColumns();
+                  }
+                );
               }
             );
           }

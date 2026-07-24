@@ -2,7 +2,7 @@ const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
 const { computeNotaPayment } = require('../utils/notaPayment');
-const { buildOngkosLines } = require('../utils/notaPembelianHtml');
+const { buildOngkosLines, summarizeOngkosLines } = require('../utils/notaPembelianHtml');
 const { postTagihanSupplierPayment } = require('../utils/moneyMutation');
 
 const router = express.Router();
@@ -150,9 +150,12 @@ const mapSupplierTagihanRow = (row) => {
     ongkos_keterangan: row.ongkos_keterangan,
     ongkos_keterangan_non_tonase: row.ongkos_keterangan_non_tonase,
     total_berat: Number(row.ongkos_total_berat) || totalWeight,
+    ongkos_ditanggung: row.ongkos_ditanggung,
+    ongkos_ditanggung_tonase: row.ongkos_ditanggung_tonase,
+    ongkos_ditanggung_non_tonase: row.ongkos_ditanggung_non_tonase,
   });
-  const ongkosTotal = ongkosLines.reduce((sum, line) => sum + (Number(line.total) || 0), 0);
-  const tagihanSebelumDp = Math.max(0, totalAmount - ongkosTotal);
+  const { supplierTotal, companyTotal, allTotal: ongkosTotal } = summarizeOngkosLines(ongkosLines);
+  const tagihanSebelumDp = Math.max(0, totalAmount - supplierTotal + companyTotal);
   const paymentInfo = computeNotaPayment(
     tagihanSebelumDp,
     Number(row.dp_awal) || 0,

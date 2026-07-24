@@ -1099,7 +1099,7 @@ router.delete('/customers/:id', (req, res) => {
 
 router.get('/payment-accounts', (req, res) => {
   db.all(
-    `SELECT id, account_name, bank_name, account_number, created_at, updated_at
+    `SELECT id, account_name, bank_name, account_number, COALESCE(is_invoice, 0) AS is_invoice, created_at, updated_at
      FROM payment_accounts
      ORDER BY account_name ASC`,
     [],
@@ -1108,13 +1108,17 @@ router.get('/payment-accounts', (req, res) => {
         console.error('Error fetching payment accounts:', err);
         return res.status(500).json({ error: 'Error mengambil data akun pembayaran' });
       }
-      res.json({ data: rows || [] });
+      const data = (rows || []).map((row) => ({
+        ...row,
+        is_invoice: row.is_invoice === 1 || row.is_invoice === true || row.is_invoice === '1',
+      }));
+      res.json({ data });
     }
   );
 });
 
 router.post('/payment-accounts', (req, res) => {
-  const { account_name, bank_name, account_number } = req.body;
+  const { account_name, bank_name, account_number, is_invoice } = req.body;
 
   if (!account_name || !String(account_name).trim()) {
     return res.status(400).json({ error: 'Nama rekening wajib diisi' });
@@ -1126,13 +1130,16 @@ router.post('/payment-accounts', (req, res) => {
     return res.status(400).json({ error: 'Nomor rekening wajib diisi' });
   }
 
+  const isInvoiceFlag = is_invoice === true || is_invoice === 1 || is_invoice === '1' ? 1 : 0;
+
   db.run(
-    `INSERT INTO payment_accounts (account_name, bank_name, account_number, created_by)
-     VALUES (?, ?, ?, ?)`,
+    `INSERT INTO payment_accounts (account_name, bank_name, account_number, is_invoice, created_by)
+     VALUES (?, ?, ?, ?, ?)`,
     [
       String(account_name).trim(),
       String(bank_name).trim(),
       String(account_number).trim(),
+      isInvoiceFlag,
       req.user.id
     ],
     function(err) {
@@ -1147,7 +1154,7 @@ router.post('/payment-accounts', (req, res) => {
 
 router.put('/payment-accounts/:id', (req, res) => {
   const { id } = req.params;
-  const { account_name, bank_name, account_number } = req.body;
+  const { account_name, bank_name, account_number, is_invoice } = req.body;
 
   if (!account_name || !String(account_name).trim()) {
     return res.status(400).json({ error: 'Nama rekening wajib diisi' });
@@ -1159,14 +1166,17 @@ router.put('/payment-accounts/:id', (req, res) => {
     return res.status(400).json({ error: 'Nomor rekening wajib diisi' });
   }
 
+  const isInvoiceFlag = is_invoice === true || is_invoice === 1 || is_invoice === '1' ? 1 : 0;
+
   db.run(
     `UPDATE payment_accounts
-     SET account_name = ?, bank_name = ?, account_number = ?, updated_at = CURRENT_TIMESTAMP
+     SET account_name = ?, bank_name = ?, account_number = ?, is_invoice = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
     [
       String(account_name).trim(),
       String(bank_name).trim(),
       String(account_number).trim(),
+      isInvoiceFlag,
       id
     ],
     function(err) {
@@ -1273,6 +1283,9 @@ const mapTagihanListRow = (row) => {
     payment_status: paymentInfo.payment_status,
     tanda_terima_complete: itemCount > 0 && ttCount >= itemCount,
     tt_count: ttCount,
+    is_invoice: row.is_invoice === 1 || row.is_invoice === true || row.is_invoice === '1',
+    bank_name: row.bank_name || '',
+    account_number: row.account_number || '',
     created_at: row.created_at,
   };
 };
@@ -1297,8 +1310,12 @@ router.get('/tagihan-customer', (req, res) => {
        MAX(COALESCE(o.potongan_kualitas, 0)) AS potongan_kualitas,
        MAX(o.potongan_alasan) AS potongan_alasan,
        COALESCE(MAX(o.payment_status), 'unpaid') AS payment_status,
-       MIN(o.created_at) AS created_at
+       MIN(o.created_at) AS created_at,
+       MAX(COALESCE(pa.is_invoice, 0)) AS is_invoice,
+       MAX(pa.bank_name) AS bank_name,
+       MAX(pa.account_number) AS account_number
      FROM outgoing_stock o
+     LEFT JOIN payment_accounts pa ON pa.account_name = o.account_name
      GROUP BY o.customer_name, o.departure_date, o.account_name
      ORDER BY o.departure_date DESC, o.customer_name ASC`,
     [],
@@ -1373,50 +1390,69 @@ router.get('/tagihan-customer/detail', (req, res) => {
         potonganKualitas
       );
 
-      res.json({
-        nota: {
-          customer_name,
-          customer_address: items[0].customer_address || '',
-          departure_date,
-          account_name,
-          total_amount: totalAmount,
-          total_sj_amount: Math.round(totalSjAmount * 1000) / 1000,
-          total_tt_amount: tandaTerimaComplete ? Math.round(totalTtAmount * 1000) / 1000 : null,
-          total_weight: totalWeight,
-          total_quantity: totalQuantity,
-          dp_awal: dpAwal,
-          sisa_dp: sisaDp,
-          dp_used: paymentInfo.dp_used,
-          potongan_kualitas: paymentInfo.potongan_kualitas,
-          potongan_alasan: potonganAlasan,
-          pendapatan_bersih: paymentInfo.pendapatan_bersih,
-          nominal_total: paymentInfo.nominal_total,
-          payment_paid_amount: paymentInfo.payment_paid_amount,
-          nominal: paymentInfo.nominal,
-          payment_status: paymentInfo.payment_status,
-          tanda_terima_complete: tandaTerimaComplete,
-          created_by_name: items[0].created_by_name,
-        },
-        items: items.map((i) => ({
-          id: i.id,
-          product_name: i.product_name,
-          weight: Number(i.weight) || 0,
-          quantity: Number(i.quantity) || 0,
-          sell_price: Number(i.sell_price) || 0,
-          buy_price: Number(i.buy_price) || 0,
-          revenue_before_fee: Number(i.revenue_before_fee) || 0,
-          revenue_after_fee: Number(i.revenue_after_fee) || 0,
-          received_weight: i.received_weight != null ? Number(i.received_weight) : null,
-          received_quantity: i.received_quantity != null ? Number(i.received_quantity) : null,
-          retur_amount: Number(i.retur_amount) || 0,
-          tt_bruto: i.tt_bruto != null ? Number(i.tt_bruto) : null,
-          tt_potongan_persen: Number(i.tt_potongan_persen) || 0,
-          tt_disc_persen: Number(i.tt_disc_persen) || 0,
-          tt_manual: Number(i.tt_manual) === 1,
-          tanda_terima_at: i.tanda_terima_at || null,
-          information: i.information,
-        })),
-      });
+      db.get(
+        `SELECT account_name, bank_name, account_number, COALESCE(is_invoice, 0) AS is_invoice
+         FROM payment_accounts
+         WHERE account_name = ?
+         LIMIT 1`,
+        [account_name],
+        (accountErr, accountRow) => {
+          if (accountErr) {
+            console.error('Error fetching payment account for nota detail:', accountErr);
+          }
+
+          res.json({
+            nota: {
+              customer_name,
+              customer_address: items[0].customer_address || '',
+              departure_date,
+              account_name,
+              total_amount: totalAmount,
+              total_sj_amount: Math.round(totalSjAmount * 1000) / 1000,
+              total_tt_amount: tandaTerimaComplete ? Math.round(totalTtAmount * 1000) / 1000 : null,
+              total_weight: totalWeight,
+              total_quantity: totalQuantity,
+              dp_awal: dpAwal,
+              sisa_dp: sisaDp,
+              dp_used: paymentInfo.dp_used,
+              potongan_kualitas: paymentInfo.potongan_kualitas,
+              potongan_alasan: potonganAlasan,
+              pendapatan_bersih: paymentInfo.pendapatan_bersih,
+              nominal_total: paymentInfo.nominal_total,
+              payment_paid_amount: paymentInfo.payment_paid_amount,
+              nominal: paymentInfo.nominal,
+              payment_status: paymentInfo.payment_status,
+              tanda_terima_complete: tandaTerimaComplete,
+              created_by_name: items[0].created_by_name,
+              is_invoice:
+                accountRow?.is_invoice === 1 ||
+                accountRow?.is_invoice === true ||
+                accountRow?.is_invoice === '1',
+              bank_name: accountRow?.bank_name || '',
+              account_number: accountRow?.account_number || '',
+            },
+            items: items.map((i) => ({
+              id: i.id,
+              product_name: i.product_name,
+              weight: Number(i.weight) || 0,
+              quantity: Number(i.quantity) || 0,
+              sell_price: Number(i.sell_price) || 0,
+              buy_price: Number(i.buy_price) || 0,
+              revenue_before_fee: Number(i.revenue_before_fee) || 0,
+              revenue_after_fee: Number(i.revenue_after_fee) || 0,
+              received_weight: i.received_weight != null ? Number(i.received_weight) : null,
+              received_quantity: i.received_quantity != null ? Number(i.received_quantity) : null,
+              retur_amount: Number(i.retur_amount) || 0,
+              tt_bruto: i.tt_bruto != null ? Number(i.tt_bruto) : null,
+              tt_potongan_persen: Number(i.tt_potongan_persen) || 0,
+              tt_disc_persen: Number(i.tt_disc_persen) || 0,
+              tt_manual: Number(i.tt_manual) === 1,
+              tanda_terima_at: i.tanda_terima_at || null,
+              information: i.information,
+            })),
+          });
+        }
+      );
     }
   );
 });

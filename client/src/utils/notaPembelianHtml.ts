@@ -25,11 +25,13 @@ export const formatSupplierReturnNotaName = (
   return `RETUR ${detail}${karungPart ? ` ${karungPart}` : ''}`.trim();
 };
 
+export type OngkosDitanggung = 'supplier' | 'company';
+
 export interface NotaOngkosLine {
   label: string;
   harga: number | null;
   total: number;
-  ditanggung?: 'supplier' | 'company';
+  ditanggung?: OngkosDitanggung;
 }
 
 export interface NotaPembelianData {
@@ -45,8 +47,10 @@ export interface NotaPembelianData {
   dp_awal: number;
   sisa_dp: number;
   final_payment: number;
-  ongkos_ditanggung?: 'supplier' | 'company';
 }
+
+const normalizeDitanggung = (value?: string | null): OngkosDitanggung =>
+  String(value || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
 
 export const buildOngkosLines = (params: {
   ongkos_mode?: string;
@@ -55,7 +59,10 @@ export const buildOngkosLines = (params: {
   ongkos_keterangan?: string;
   ongkos_keterangan_non_tonase?: string;
   total_berat?: number;
-  ongkos_ditanggung?: 'supplier' | 'company';
+  /** @deprecated gunakan ongkos_ditanggung_tonase / non_tonase */
+  ongkos_ditanggung?: OngkosDitanggung | string;
+  ongkos_ditanggung_tonase?: OngkosDitanggung | string;
+  ongkos_ditanggung_non_tonase?: OngkosDitanggung | string;
 }): NotaOngkosLine[] => {
   const modes = new Set(
     String(params.ongkos_mode || '')
@@ -63,10 +70,13 @@ export const buildOngkosLines = (params: {
       .map((m) => m.trim())
       .filter(Boolean)
   );
-  const ditanggung =
-    String(params.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
-      ? 'company'
-      : 'supplier';
+  const fallback = normalizeDitanggung(params.ongkos_ditanggung);
+  const ditanggungTonase = normalizeDitanggung(
+    params.ongkos_ditanggung_tonase ?? fallback
+  );
+  const ditanggungNonTonase = normalizeDitanggung(
+    params.ongkos_ditanggung_non_tonase ?? fallback
+  );
   const lines: NotaOngkosLine[] = [];
 
   if (modes.has('tonase')) {
@@ -76,10 +86,10 @@ export const buildOngkosLines = (params: {
     const keterangan = String(params.ongkos_keterangan || '').trim();
     if (total > 0 || keterangan) {
       lines.push({
-        label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
+        label: keterangan.toUpperCase(),
         harga,
         total,
-        ditanggung,
+        ditanggung: ditanggungTonase,
       });
     }
   }
@@ -89,15 +99,40 @@ export const buildOngkosLines = (params: {
     const keterangan = String(params.ongkos_keterangan_non_tonase || '').trim();
     if (total > 0 || keterangan) {
       lines.push({
-        label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
+        label: keterangan.toUpperCase(),
         harga: null,
         total,
-        ditanggung,
+        ditanggung: ditanggungNonTonase,
       });
     }
   }
 
   return lines;
+};
+
+export const summarizeOngkosLines = (lines: NotaOngkosLine[] = []) => {
+  let supplierTotal = 0;
+  let companyTotal = 0;
+  lines.forEach((line) => {
+    const total = toNumber(line.total);
+    if (normalizeDitanggung(line.ditanggung) === 'company') {
+      companyTotal += total;
+    } else {
+      supplierTotal += total;
+    }
+  });
+  return { supplierTotal, companyTotal, allTotal: supplierTotal + companyTotal };
+};
+
+/** Transfer = total barang - (DP - sisa DP) - ongkos supplier + ongkos perusahaan */
+export const calculateNotaTransfer = (
+  totalAmount: number,
+  dpAwal: number,
+  sisaDp: number,
+  ongkosLines: NotaOngkosLine[] = []
+) => {
+  const { supplierTotal, companyTotal } = summarizeOngkosLines(ongkosLines);
+  return toNumber(totalAmount) - (toNumber(dpAwal) - toNumber(sisaDp)) - supplierTotal + companyTotal;
 };
 
 const formatRupiah = (value: number) => `Rp ${Math.round(value).toLocaleString('id-ID')}`;
@@ -107,15 +142,14 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
 
+  const { supplierTotal, companyTotal } = summarizeOngkosLines(data.ongkos_lines);
   const ongkosDeductible = data.ongkos_lines.filter(
-    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') !== 'company'
+    (line) => normalizeDitanggung(line.ditanggung) !== 'company'
   );
   const ongkosCompany = data.ongkos_lines.filter(
-    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') === 'company'
+    (line) => normalizeDitanggung(line.ditanggung) === 'company'
   );
-  const ongkosTotal = ongkosDeductible.reduce((sum, line) => sum + toNumber(line.total), 0);
-  const ongkosCompanyTotal = ongkosCompany.reduce((sum, line) => sum + toNumber(line.total), 0);
-  const netJumlah = toNumber(data.total_amount) - ongkosTotal;
+  const netJumlah = toNumber(data.total_amount) - supplierTotal + companyTotal;
 
   const formatQty = (value: number) => {
     const n = toNumber(value);
@@ -169,7 +203,7 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
       (line) => `
       <tr class="ongkos-row ongkos-company-row">
         <td class="col-no"></td>
-        <td class="col-name">${line.label} (DITANGGUNG PERUSAHAAN)</td>
+        <td class="col-name">${line.label ? `${line.label} (DITANGGUNG PERUSAHAAN)` : '(DITANGGUNG PERUSAHAAN)'}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
         <td class="col-pot"></td>
@@ -245,36 +279,29 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      font-size: 13px;
     }
     table.nota-table th,
     table.nota-table td {
       border: 1px solid #000;
       padding: 4px 6px;
+      font-size: 13px;
       vertical-align: middle;
     }
-    table.nota-table .col-no,
-    table.nota-table .col-bal,
-    table.nota-table .col-kg,
-    table.nota-table .col-pot {
-      padding: 4px 2px;
-    }
     table.nota-table thead th {
-      background: #c6e0b4;
-      color: #000;
-      font-weight: 700;
       text-align: center;
+      font-weight: 700;
+      background: #fff;
     }
-    col.c-no { width: 3%; }
-    col.c-name { width: 40%; }
-    col.c-bal { width: 4%; }
-    col.c-kg { width: 7%; }
-    col.c-pot { width: 4%; }
-    col.c-harga { width: 19%; }
-    col.c-jumlah { width: 23%; }
+    .c-no { width: 40px; }
+    .c-name { width: auto; }
+    .c-bal { width: 70px; }
+    .c-kg { width: 90px; }
+    .c-pot { width: 55px; }
+    .c-harga { width: 110px; }
+    .c-jumlah { width: 130px; }
     .col-no { text-align: center; }
     .col-name { text-align: left; }
-    .col-bal, .col-kg, .col-pot { text-align: center; font-size: 12px; }
+    .col-bal, .col-kg, .col-pot { text-align: center; }
     .col-money { text-align: right; white-space: nowrap; }
     .summary-row td {
       font-weight: 700;

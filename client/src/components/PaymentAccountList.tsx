@@ -7,12 +7,14 @@ interface PaymentAccount {
   account_name: string;
   bank_name: string;
   account_number: string;
+  is_invoice?: boolean | number;
 }
 
 const initialForm = {
   account_name: '',
   bank_name: '',
-  account_number: ''
+  account_number: '',
+  is_invoice: false,
 };
 
 const PaymentAccountList: React.FC = () => {
@@ -62,7 +64,8 @@ const PaymentAccountList: React.FC = () => {
     setFormData({
       account_name: account.account_name || '',
       bank_name: account.bank_name || '',
-      account_number: account.account_number || ''
+      account_number: account.account_number || '',
+      is_invoice: Boolean(account.is_invoice),
     });
   };
 
@@ -113,6 +116,14 @@ const PaymentAccountList: React.FC = () => {
                 onChange={(e) => setFormData({ ...formData, account_number: e.target.value })}
                 required
               />
+              <label className="payment-account-invoice-check">
+                <input
+                  type="checkbox"
+                  checked={formData.is_invoice}
+                  onChange={(e) => setFormData({ ...formData, is_invoice: e.target.checked })}
+                />
+                <span>Invoice</span>
+              </label>
             </div>
           </div>
           <div className="payment-account-form-actions">
@@ -141,13 +152,14 @@ const PaymentAccountList: React.FC = () => {
                   <th>Nama Rekening</th>
                   <th>Nama Bank</th>
                   <th>Nomor Rekening</th>
+                  <th>Invoice</th>
                   <th>Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {accounts.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="empty-state">Belum ada akun pembayaran</td>
+                    <td colSpan={6} className="empty-state">Belum ada akun pembayaran</td>
                   </tr>
                 ) : (
                   accounts.map((account, index) => (
@@ -156,6 +168,7 @@ const PaymentAccountList: React.FC = () => {
                       <td>{account.account_name}</td>
                       <td>{account.bank_name}</td>
                       <td>{account.account_number}</td>
+                      <td>{account.is_invoice ? 'Ya' : '-'}</td>
                       <td>
                         <button className="btn-edit" onClick={() => handleEdit(account)}>Edit</button>
                         <button className="btn-delete" onClick={() => handleDelete(account.id)}>Hapus</button>

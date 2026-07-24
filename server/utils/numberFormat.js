@@ -102,6 +102,14 @@ const normalizeIncomingStockRow = (row) => {
     ongkos_harga_tonase: toNumber(row.ongkos_harga_tonase),
     ongkos_harga_non_tonase: toNumber(row.ongkos_harga_non_tonase),
     ongkos_ditanggung: String(row.ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier',
+    ongkos_ditanggung_tonase:
+      String(row.ongkos_ditanggung_tonase || row.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
+        ? 'company'
+        : 'supplier',
+    ongkos_ditanggung_non_tonase:
+      String(row.ongkos_ditanggung_non_tonase || row.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
+        ? 'company'
+        : 'supplier',
     payment_paid_amount: toNumber(row.payment_paid_amount),
     is_return_goods: row.is_return_goods === 1 || row.is_return_goods === true,
     return_type: row.return_type || null,

@@ -5,7 +5,7 @@ const { authenticateToken, checkRole } = require('../middleware/auth');
 const router = express.Router();
 
 const { parseLocalDate, formatDateId } = require('../utils/dateUtils');
-const { buildNotaPembelianHtml, buildOngkosLines, formatSupplierReturnNotaName } = require('../utils/notaPembelianHtml');
+const { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatSupplierReturnNotaName } = require('../utils/notaPembelianHtml');
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
@@ -1717,7 +1717,9 @@ router.post('/incoming-stock', (req, res) => {
     ongkos_harga_non_tonase,
     ongkos_keterangan,
     ongkos_keterangan_non_tonase,
-    ongkos_ditanggung
+    ongkos_ditanggung,
+    ongkos_ditanggung_tonase,
+    ongkos_ditanggung_non_tonase
   } = req.body;
 
   const validation = validateIncomingStockPayload(req.body);
@@ -1753,8 +1755,16 @@ router.post('/incoming-stock', (req, res) => {
   const ongkosHargaNonTonaseSafe = Math.max(0, parseFloat(ongkos_harga_non_tonase) || 0);
   const ongkosKeteranganSafe = ongkos_keterangan ? String(ongkos_keterangan).trim() : '';
   const ongkosKeteranganNonTonaseSafe = ongkos_keterangan_non_tonase ? String(ongkos_keterangan_non_tonase).trim() : '';
-  const ongkosDitanggungSafe =
+  const legacyDitanggung =
     String(ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungTonaseSafe =
+    String(ongkos_ditanggung_tonase || legacyDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungNonTonaseSafe =
+    String(ongkos_ditanggung_non_tonase || legacyDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungSafe =
+    ongkosDitanggungTonaseSafe === 'company' || ongkosDitanggungNonTonaseSafe === 'company'
+      ? (ongkosDitanggungTonaseSafe === ongkosDitanggungNonTonaseSafe ? 'company' : ongkosDitanggungTonaseSafe)
+      : 'supplier';
 
   // Check if old 'price' column exists and handle it
   const jumlahKarungNum = parseInt(jumlah_karung) || 0;
@@ -1762,9 +1772,9 @@ router.post('/incoming-stock', (req, res) => {
   const persistIncomingStock = (finalDpAwal, finalSisaDp) => {
     db.run(
     `INSERT INTO incoming_stock 
-     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, return_type, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase, ongkos_ditanggung) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, ongkosDitanggungSafe],
+     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, return_type, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase, ongkos_ditanggung, ongkos_ditanggung_tonase, ongkos_ditanggung_non_tonase) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, ongkosDitanggungSafe, ongkosDitanggungTonaseSafe, ongkosDitanggungNonTonaseSafe],
     function(err) {
       if (err) {
         console.error('='.repeat(50));
@@ -1845,7 +1855,9 @@ router.put('/incoming-stock/:id', (req, res) => {
     ongkos_harga_non_tonase,
     ongkos_keterangan,
     ongkos_keterangan_non_tonase,
-    ongkos_ditanggung
+    ongkos_ditanggung,
+    ongkos_ditanggung_tonase,
+    ongkos_ditanggung_non_tonase
   } = req.body;
 
   const validation = validateIncomingStockPayload(req.body);
@@ -1881,8 +1893,16 @@ router.put('/incoming-stock/:id', (req, res) => {
   const ongkosHargaNonTonaseSafe = Math.max(0, parseFloat(ongkos_harga_non_tonase) || 0);
   const ongkosKeteranganSafe = ongkos_keterangan ? String(ongkos_keterangan).trim() : '';
   const ongkosKeteranganNonTonaseSafe = ongkos_keterangan_non_tonase ? String(ongkos_keterangan_non_tonase).trim() : '';
-  const ongkosDitanggungSafe =
+  const legacyDitanggung =
     String(ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungTonaseSafe =
+    String(ongkos_ditanggung_tonase || legacyDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungNonTonaseSafe =
+    String(ongkos_ditanggung_non_tonase || legacyDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier';
+  const ongkosDitanggungSafe =
+    ongkosDitanggungTonaseSafe === 'company' || ongkosDitanggungNonTonaseSafe === 'company'
+      ? (ongkosDitanggungTonaseSafe === ongkosDitanggungNonTonaseSafe ? 'company' : ongkosDitanggungTonaseSafe)
+      : 'supplier';
 
   const dpAwalProvided = dp_awal !== undefined && dp_awal !== null && dp_awal !== '';
   const sisaDpProvided = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== '';
@@ -1895,6 +1915,10 @@ router.put('/incoming-stock/:id', (req, res) => {
   const ongkosKeteranganProvided = ongkos_keterangan !== undefined && ongkos_keterangan !== null;
   const ongkosKeteranganNonTonaseProvided = ongkos_keterangan_non_tonase !== undefined && ongkos_keterangan_non_tonase !== null;
   const ongkosDitanggungProvided = ongkos_ditanggung !== undefined && ongkos_ditanggung !== null && ongkos_ditanggung !== '';
+  const ongkosDitanggungTonaseProvided =
+    ongkos_ditanggung_tonase !== undefined && ongkos_ditanggung_tonase !== null && ongkos_ditanggung_tonase !== '';
+  const ongkosDitanggungNonTonaseProvided =
+    ongkos_ditanggung_non_tonase !== undefined && ongkos_ditanggung_non_tonase !== null && ongkos_ditanggung_non_tonase !== '';
 
   // Get old data first to sync stock and preserve omitted DP/ongkos fields
   db.get('SELECT * FROM incoming_stock WHERE id = ?', [id], (err, oldData) => {
@@ -1918,9 +1942,22 @@ router.put('/incoming-stock/:id', (req, res) => {
     const mergedOngkosKeteranganNonTonase = ongkosKeteranganNonTonaseProvided
       ? ongkosKeteranganNonTonaseSafe
       : (oldData.ongkos_keterangan_non_tonase || '');
-    const mergedOngkosDitanggung = ongkosDitanggungProvided
-      ? ongkosDitanggungSafe
-      : (String(oldData.ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier');
+    const legacyOldDitanggung =
+      String(oldData.ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
+    const mergedOngkosDitanggungTonase = ongkosDitanggungTonaseProvided
+      ? ongkosDitanggungTonaseSafe
+      : ongkosDitanggungProvided
+        ? ongkosDitanggungSafe
+        : (String(oldData.ongkos_ditanggung_tonase || legacyOldDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier');
+    const mergedOngkosDitanggungNonTonase = ongkosDitanggungNonTonaseProvided
+      ? ongkosDitanggungNonTonaseSafe
+      : ongkosDitanggungProvided
+        ? ongkosDitanggungSafe
+        : (String(oldData.ongkos_ditanggung_non_tonase || legacyOldDitanggung).toLowerCase() === 'company' ? 'company' : 'supplier');
+    const mergedOngkosDitanggung =
+      mergedOngkosDitanggungTonase === 'company' || mergedOngkosDitanggungNonTonase === 'company'
+        ? (mergedOngkosDitanggungTonase === mergedOngkosDitanggungNonTonase ? 'company' : mergedOngkosDitanggungTonase)
+        : 'supplier';
 
     // Update incoming stock
     const jumlahKarungNum = parseInt(jumlah_karung) || 0;
@@ -1929,9 +1966,9 @@ router.put('/incoming-stock/:id', (req, res) => {
     db.run(
       `UPDATE incoming_stock 
        SET supplier_name = ?, goods_name = ?, weight = ?, price_per_kg = ?, total_price = ?, code = ?, 
-           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, return_type = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?, ongkos_ditanggung = ?
+           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, return_type = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?, ongkos_ditanggung = ?, ongkos_ditanggung_tonase = ?, ongkos_ditanggung_non_tonase = ?
        WHERE id = ?`,
-      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, mergedOngkosDitanggung, id],
+      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, mergedOngkosDitanggung, mergedOngkosDitanggungTonase, mergedOngkosDitanggungNonTonase, id],
       function(updateErr) {
         if (updateErr) {
           console.error('Error updating incoming stock:', updateErr);
@@ -2204,9 +2241,11 @@ router.get('/print-nota', (req, res) => {
         ongkos_harga_non_tonase: firstRow.ongkos_harga_non_tonase,
         ongkos_keterangan: firstRow.ongkos_keterangan,
         ongkos_keterangan_non_tonase: firstRow.ongkos_keterangan_non_tonase,
-        total_berat: firstRow.ongkos_total_berat
+        total_berat: firstRow.ongkos_total_berat,
+        ongkos_ditanggung: firstRow.ongkos_ditanggung,
+        ongkos_ditanggung_tonase: firstRow.ongkos_ditanggung_tonase,
+        ongkos_ditanggung_non_tonase: firstRow.ongkos_ditanggung_non_tonase
       });
-      const ongkosTotal = ongkos_lines.reduce((sum, line) => sum + line.total, 0);
 
       resolveDpFieldsForSupplier(supplier, dpAwalFromRows, sisaDpFromRows, (dpErr, dpFields) => {
         if (dpErr) {
@@ -2214,8 +2253,8 @@ router.get('/print-nota', (req, res) => {
         }
         const dpAwal = dpFields?.dp_awal ?? dpAwalFromRows;
         const sisaDp = dpFields?.sisa_dp ?? sisaDpFromRows;
-        // Boleh negatif: Total - (DP - Sisa DP) - Ongkos
-        const finalTransfer = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+        // Transfer: total - (DP - sisa) - ongkos supplier + ongkos perusahaan
+        const finalTransfer = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkos_lines);
 
       const renderNotaHTML = (notaOrder) => {
         const html = buildNotaPembelianHtml({

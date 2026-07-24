@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
+import { printHtmlDocument } from '../utils/exportDocumentImage';
+import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
 import './Tagihan.css';
 
 interface CustomerTagihan {
@@ -8,6 +10,9 @@ interface CustomerTagihan {
   customer_address?: string;
   departure_date: string;
   account_name: string;
+  bank_name?: string;
+  account_number?: string;
+  is_invoice?: boolean;
   total_amount: number;
   total_weight: number;
   total_quantity: number;
@@ -85,6 +90,7 @@ const Tagihan: React.FC = () => {
   const [ttSaving, setTtSaving] = useState(false);
   const [ttError, setTtError] = useState('');
   const [ttEditMode, setTtEditMode] = useState(false);
+  const [ttPrinting, setTtPrinting] = useState(false);
   const [openReturMenuId, setOpenReturMenuId] = useState<number | null>(null);
   const [returPartialRow, setReturPartialRow] = useState<TtFormRow | null>(null);
   const [returPartialKg, setReturPartialKg] = useState('');
@@ -184,6 +190,14 @@ const Tagihan: React.FC = () => {
         },
       });
       const rows: NotaItem[] = response.data.items || [];
+      const notaFromApi = response.data.nota || {};
+      setTtNota({
+        ...item,
+        customer_address: notaFromApi.customer_address || item.customer_address,
+        is_invoice: Boolean(notaFromApi.is_invoice ?? item.is_invoice),
+        bank_name: notaFromApi.bank_name || item.bank_name || '',
+        account_number: notaFromApi.account_number || item.account_number || '',
+      });
       setTtItems(
         rows.map((row) => {
           const receivedWeight =
@@ -220,7 +234,7 @@ const Tagihan: React.FC = () => {
   };
 
   const closeTandaTerima = () => {
-    if (ttSaving) return;
+    if (ttSaving || ttPrinting) return;
     setTtNota(null);
     setTtItems([]);
     setTtError('');
@@ -432,6 +446,60 @@ const Tagihan: React.FC = () => {
     return sum + kg * getTtSellPrice(row);
   }, 0);
   const ttTotalDisc = Math.max(0, ttTotalSebelumDisc - ttPreviewTotal);
+
+  const formatInvoiceNotaNo = (dateStr: string) => {
+    const display = formatDateDisplayId(dateStr).replace(/\//g, '');
+    return `${display}-01`;
+  };
+
+  const handlePrintInvoiceFromTt = async () => {
+    if (!ttNota || !ttNota.is_invoice) return;
+    if (ttItems.length === 0) {
+      setTtError('Tidak ada baris untuk dicetak');
+      return;
+    }
+
+    const invoiceItems = ttItems.map((row) => {
+      const volume = parseTtNumber(row.received_weight);
+      const harga = getTtSellPrice(row);
+      const potongan = parseTtNumber(row.tt_potongan_persen);
+      const disc = parseTtNumber(row.tt_disc_persen);
+      const pot =
+        !Number.isNaN(potongan) && potongan > 0
+          ? `${potongan}%`
+          : !Number.isNaN(disc) && disc > 0
+            ? `${disc}%`
+            : '';
+      return {
+        product_name: row.product_name,
+        volume_kg: Number.isNaN(volume) ? 0 : volume,
+        pot,
+        harga,
+        jumlah: getTtJumlah(row),
+      };
+    });
+
+    const html = buildInvoicePenjualanHtml({
+      notaNo: formatInvoiceNotaNo(ttNota.departure_date),
+      customerName: ttNota.customer_name,
+      customerAddress: ttNota.customer_address || '',
+      date: ttNota.departure_date,
+      bankName: ttNota.bank_name || '',
+      accountNumber: ttNota.account_number || '',
+      accountName: ttNota.account_name,
+      items: invoiceItems,
+    });
+
+    try {
+      setTtPrinting(true);
+      setTtError('');
+      await printHtmlDocument(html);
+    } catch (error: any) {
+      setTtError(error?.message || 'Gagal mencetak invoice');
+    } finally {
+      setTtPrinting(false);
+    }
+  };
 
   const saveTandaTerima = async () => {
     if (!ttNota) return;
@@ -1120,25 +1188,45 @@ const Tagihan: React.FC = () => {
               )}
 
               {ttError && <div className="confirm-error">{ttError}</div>}
+              {ttNota.is_invoice && (
+                <div className="tt-invoice-hint">
+                  Akun Invoice: nama barang, volume (KG), dan harga jual bisa diedit lewat Edit Tanda Terima, lalu cetak ulang invoice.
+                </div>
+              )}
             </div>
             <div className="confirm-actions tt-actions">
               <button
                 type="button"
                 className={`btn-tt-edit ${ttEditMode ? 'active' : ''}`}
                 onClick={() => setTtEditMode((prev) => !prev)}
-                disabled={ttSaving || ttLoading}
+                disabled={ttSaving || ttLoading || ttPrinting}
               >
                 {ttEditMode ? 'Selesai Edit' : 'Edit Tanda Terima'}
               </button>
               <div className="tt-actions-right">
-                <button type="button" className="btn-confirm-cancel" onClick={closeTandaTerima} disabled={ttSaving}>
+                {ttNota.is_invoice && (
+                  <button
+                    type="button"
+                    className="btn-tt-print-invoice"
+                    onClick={handlePrintInvoiceFromTt}
+                    disabled={ttSaving || ttLoading || ttPrinting || ttItems.length === 0}
+                  >
+                    {ttPrinting ? 'Mencetak...' : 'Cetak Invoice'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-confirm-cancel"
+                  onClick={closeTandaTerima}
+                  disabled={ttSaving || ttPrinting}
+                >
                   Batal
                 </button>
                 <button
                   type="button"
                   className="btn-confirm-ok"
                   onClick={saveTandaTerima}
-                  disabled={ttSaving || ttLoading || ttItems.length === 0}
+                  disabled={ttSaving || ttLoading || ttPrinting || ttItems.length === 0}
                 >
                   {ttSaving ? 'Menyimpan...' : 'Simpan Tanda Terima'}
                 </button>

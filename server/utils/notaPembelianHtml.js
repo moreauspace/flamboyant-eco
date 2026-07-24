@@ -1,6 +1,9 @@
 const { formatDateId } = require('./dateUtils');
 const { toNumber } = require('./numberFormat');
 
+const normalizeDitanggung = (value) =>
+  String(value || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
+
 const buildOngkosLines = (params) => {
   const modes = new Set(
     String(params.ongkos_mode || '')
@@ -8,10 +11,13 @@ const buildOngkosLines = (params) => {
       .map((m) => m.trim())
       .filter(Boolean)
   );
-  const ditanggung =
-    String(params.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
-      ? 'company'
-      : 'supplier';
+  const fallback = normalizeDitanggung(params.ongkos_ditanggung);
+  const ditanggungTonase = normalizeDitanggung(
+    params.ongkos_ditanggung_tonase != null ? params.ongkos_ditanggung_tonase : fallback
+  );
+  const ditanggungNonTonase = normalizeDitanggung(
+    params.ongkos_ditanggung_non_tonase != null ? params.ongkos_ditanggung_non_tonase : fallback
+  );
   const lines = [];
 
   if (modes.has('tonase')) {
@@ -21,10 +27,10 @@ const buildOngkosLines = (params) => {
     const keterangan = String(params.ongkos_keterangan || '').trim();
     if (total > 0 || keterangan) {
       lines.push({
-        label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
+        label: keterangan.toUpperCase(),
         harga,
         total,
-        ditanggung
+        ditanggung: ditanggungTonase
       });
     }
   }
@@ -34,15 +40,35 @@ const buildOngkosLines = (params) => {
     const keterangan = String(params.ongkos_keterangan_non_tonase || '').trim();
     if (total > 0 || keterangan) {
       lines.push({
-        label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
+        label: keterangan.toUpperCase(),
         harga: null,
         total,
-        ditanggung
+        ditanggung: ditanggungNonTonase
       });
     }
   }
 
   return lines;
+};
+
+const summarizeOngkosLines = (lines = []) => {
+  let supplierTotal = 0;
+  let companyTotal = 0;
+  lines.forEach((line) => {
+    const total = toNumber(line.total);
+    if (normalizeDitanggung(line.ditanggung) === 'company') {
+      companyTotal += total;
+    } else {
+      supplierTotal += total;
+    }
+  });
+  return { supplierTotal, companyTotal, allTotal: supplierTotal + companyTotal };
+};
+
+/** Transfer = total barang - (DP - sisa DP) - ongkos supplier + ongkos perusahaan */
+const calculateNotaTransfer = (totalAmount, dpAwal, sisaDp, ongkosLines = []) => {
+  const { supplierTotal, companyTotal } = summarizeOngkosLines(ongkosLines);
+  return toNumber(totalAmount) - (toNumber(dpAwal) - toNumber(sisaDp)) - supplierTotal + companyTotal;
 };
 
 const formatRupiah = (value) => `Rp ${Math.round(toNumber(value)).toLocaleString('id-ID')}`;
@@ -68,14 +94,14 @@ const buildNotaPembelianHtml = (data) => {
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
 
   const ongkosLines = data.ongkos_lines || [];
+  const { supplierTotal, companyTotal } = summarizeOngkosLines(ongkosLines);
   const ongkosDeductible = ongkosLines.filter(
-    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') !== 'company'
+    (line) => normalizeDitanggung(line.ditanggung) !== 'company'
   );
   const ongkosCompany = ongkosLines.filter(
-    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') === 'company'
+    (line) => normalizeDitanggung(line.ditanggung) === 'company'
   );
-  const ongkosTotal = ongkosDeductible.reduce((sum, line) => sum + toNumber(line.total), 0);
-  const netJumlah = toNumber(data.total_amount) - ongkosTotal;
+  const netJumlah = toNumber(data.total_amount) - supplierTotal + companyTotal;
 
   let regularRowNo = 0;
   const itemRowsHtml = data.items
@@ -123,7 +149,7 @@ const buildNotaPembelianHtml = (data) => {
       (line) => `
       <tr class="ongkos-row ongkos-company-row">
         <td class="col-no"></td>
-        <td class="col-name">${line.label} (DITANGGUNG PERUSAHAAN)</td>
+        <td class="col-name">${line.label ? `${line.label} (DITANGGUNG PERUSAHAAN)` : '(DITANGGUNG PERUSAHAAN)'}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
         <td class="col-pot"></td>
@@ -366,6 +392,8 @@ const buildNotaPembelianHtml = (data) => {
 
 module.exports = {
   buildOngkosLines,
+  summarizeOngkosLines,
+  calculateNotaTransfer,
   buildNotaPembelianHtml,
   formatSupplierReturnNotaName
 };

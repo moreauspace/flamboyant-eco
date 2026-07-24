@@ -21,6 +21,8 @@ const CustomerList: React.FC = () => {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [showFormModal, setShowFormModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState(initialForm);
 
   const fetchCustomers = async () => {
@@ -39,23 +41,36 @@ const CustomerList: React.FC = () => {
     fetchCustomers();
   }, []);
 
-  const resetForm = () => {
+  const closeFormModal = () => {
+    if (submitting) return;
+    setShowFormModal(false);
     setFormData(initialForm);
     setEditingId(null);
+  };
+
+  const openAddModal = () => {
+    setEditingId(null);
+    setFormData(initialForm);
+    setShowFormModal(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      setSubmitting(true);
       if (editingId) {
         await axios.put(`/api/sales/customers/${editingId}`, formData);
       } else {
         await axios.post('/api/sales/customers', formData);
       }
       await fetchCustomers();
-      resetForm();
+      setShowFormModal(false);
+      setFormData(initialForm);
+      setEditingId(null);
     } catch (error: any) {
       alert(error.response?.data?.error || 'Error menyimpan customer');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -67,6 +82,7 @@ const CustomerList: React.FC = () => {
       address: customer.address || '',
       information: customer.information || ''
     });
+    setShowFormModal(true);
   };
 
   const handleDelete = async (id: number) => {
@@ -75,7 +91,7 @@ const CustomerList: React.FC = () => {
       await axios.delete(`/api/sales/customers/${id}`);
       await fetchCustomers();
       if (editingId === id) {
-        resetForm();
+        closeFormModal();
       }
     } catch (error: any) {
       alert(error.response?.data?.error || 'Error menghapus customer');
@@ -84,61 +100,14 @@ const CustomerList: React.FC = () => {
 
   return (
     <div className="customer-list-page">
-      <h1>Daftar Customer</h1>
-
-      <div className="customer-form-card">
-        <h2>{editingId ? 'Update Customer' : 'Tambah Customer'}</h2>
-        <form onSubmit={handleSubmit}>
-          <div className="customer-form-grid">
-            <div className="form-group">
-              <label>Nama Customer *</label>
-              <input
-                type="text"
-                value={formData.customer_name}
-                onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
-                required
-              />
-            </div>
-            <div className="form-group">
-              <label>No. Telepon</label>
-              <input
-                type="text"
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label>Alamat</label>
-              <input
-                type="text"
-                value={formData.address}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="form-group">
-            <label>Informasi</label>
-            <textarea
-              rows={3}
-              value={formData.information}
-              onChange={(e) => setFormData({ ...formData, information: e.target.value })}
-            />
-          </div>
-          <div className="customer-form-actions">
-            <button type="submit" className="btn-save">
-              {editingId ? 'Update' : 'Tambah'}
-            </button>
-            {editingId && (
-              <button type="button" className="btn-cancel" onClick={resetForm}>
-                Batal
-              </button>
-            )}
-          </div>
-        </form>
-      </div>
-
       <div className="customer-table-card">
-        <h2>Data Customer</h2>
+        <div className="customer-table-header">
+          <h1>Daftar Customer</h1>
+          <button type="button" className="btn-add" onClick={openAddModal}>
+            Tambah
+          </button>
+        </div>
+
         {loading ? (
           <p>Memuat data...</p>
         ) : (
@@ -167,7 +136,7 @@ const CustomerList: React.FC = () => {
                       <td>{customer.phone || '-'}</td>
                       <td>{customer.address || '-'}</td>
                       <td>{customer.information || '-'}</td>
-                      <td>
+                      <td className="action-cell">
                         <button className="btn-edit" onClick={() => handleEdit(customer)}>Edit</button>
                         <button className="btn-delete" onClick={() => handleDelete(customer.id)}>Hapus</button>
                       </td>
@@ -179,6 +148,74 @@ const CustomerList: React.FC = () => {
           </div>
         )}
       </div>
+
+      {showFormModal && (
+        <div className="customer-modal-overlay" onClick={closeFormModal}>
+          <div className="customer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="customer-modal-header">
+              <h2>{editingId ? 'Edit Customer' : 'Tambah Customer'}</h2>
+              <button
+                type="button"
+                className="customer-modal-close"
+                onClick={closeFormModal}
+                disabled={submitting}
+              >
+                ×
+              </button>
+            </div>
+            <form onSubmit={handleSubmit}>
+              <div className="customer-form-grid">
+                <div className="form-group">
+                  <label>Nama Customer *</label>
+                  <input
+                    type="text"
+                    value={formData.customer_name}
+                    onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
+                    required
+                    disabled={submitting}
+                    autoFocus
+                  />
+                </div>
+                <div className="form-group">
+                  <label>No. Telepon</label>
+                  <input
+                    type="text"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    disabled={submitting}
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Alamat</label>
+                  <input
+                    type="text"
+                    value={formData.address}
+                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                    disabled={submitting}
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Informasi</label>
+                <textarea
+                  rows={3}
+                  value={formData.information}
+                  onChange={(e) => setFormData({ ...formData, information: e.target.value })}
+                  disabled={submitting}
+                />
+              </div>
+              <div className="customer-form-actions">
+                <button type="button" className="btn-cancel" onClick={closeFormModal} disabled={submitting}>
+                  Batal
+                </button>
+                <button type="submit" className="btn-save" disabled={submitting}>
+                  {submitting ? 'Menyimpan...' : editingId ? 'Simpan Perubahan' : 'Tambah'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

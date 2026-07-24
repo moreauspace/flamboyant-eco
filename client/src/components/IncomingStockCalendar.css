@@ -487,27 +487,33 @@
 
 .ongkos-table th:nth-child(1),
 .ongkos-table td:nth-child(1) {
-  width: 18%;
+  width: 14%;
 }
 
 .ongkos-table th:nth-child(2),
 .ongkos-table td:nth-child(2) {
-  width: 16%;
+  width: 12%;
 }
 
 .ongkos-table th:nth-child(3),
 .ongkos-table td:nth-child(3) {
-  width: 16%;
+  width: 12%;
 }
 
 .ongkos-table th:nth-child(4),
 .ongkos-table td:nth-child(4) {
-  width: 22%;
+  width: 18%;
 }
 
 .ongkos-table th:nth-child(5),
 .ongkos-table td:nth-child(5) {
-  width: 28%;
+  width: 22%;
+}
+
+.ongkos-table th:nth-child(6),
+.ongkos-table td:nth-child(6) {
+  width: 22%;
+  min-width: 180px;
 }
 
 .table-container {
@@ -960,18 +966,12 @@
   margin: 0;
 }
 
-.ongkos-ditanggung-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.9rem;
-  color: #374151;
-}
-
-.ongkos-ditanggung-field select {
-  min-width: 240px;
+.ongkos-ditanggung-select {
+  width: 100%;
+  min-width: 170px;
   padding: 6px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   background: #fff;
+  font: inherit;
 }

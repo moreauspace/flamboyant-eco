@@ -1,4 +1,4 @@
-const { buildOngkosLines } = require('./notaPembelianHtml');
+const { buildOngkosLines, calculateNotaTransfer, summarizeOngkosLines } = require('./notaPembelianHtml');
 const { computeNotaPayment } = require('./notaPayment');
 
 const MONTH_NAMES_ID = [
@@ -80,15 +80,18 @@ const buildRekapPembelian = (rows, month, year) => {
       ongkos_harga_non_tonase: nota.ongkos_harga_non_tonase,
       ongkos_keterangan: nota.ongkos_keterangan,
       ongkos_keterangan_non_tonase: nota.ongkos_keterangan_non_tonase,
-      total_berat: nota.ongkos_total_berat || totalBerat
+      total_berat: nota.ongkos_total_berat || totalBerat,
+      ongkos_ditanggung: nota.ongkos_ditanggung,
+      ongkos_ditanggung_tonase: nota.ongkos_ditanggung_tonase,
+      ongkos_ditanggung_non_tonase: nota.ongkos_ditanggung_non_tonase
     });
-    const ongkosTotal = ongkosLines.reduce((sum, line) => sum + line.total, 0);
+    const { supplierTotal, companyTotal } = summarizeOngkosLines(ongkosLines);
     const dpAwal = Number(nota.dp_awal) || 0;
     const sisaDp = Number(nota.sisa_dp) || 0;
     const dpUsed = dpAwal > 0 ? Math.max(0, dpAwal - sisaDp) : 0;
-    const nominalTransfer = totalAmount - dpUsed - ongkosTotal;
+    const nominalTransfer = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkosLines);
     const paymentInfo = computeNotaPayment(
-      totalAmount - ongkosTotal,
+      totalAmount - supplierTotal + companyTotal,
       nota.dp_awal,
       nota.sisa_dp,
       nota.payment_paid_amount
@@ -122,6 +125,8 @@ const buildRekapPembelian = (rows, month, year) => {
 
     ongkosLines.forEach((line) => {
       rowNo += 1;
+      const isCompany = String(line.ditanggung || '').toLowerCase() === 'company';
+      const lineTotal = Number(line.total) || 0;
       sheetRows.push({
         row_type: 'ongkos',
         nota_index: notaIndex,
@@ -131,12 +136,14 @@ const buildRekapPembelian = (rows, month, year) => {
         tanggal: nota.arrival_date,
         tanggal_label: formatTanggalLabel(nota.arrival_date),
         supplier_name: nota.supplier_name,
-        barang: line.label,
+        barang: isCompany
+          ? (line.label ? `${line.label} (DITANGGUNG PERUSAHAAN)` : '(DITANGGUNG PERUSAHAAN)')
+          : line.label,
         bal: '',
         kg: '',
         pot: '',
         harga: line.harga != null ? line.harga : '',
-        jumlah: -(Number(line.total) || 0),
+        jumlah: isCompany ? lineTotal : -lineTotal,
         belum_lunas: null,
         tf1: null,
         tf2: null,

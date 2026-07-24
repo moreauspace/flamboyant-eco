@@ -138,6 +138,18 @@ db.serialize(() => {
   db.run(`ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung TEXT DEFAULT 'supplier'`, (err) => {
     // Ignore error if column already exists
   });
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung_tonase TEXT DEFAULT 'supplier'`, (err) => {
+    // Ignore error if column already exists
+  });
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung_non_tonase TEXT DEFAULT 'supplier'`, (err) => {
+    db.run(
+      `UPDATE incoming_stock
+       SET ongkos_ditanggung_tonase = COALESCE(NULLIF(ongkos_ditanggung_tonase, ''), ongkos_ditanggung, 'supplier'),
+           ongkos_ditanggung_non_tonase = COALESCE(NULLIF(ongkos_ditanggung_non_tonase, ''), ongkos_ditanggung, 'supplier')
+       WHERE ongkos_ditanggung IS NOT NULL`,
+      () => {}
+    );
+  });
   db.run(`ALTER TABLE incoming_stock ADD COLUMN payment_paid_amount REAL DEFAULT 0`, (err) => {
     // Ignore error if column already exists
   });
@@ -160,6 +172,19 @@ db.serialize(() => {
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (created_by) REFERENCES users(id)
   )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS payment_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_name TEXT NOT NULL,
+    bank_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    is_invoice INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+  )`);
+  db.run(`ALTER TABLE payment_accounts ADD COLUMN is_invoice INTEGER NOT NULL DEFAULT 0`, () => {});
 
   db.run(`CREATE TABLE IF NOT EXISTS product_types (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

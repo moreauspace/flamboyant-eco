@@ -9,6 +9,7 @@ import {
 } from '../utils/dateUtils';
 import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildSuratJalanHtml } from '../utils/suratJalanHtml';
+import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
 import SearchableSelect from './SearchableSelect';
 import './OutgoingStockCalendar.css';
 
@@ -59,6 +60,7 @@ interface PaymentAccountMaster {
   account_name: string;
   bank_name: string;
   account_number: string;
+  is_invoice?: boolean;
 }
 
 interface ProductType {
@@ -976,31 +978,65 @@ const OutgoingStockCalendar: React.FC = () => {
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = computeAutoSisaDpNumber();
 
-    const notaPenjualanHtml = buildNotaPenjualanHtml({
-      notaNo,
-      customerName: formData.customer_name,
-      customerAddress: formData.customer_address,
-      accountName: formData.account_name,
-      tanggalDisplay,
-      items: printableItems.map((item) => ({
-        product_name: item.product_name,
-        quantity: parseFloat(item.quantity) || 0,
-        weight: parseFloat(item.weight) || 0,
-        speleng: parseFloat(item.speleng) || 0,
-        sell_price: parseFloat(item.sell_price) || 0,
-        revenue_before_fee: parseFloat(item.revenue_before_fee) || 0
-      })),
-      dpAwal,
-      sisaDp
-    });
+    const selectedAccount = masterPaymentAccounts.find(
+      (account) => account.account_name === formData.account_name
+    );
+    const useInvoice = Boolean(selectedAccount?.is_invoice);
+
+    const documentHtml = useInvoice
+      ? buildInvoicePenjualanHtml({
+          notaNo,
+          customerName: formData.customer_name,
+          customerAddress: formData.customer_address,
+          date: formData.departure_date,
+          bankName: selectedAccount?.bank_name || '',
+          accountNumber: selectedAccount?.account_number || '',
+          accountName: formData.account_name,
+          items: printableItems.map((item) => {
+            const volume = (parseFloat(item.weight) || 0) + (parseFloat(item.speleng) || 0);
+            const harga = parseFloat(item.sell_price) || 0;
+            return {
+              product_name: item.product_name,
+              volume_kg: volume,
+              harga,
+              jumlah: parseFloat(item.revenue_before_fee) || volume * harga,
+            };
+          }),
+        })
+      : buildNotaPenjualanHtml({
+          notaNo,
+          customerName: formData.customer_name,
+          customerAddress: formData.customer_address,
+          accountName: formData.account_name,
+          tanggalDisplay,
+          items: printableItems.map((item) => ({
+            product_name: item.product_name,
+            quantity: parseFloat(item.quantity) || 0,
+            weight: parseFloat(item.weight) || 0,
+            speleng: parseFloat(item.speleng) || 0,
+            sell_price: parseFloat(item.sell_price) || 0,
+            revenue_before_fee: parseFloat(item.revenue_before_fee) || 0
+          })),
+          dpAwal,
+          sisaDp
+        });
 
     try {
-      await exportHtmlAsImage(
-        notaPenjualanHtml,
-        `nota-penjualan-${formData.departure_date}-${formData.customer_name}`
-      );
+      if (useInvoice) {
+        await printHtmlDocument(documentHtml);
+      } else {
+        await exportHtmlAsImage(
+          documentHtml,
+          `nota-penjualan-${formData.departure_date}-${formData.customer_name}`
+        );
+      }
     } catch {
-      setToast({ message: 'Gagal menyimpan nota penjualan sebagai gambar', type: 'error' });
+      setToast({
+        message: useInvoice
+          ? 'Gagal mencetak invoice'
+          : 'Gagal menyimpan nota penjualan sebagai gambar',
+        type: 'error',
+      });
     }
   };
 
@@ -1051,32 +1087,66 @@ const OutgoingStockCalendar: React.FC = () => {
     const notaDp = getNotaDpFromItems(items);
     const potonganKualitas = items.reduce((max, item) => Math.max(max, Number(item.potongan_kualitas) || 0), 0);
 
-    const notaPenjualanHtml = buildNotaPenjualanHtml({
-      notaNo,
-      customerName: customer.customer_name,
-      customerAddress: firstItem.customer_address || '',
-      accountName: customer.account_name,
-      tanggalDisplay,
-      items: items.map((item) => ({
-        product_name: item.product_name,
-        quantity: item.quantity,
-        weight: item.weight,
-        speleng: item.speleng,
-        sell_price: item.sell_price,
-        revenue_before_fee: item.revenue_before_fee
-      })),
-      dpAwal: notaDp.dpAwal,
-      sisaDp: notaDp.sisaDp,
-      potonganKualitas
-    });
+    const selectedAccount = masterPaymentAccounts.find(
+      (account) => account.account_name === customer.account_name
+    );
+    const useInvoice = Boolean(selectedAccount?.is_invoice);
+
+    const documentHtml = useInvoice
+      ? buildInvoicePenjualanHtml({
+          notaNo,
+          customerName: customer.customer_name,
+          customerAddress: firstItem.customer_address || '',
+          date,
+          bankName: selectedAccount?.bank_name || '',
+          accountNumber: selectedAccount?.account_number || '',
+          accountName: customer.account_name,
+          items: items.map((item) => {
+            const volume = getTonaseForDocument(item.weight, item.speleng);
+            const harga = Number(item.sell_price) || 0;
+            return {
+              product_name: item.product_name,
+              volume_kg: volume,
+              harga,
+              jumlah: Number(item.revenue_before_fee) || volume * harga,
+            };
+          }),
+        })
+      : buildNotaPenjualanHtml({
+          notaNo,
+          customerName: customer.customer_name,
+          customerAddress: firstItem.customer_address || '',
+          accountName: customer.account_name,
+          tanggalDisplay,
+          items: items.map((item) => ({
+            product_name: item.product_name,
+            quantity: item.quantity,
+            weight: item.weight,
+            speleng: item.speleng,
+            sell_price: item.sell_price,
+            revenue_before_fee: item.revenue_before_fee
+          })),
+          dpAwal: notaDp.dpAwal,
+          sisaDp: notaDp.sisaDp,
+          potonganKualitas
+        });
 
     try {
-      await exportHtmlAsImage(
-        notaPenjualanHtml,
-        `nota-penjualan-${date}-${customer.customer_name}`
-      );
+      if (useInvoice) {
+        await printHtmlDocument(documentHtml);
+      } else {
+        await exportHtmlAsImage(
+          documentHtml,
+          `nota-penjualan-${date}-${customer.customer_name}`
+        );
+      }
     } catch {
-      setToast({ message: 'Gagal menyimpan nota penjualan sebagai gambar', type: 'error' });
+      setToast({
+        message: useInvoice
+          ? 'Gagal mencetak invoice'
+          : 'Gagal menyimpan nota penjualan sebagai gambar',
+        type: 'error',
+      });
     }
   };
 
@@ -1894,7 +1964,11 @@ const OutgoingStockCalendar: React.FC = () => {
                       e.stopPropagation();
                       handlePrintNotaPenjualanFromCustomer(customer, index + 1);
                     }}
-                    title="Lihat Nota (PNG)"
+                    title={
+                      masterPaymentAccounts.find((a) => a.account_name === customer.account_name)?.is_invoice
+                        ? 'Cetak Invoice'
+                        : 'Lihat Nota (PNG)'
+                    }
                   >
                     🖨️
                   </button>
@@ -2543,7 +2617,9 @@ const OutgoingStockCalendar: React.FC = () => {
               🖼️ Unduh Surat Jalan (PNG)
             </button>
             <button type="button" className="btn-print-nota-penjualan" onClick={handlePrintNotaPenjualan}>
-              🖼️ Unduh Nota Penjualan (PNG)
+              {masterPaymentAccounts.find((a) => a.account_name === formData.account_name)?.is_invoice
+                ? '🖨️ Cetak Invoice'
+                : '🖼️ Unduh Nota Penjualan (PNG)'}
             </button>
             <button type="submit" className="btn-save-form">
               {editingItem ? '💾 Update' : '💾 Simpan'}

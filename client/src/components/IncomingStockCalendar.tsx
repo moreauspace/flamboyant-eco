@@ -8,7 +8,7 @@ import {
   getJakartaToday,
 } from '../utils/dateUtils';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
-import { buildNotaPembelianHtml, buildOngkosLines, formatSupplierReturnNotaName } from '../utils/notaPembelianHtml';
+import { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatSupplierReturnNotaName } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
   parseThousandsNumber,
@@ -45,6 +45,8 @@ interface IncomingStockItem {
   ongkos_harga_tonase?: number;
   ongkos_harga_non_tonase?: number;
   ongkos_ditanggung?: string;
+  ongkos_ditanggung_tonase?: string;
+  ongkos_ditanggung_non_tonase?: string;
   ongkos_keterangan?: string;
   ongkos_keterangan_non_tonase?: string;
   created_by_name: string;
@@ -302,7 +304,8 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_harga_non_tonase: string;
     ongkos_keterangan: string;
     ongkos_keterangan_non_tonase: string;
-    ongkos_ditanggung: 'supplier' | 'company';
+    ongkos_ditanggung_tonase: 'supplier' | 'company';
+    ongkos_ditanggung_non_tonase: 'supplier' | 'company';
     items: FormItem[];
     supplier_return_items: SupplierReturnItem[];
     return_items: ReturnItem[];
@@ -317,7 +320,8 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_harga_non_tonase: '',
     ongkos_keterangan: '',
     ongkos_keterangan_non_tonase: '',
-    ongkos_ditanggung: 'supplier',
+    ongkos_ditanggung_tonase: 'supplier',
+    ongkos_ditanggung_non_tonase: 'supplier',
     items: [],
     supplier_return_items: [],
     return_items: []
@@ -610,7 +614,8 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: '',
       ongkos_keterangan: '',
       ongkos_keterangan_non_tonase: '',
-      ongkos_ditanggung: 'supplier',
+      ongkos_ditanggung_tonase: 'supplier',
+      ongkos_ditanggung_non_tonase: 'supplier',
       items: [],
       supplier_return_items: [],
       return_items: []
@@ -662,8 +667,16 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: formatIntegerRupiahInput(String(Math.round(Number(firstItem?.ongkos_harga_non_tonase) || 0))),
       ongkos_keterangan: firstItem?.ongkos_keterangan || '',
       ongkos_keterangan_non_tonase: firstItem?.ongkos_keterangan_non_tonase || '',
-      ongkos_ditanggung:
-        String(firstItem?.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
+      ongkos_ditanggung_tonase:
+        String(
+          firstItem?.ongkos_ditanggung_tonase || firstItem?.ongkos_ditanggung || 'supplier'
+        ).toLowerCase() === 'company'
+          ? 'company'
+          : 'supplier',
+      ongkos_ditanggung_non_tonase:
+        String(
+          firstItem?.ongkos_ditanggung_non_tonase || firstItem?.ongkos_ditanggung || 'supplier'
+        ).toLowerCase() === 'company'
           ? 'company'
           : 'supplier',
       items: regular.map((item) => ({
@@ -752,7 +765,8 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: '',
       ongkos_keterangan: '',
       ongkos_keterangan_non_tonase: '',
-      ongkos_ditanggung: 'supplier',
+      ongkos_ditanggung_tonase: 'supplier',
+      ongkos_ditanggung_non_tonase: 'supplier',
       items: mode === 'new' ? [createEmptyFormItem()] : [],
       supplier_return_items: [],
       return_items: mode === 'return' ? [createEmptyReturnItem()] : [],
@@ -1125,20 +1139,35 @@ const IncomingStockCalendar: React.FC = () => {
     const ongkosHargaNonTonase = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
     const tonaseTotal = modeSet.has('tonase') ? calculateTotalWeight() * ongkosHargaTonase : 0;
     const nonTonaseTotal = modeSet.has('non_tonase') ? ongkosHargaNonTonase : 0;
-    const total = tonaseTotal + nonTonaseTotal;
-    if (onlyDeductibleFromNota && formData.ongkos_ditanggung === 'company') {
-      return 0;
+    if (!onlyDeductibleFromNota) {
+      return tonaseTotal + nonTonaseTotal;
     }
-    return total;
+    // Hanya ongkos ditanggung supplier yang dipotong dari nota
+    let deductible = 0;
+    if (modeSet.has('tonase') && formData.ongkos_ditanggung_tonase !== 'company') {
+      deductible += tonaseTotal;
+    }
+    if (modeSet.has('non_tonase') && formData.ongkos_ditanggung_non_tonase !== 'company') {
+      deductible += nonTonaseTotal;
+    }
+    return deductible;
   };
 
   const calculateFinalPayment = () => {
     const totalAmount = calculateTotalAmount();
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
-    const ongkosTotal = calculateOngkosTotal(true);
-    // Boleh negatif: Total - (DP - Sisa DP) - Ongkos (hanya jika ditanggung supplier)
-    return totalAmount - (dpAwal - sisaDp) - ongkosTotal;
+    const ongkosLines = buildOngkosLines({
+      ongkos_mode: formData.ongkos_mode,
+      ongkos_harga_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || ''),
+      ongkos_harga_non_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || ''),
+      ongkos_keterangan: formData.ongkos_keterangan,
+      ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
+      total_berat: calculateTotalWeight(),
+      ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
+      ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
+    });
+    return calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkosLines);
   };
 
   const buildNotaPrintData = (notaOrder: number) => {
@@ -1154,8 +1183,6 @@ const IncomingStockCalendar: React.FC = () => {
 
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
-    const ongkosTotal = calculateOngkosTotal(true);
-    const finalPayment = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
 
     const ongkos_lines = buildOngkosLines({
       ongkos_mode: formData.ongkos_mode,
@@ -1164,8 +1191,10 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_keterangan: formData.ongkos_keterangan,
       ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
       total_berat: calculateTotalWeight(),
-      ongkos_ditanggung: formData.ongkos_ditanggung,
+      ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
+      ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
     });
+    const finalPayment = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkos_lines);
 
     const regularNotaItems = formData.items
       .map((item, index) => ({ item, index }))
@@ -1206,7 +1235,6 @@ const IncomingStockCalendar: React.FC = () => {
       total_kg: totalKg,
       total_amount: totalAmount,
       ongkos_lines,
-      ongkos_ditanggung: formData.ongkos_ditanggung,
       dp_awal: dpAwal,
       sisa_dp: sisaDp,
       final_payment: finalPayment
@@ -1288,7 +1316,13 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
-          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
+          ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase || 'supplier',
+          ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase || 'supplier',
+          ongkos_ditanggung:
+            formData.ongkos_ditanggung_tonase === 'company' ||
+            formData.ongkos_ditanggung_non_tonase === 'company'
+              ? formData.ongkos_ditanggung_tonase
+              : 'supplier',
         }));
 
       const supplierReturnItemsToSave = dedupedSupplierReturns
@@ -1317,7 +1351,13 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
-          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
+          ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase || 'supplier',
+          ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase || 'supplier',
+          ongkos_ditanggung:
+            formData.ongkos_ditanggung_tonase === 'company' ||
+            formData.ongkos_ditanggung_non_tonase === 'company'
+              ? formData.ongkos_ditanggung_tonase
+              : 'supplier',
         }));
 
       const returnItemsToSave = dedupedReturnItems
@@ -1345,7 +1385,13 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
-          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
+          ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase || 'supplier',
+          ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase || 'supplier',
+          ongkos_ditanggung:
+            formData.ongkos_ditanggung_tonase === 'company' ||
+            formData.ongkos_ditanggung_non_tonase === 'company'
+              ? formData.ongkos_ditanggung_tonase
+              : 'supplier',
         }));
 
       const allToSave =
@@ -2034,7 +2080,7 @@ const IncomingStockCalendar: React.FC = () => {
               </div>
               <div className="payment-summary">
                 <div><strong>Harga Total Barang:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
-                <div><strong>Rumus:</strong> Harga total barang - (Total DP - Sisa DP) - Beban Ongkos (boleh negatif)</div>
+                <div><strong>Rumus:</strong> Harga total barang - (Total DP - Sisa DP) - Ongkos supplier + Ongkos perusahaan (boleh negatif)</div>
                 <div><strong>Harga Akhir Dibayar Supplier:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
               </div>
             </div>
@@ -2042,21 +2088,6 @@ const IncomingStockCalendar: React.FC = () => {
               <div className="ongkos-box">
                 <div className="ongkos-box-header">
                   <h4>Beban Ongkos</h4>
-                  <label className="ongkos-ditanggung-field">
-                    <span>Ditanggung oleh</span>
-                    <select
-                      value={formData.ongkos_ditanggung}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          ongkos_ditanggung: e.target.value === 'company' ? 'company' : 'supplier',
-                        })
-                      }
-                    >
-                      <option value="supplier">Supplier (potong nota)</option>
-                      <option value="company">Perusahaan (tidak potong nota)</option>
-                    </select>
-                  </label>
                 </div>
                 <div className="ongkos-table-wrap">
                   <table className="ongkos-table">
@@ -2067,6 +2098,7 @@ const IncomingStockCalendar: React.FC = () => {
                         <th>Harga</th>
                         <th>Total Ongkos</th>
                         <th>Keterangan</th>
+                        <th>Ditanggung oleh</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2115,8 +2147,24 @@ const IncomingStockCalendar: React.FC = () => {
                             type="text"
                             value={formData.ongkos_keterangan}
                             onChange={(e) => setFormData({ ...formData, ongkos_keterangan: e.target.value })}
-                            placeholder="Contoh: Pengambilan"
+                            placeholder="Contoh: Ongkos Pengambilan"
                           />
+                        </td>
+                        <td>
+                          <select
+                            className="ongkos-ditanggung-select"
+                            value={formData.ongkos_ditanggung_tonase}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                ongkos_ditanggung_tonase:
+                                  e.target.value === 'company' ? 'company' : 'supplier',
+                              })
+                            }
+                          >
+                            <option value="supplier">Supplier (potong nota)</option>
+                            <option value="company">Perusahaan (tambah transfer)</option>
+                          </select>
                         </td>
                       </tr>
                       <tr>
@@ -2159,8 +2207,24 @@ const IncomingStockCalendar: React.FC = () => {
                             type="text"
                             value={formData.ongkos_keterangan_non_tonase}
                             onChange={(e) => setFormData({ ...formData, ongkos_keterangan_non_tonase: e.target.value })}
-                            placeholder="Contoh: Bongkar"
+                            placeholder="Contoh: Ongkos Bongkar"
                           />
+                        </td>
+                        <td>
+                          <select
+                            className="ongkos-ditanggung-select"
+                            value={formData.ongkos_ditanggung_non_tonase}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                ongkos_ditanggung_non_tonase:
+                                  e.target.value === 'company' ? 'company' : 'supplier',
+                              })
+                            }
+                          >
+                            <option value="supplier">Supplier (potong nota)</option>
+                            <option value="company">Perusahaan (tambah transfer)</option>
+                          </select>
                         </td>
                       </tr>
                     </tbody>
@@ -2169,9 +2233,7 @@ const IncomingStockCalendar: React.FC = () => {
                 <div className="payment-summary" style={{ marginTop: '10px' }}>
                   <div><strong>Total Beban Ongkos:</strong> Rp {ongkosTotalNum.toLocaleString('id-ID')}</div>
                   <div style={{ marginTop: 4, color: '#64748b', fontSize: '0.9rem' }}>
-                    {formData.ongkos_ditanggung === 'company'
-                      ? 'Ditanggung perusahaan — tidak dipotong dari nota supplier'
-                      : 'Ditanggung supplier — dipotong dari nota pembelian'}
+                    Supplier dipotong dari nota; perusahaan ditambahkan ke jumlah transfer.
                   </div>
                 </div>
               </div>

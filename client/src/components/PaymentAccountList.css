@@ -36,6 +36,23 @@
   font-size: 14px;
 }
 
+.payment-account-invoice-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 14px;
+  color: #374151;
+  cursor: pointer;
+  user-select: none;
+}
+
+.payment-account-invoice-check input {
+  width: auto;
+  margin: 0;
+  accent-color: #2563eb;
+}
+
 .payment-account-form-actions {
   display: flex;
   gap: 10px;
