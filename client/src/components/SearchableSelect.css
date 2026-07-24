@@ -1,0 +1,139 @@
+.searchable-select {
+  position: relative;
+  width: 100%;
+}
+
+.searchable-select-required {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  height: 0;
+  width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.searchable-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #fff;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.searchable-select-trigger.is-placeholder {
+  color: #6b7280;
+}
+
+.searchable-select.is-open .searchable-select-trigger {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.searchable-select.is-disabled .searchable-select-trigger {
+  background: #f3f4f6;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.searchable-select-value {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchable-select-caret {
+  color: #6b7280;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.searchable-select-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+
+.searchable-select-search {
+  padding: 8px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f8fafc;
+}
+
+.searchable-select-search input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font: inherit;
+  outline: none;
+}
+
+.searchable-select-search input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.searchable-select-options {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.searchable-select-option {
+  width: 100%;
+  display: block;
+  padding: 9px 12px;
+  border: none;
+  background: #fff;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.searchable-select-option:hover,
+.searchable-select-option.is-active {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.searchable-select-option.is-clear {
+  color: #6b7280;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.searchable-select-empty {
+  padding: 14px 12px;
+  color: #6b7280;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+/* Compact variant for table cells */
+.searchable-select.compact .searchable-select-trigger {
+  min-height: 34px;
+  padding: 6px 8px;
+  font-size: 0.9rem;
+}
+
+.searchable-select.compact .searchable-select-dropdown {
+  min-width: 220px;
+}

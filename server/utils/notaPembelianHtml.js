@@ -8,6 +8,10 @@ const buildOngkosLines = (params) => {
       .map((m) => m.trim())
       .filter(Boolean)
   );
+  const ditanggung =
+    String(params.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
+      ? 'company'
+      : 'supplier';
   const lines = [];
 
   if (modes.has('tonase')) {
@@ -19,7 +23,8 @@ const buildOngkosLines = (params) => {
       lines.push({
         label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
         harga,
-        total
+        total,
+        ditanggung
       });
     }
   }
@@ -31,7 +36,8 @@ const buildOngkosLines = (params) => {
       lines.push({
         label: `ONGKOS ${keterangan.toUpperCase()}`.trim(),
         harga: null,
-        total
+        total,
+        ditanggung
       });
     }
   }
@@ -61,7 +67,14 @@ const buildNotaPembelianHtml = (data) => {
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
 
-  const ongkosTotal = (data.ongkos_lines || []).reduce((sum, line) => sum + toNumber(line.total), 0);
+  const ongkosLines = data.ongkos_lines || [];
+  const ongkosDeductible = ongkosLines.filter(
+    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') !== 'company'
+  );
+  const ongkosCompany = ongkosLines.filter(
+    (line) => (line.ditanggung || data.ongkos_ditanggung || 'supplier') === 'company'
+  );
+  const ongkosTotal = ongkosDeductible.reduce((sum, line) => sum + toNumber(line.total), 0);
   const netJumlah = toNumber(data.total_amount) - ongkosTotal;
 
   let regularRowNo = 0;
@@ -93,8 +106,8 @@ const buildNotaPembelianHtml = (data) => {
     })
     .join('');
 
-  const ongkosRowsHtml = (data.ongkos_lines || [])
-    .map(
+  const ongkosRowsHtml = [
+    ...ongkosDeductible.map(
       (line) => `
       <tr class="ongkos-row">
         <td class="col-no"></td>
@@ -105,10 +118,22 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-money">${line.harga != null && line.harga > 0 ? line.harga.toLocaleString('id-ID') : ''}</td>
         <td class="col-money">-${formatRupiah(line.total)}</td>
       </tr>`
-    )
-    .join('');
+    ),
+    ...ongkosCompany.map(
+      (line) => `
+      <tr class="ongkos-row ongkos-company-row">
+        <td class="col-no"></td>
+        <td class="col-name">${line.label} (DITANGGUNG PERUSAHAAN)</td>
+        <td class="col-bal"></td>
+        <td class="col-kg"></td>
+        <td class="col-pot"></td>
+        <td class="col-money">${line.harga != null && line.harga > 0 ? line.harga.toLocaleString('id-ID') : ''}</td>
+        <td class="col-money">${formatRupiah(line.total)}</td>
+      </tr>`
+    ),
+  ].join('');
 
-  const usedRows = data.items.length + (data.ongkos_lines || []).length;
+  const usedRows = data.items.length + ongkosDeductible.length + ongkosCompany.length;
   const minBodyRows = 10;
   const fillerCount = Math.max(0, minBodyRows - usedRows);
   const fillerRowsHtml = Array.from({ length: fillerCount })

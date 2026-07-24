@@ -135,6 +135,9 @@ db.serialize(() => {
   db.run(`ALTER TABLE incoming_stock ADD COLUMN ongkos_keterangan_non_tonase TEXT`, (err) => {
     // Ignore error if column already exists
   });
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung TEXT DEFAULT 'supplier'`, (err) => {
+    // Ignore error if column already exists
+  });
   db.run(`ALTER TABLE incoming_stock ADD COLUMN payment_paid_amount REAL DEFAULT 0`, (err) => {
     // Ignore error if column already exists
   });

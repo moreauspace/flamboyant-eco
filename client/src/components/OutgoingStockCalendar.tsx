@@ -9,6 +9,7 @@ import {
 } from '../utils/dateUtils';
 import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildSuratJalanHtml } from '../utils/suratJalanHtml';
+import SearchableSelect from './SearchableSelect';
 import './OutgoingStockCalendar.css';
 
 interface OutgoingStockItem {
@@ -1963,18 +1964,23 @@ const OutgoingStockCalendar: React.FC = () => {
                     <tr key={item.id} className="editing-row">
                       <td>{index + 1}</td>
                       <td>
-                        <select
+                        <SearchableSelect
+                          className="compact"
                           value={editFormData.product_name}
-                          onChange={(e) => setEditFormData({ ...editFormData, product_name: e.target.value })}
-                        >
-                          {editFormData.product_name &&
-                            !productTypes.some((productType) => productType.name === editFormData.product_name) && (
-                              <option value={editFormData.product_name}>{editFormData.product_name}</option>
-                            )}
-                          {productTypes.map((productType) => (
-                            <option key={productType.id} value={productType.name}>{productType.name}</option>
-                          ))}
-                        </select>
+                          onChange={(value) => setEditFormData({ ...editFormData, product_name: value })}
+                          placeholder="Pilih Produk"
+                          searchPlaceholder="Cari jenis barang…"
+                          options={[
+                            ...(editFormData.product_name &&
+                            !productTypes.some((productType) => productType.name === editFormData.product_name)
+                              ? [{ value: editFormData.product_name, label: editFormData.product_name }]
+                              : []),
+                            ...productTypes.map((productType) => ({
+                              value: productType.name,
+                              label: productType.name,
+                            })),
+                          ]}
+                        />
                       </td>
                       <td>
                         <input
@@ -2099,23 +2105,24 @@ const OutgoingStockCalendar: React.FC = () => {
             <div className="form-row">
               <div className="form-group">
                 <label>Nama Customer *</label>
-                <select
+                <SearchableSelect
                   value={formData.customer_name}
-                  onChange={(e) => handleCustomerSelect(e.target.value)}
+                  onChange={(value) => handleCustomerSelect(value)}
                   required
                   disabled={isEditingNota}
-                >
-                  <option value="">-- Pilih Customer --</option>
-                  {formData.customer_name &&
-                    !masterCustomers.some((c) => c.customer_name === formData.customer_name) && (
-                      <option value={formData.customer_name}>{formData.customer_name}</option>
-                    )}
-                  {masterCustomers.map((customer) => (
-                    <option key={customer.id} value={customer.customer_name}>
-                      {customer.customer_name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Pilih Customer --"
+                  searchPlaceholder="Cari customer…"
+                  options={[
+                    ...(formData.customer_name &&
+                    !masterCustomers.some((c) => c.customer_name === formData.customer_name)
+                      ? [{ value: formData.customer_name, label: formData.customer_name }]
+                      : []),
+                    ...masterCustomers.map((customer) => ({
+                      value: customer.customer_name,
+                      label: customer.customer_name,
+                    })),
+                  ]}
+                />
               </div>
               <div className="form-group">
                 <label>Alamat Customer</label>
@@ -2138,22 +2145,23 @@ const OutgoingStockCalendar: React.FC = () => {
               </div>
               <div className="form-group">
                 <label>Nama Akun Pembayaran *</label>
-                <select
+                <SearchableSelect
                   value={formData.account_name}
-                  onChange={(e) => setFormData({ ...formData, account_name: e.target.value })}
+                  onChange={(value) => setFormData({ ...formData, account_name: value })}
                   required
-                >
-                  <option value="">-- Pilih Akun Pembayaran --</option>
-                  {formData.account_name &&
-                    !masterPaymentAccounts.some((a) => a.account_name === formData.account_name) && (
-                      <option value={formData.account_name}>{formData.account_name}</option>
-                    )}
-                  {masterPaymentAccounts.map((account) => (
-                    <option key={account.id} value={account.account_name}>
-                      {account.account_name} - {account.bank_name} ({account.account_number})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="-- Pilih Akun Pembayaran --"
+                  searchPlaceholder="Cari akun pembayaran…"
+                  options={[
+                    ...(formData.account_name &&
+                    !masterPaymentAccounts.some((a) => a.account_name === formData.account_name)
+                      ? [{ value: formData.account_name, label: formData.account_name }]
+                      : []),
+                    ...masterPaymentAccounts.map((account) => ({
+                      value: account.account_name,
+                      label: `${account.account_name} - ${account.bank_name} (${account.account_number})`,
+                    })),
+                  ]}
+                />
               </div>
             </div>
             <div className="dp-summary-box">
@@ -2216,20 +2224,24 @@ const OutgoingStockCalendar: React.FC = () => {
                       <tr key={index}>
                         <td>{index + 1}</td>
                         <td>
-                          <select
+                          <SearchableSelect
+                            className="compact"
                             value={item.product_name}
-                            onChange={(e) => handleItemChange(index, 'product_name', e.target.value)}
+                            onChange={(value) => handleItemChange(index, 'product_name', value)}
                             required
-                          >
-                            <option value="">Pilih Produk</option>
-                            {item.product_name &&
-                              !productTypes.some((productType) => productType.name === item.product_name) && (
-                                <option value={item.product_name}>{item.product_name}</option>
-                              )}
-                            {productTypes.map((productType) => (
-                              <option key={productType.id} value={productType.name}>{productType.name}</option>
-                            ))}
-                          </select>
+                            placeholder="Pilih Produk"
+                            searchPlaceholder="Cari jenis barang…"
+                            options={[
+                              ...(item.product_name &&
+                              !productTypes.some((productType) => productType.name === item.product_name)
+                                ? [{ value: item.product_name, label: item.product_name }]
+                                : []),
+                              ...productTypes.map((productType) => ({
+                                value: productType.name,
+                                label: productType.name,
+                              })),
+                            ]}
+                          />
                         </td>
                         <td>
                           {stockOptions[index] && stockOptions[index].length > 0 ? (

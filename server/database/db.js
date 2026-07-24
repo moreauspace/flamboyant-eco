@@ -117,6 +117,14 @@ if (!forceSqlite && hasMySqlEnv) {
                     if (takenErr && !/duplicate column/i.test(takenErr.message)) {
                       console.error('incoming_stock supplier_return_taken_at alter:', takenErr.message);
                     }
+                    pool.query(
+                      "ALTER TABLE incoming_stock ADD COLUMN ongkos_ditanggung VARCHAR(20) NOT NULL DEFAULT 'supplier'",
+                      (ongkosErr) => {
+                        if (ongkosErr && !/duplicate column/i.test(ongkosErr.message)) {
+                          console.error('incoming_stock ongkos_ditanggung alter:', ongkosErr.message);
+                        }
+                      }
+                    );
                   }
                 );
               }

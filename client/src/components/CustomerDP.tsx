@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
+import SearchableSelect from './SearchableSelect';
 import './CustomerDP.css';
 
 interface CustomerMaster {
@@ -155,18 +156,17 @@ const CustomerDP: React.FC = () => {
           <div className="customer-dp-form-grid">
             <div className="form-group">
               <label>Nama Customer *</label>
-              <select
+              <SearchableSelect
                 value={formData.customer_name}
-                onChange={(e) => setFormData({ ...formData, customer_name: e.target.value })}
+                onChange={(value) => setFormData({ ...formData, customer_name: value })}
                 required
-              >
-                <option value="">Pilih Customer</option>
-                {customerMasterList.map((customer) => (
-                  <option key={customer.id} value={customer.customer_name}>
-                    {customer.customer_name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Pilih Customer"
+                searchPlaceholder="Cari customer…"
+                options={customerMasterList.map((customer) => ({
+                  value: customer.customer_name,
+                  label: customer.customer_name,
+                }))}
+              />
             </div>
             <div className="form-group">
               <label>Tanggal DP *</label>

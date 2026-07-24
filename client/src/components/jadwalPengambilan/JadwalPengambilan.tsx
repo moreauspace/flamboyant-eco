@@ -22,6 +22,7 @@ import {
 } from './driverAvailability';
 import { useJadwalData } from './useJadwalData';
 import type { JadwalSupplier, JadwalView, Schedule } from './types';
+import SearchableSelect from '../SearchableSelect';
 import './JadwalPengambilan.css';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -707,45 +708,43 @@ function ScheduleFormModal({
         >
           <div className="jp-field">
             <label htmlFor="jp-sc-factory">Pabrik tujuan (opsional)</label>
-            <select
+            <SearchableSelect
               id="jp-sc-factory"
               value={factoryId}
-              onChange={(e) => setFactoryId(e.target.value)}
-            >
-              <option value="">Tanpa pabrik…</option>
-              {factories.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
+              onChange={setFactoryId}
+              placeholder="Tanpa pabrik…"
+              searchPlaceholder="Cari pabrik…"
+              options={factories.map((f) => ({
+                value: String(f.id),
+                label: f.name,
+              }))}
+            />
           </div>
           <div className="jp-field">
             <label htmlFor="jp-sc-supplier">Supplier</label>
-            <select
+            <SearchableSelect
               id="jp-sc-supplier"
               value={supplierId}
-              onChange={(e) => setSupplierId(e.target.value)}
+              onChange={setSupplierId}
               required
-            >
-              <option value="">Pilih supplier…</option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {formatSupplierLabel(s)}
-                </option>
-              ))}
-            </select>
+              placeholder="Pilih supplier…"
+              searchPlaceholder="Cari supplier…"
+              options={suppliers.map((s) => ({
+                value: String(s.id),
+                label: formatSupplierLabel(s),
+              }))}
+            />
           </div>
           <div className="jp-field">
             <label htmlFor="jp-sc-driver">Sopir</label>
-            <select
+            <SearchableSelect
               id="jp-sc-driver"
               value={driverId}
-              onChange={(e) => setDriverId(e.target.value)}
+              onChange={setDriverId}
               required
-            >
-              <option value="">Pilih sopir…</option>
-              {sortedDrivers.map((d) => {
+              placeholder="Pilih sopir…"
+              searchPlaceholder="Cari sopir…"
+              options={sortedDrivers.map((d) => {
                 const info = availabilityMap.get(d.id);
                 const isBusy =
                   info?.status === 'busy' &&
@@ -756,15 +755,14 @@ function ScheduleFormModal({
                       .map((a) => `${a.time} ${a.supplierName}`)
                       .join(', ')
                   : '';
-                return (
-                  <option key={d.id} value={d.id}>
-                    {isBusy
-                      ? `${d.name} — Bertugas (${duty})`
-                      : `${d.name} — Tersedia${d.plateNumber ? ` · ${d.plateNumber}` : ''}`}
-                  </option>
-                );
+                return {
+                  value: String(d.id),
+                  label: isBusy
+                    ? `${d.name} — Bertugas (${duty})`
+                    : `${d.name} — Tersedia${d.plateNumber ? ` · ${d.plateNumber}` : ''}`,
+                };
               })}
-            </select>
+            />
           </div>
           <div className="jp-field">
             <label htmlFor="jp-sc-time">Waktu ambil</label>

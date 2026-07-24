@@ -18,6 +18,7 @@ import {
   formatPricePerKgInput,
   parseDecimalPercent,
 } from '../utils/numberFormat';
+import SearchableSelect from './SearchableSelect';
 import './IncomingStockCalendar.css';
 
 interface IncomingStockItem {
@@ -43,6 +44,7 @@ interface IncomingStockItem {
   ongkos_total?: number;
   ongkos_harga_tonase?: number;
   ongkos_harga_non_tonase?: number;
+  ongkos_ditanggung?: string;
   ongkos_keterangan?: string;
   ongkos_keterangan_non_tonase?: string;
   created_by_name: string;
@@ -300,6 +302,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_harga_non_tonase: string;
     ongkos_keterangan: string;
     ongkos_keterangan_non_tonase: string;
+    ongkos_ditanggung: 'supplier' | 'company';
     items: FormItem[];
     supplier_return_items: SupplierReturnItem[];
     return_items: ReturnItem[];
@@ -314,6 +317,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_harga_non_tonase: '',
     ongkos_keterangan: '',
     ongkos_keterangan_non_tonase: '',
+    ongkos_ditanggung: 'supplier',
     items: [],
     supplier_return_items: [],
     return_items: []
@@ -606,6 +610,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: '',
       ongkos_keterangan: '',
       ongkos_keterangan_non_tonase: '',
+      ongkos_ditanggung: 'supplier',
       items: [],
       supplier_return_items: [],
       return_items: []
@@ -657,6 +662,10 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: formatIntegerRupiahInput(String(Math.round(Number(firstItem?.ongkos_harga_non_tonase) || 0))),
       ongkos_keterangan: firstItem?.ongkos_keterangan || '',
       ongkos_keterangan_non_tonase: firstItem?.ongkos_keterangan_non_tonase || '',
+      ongkos_ditanggung:
+        String(firstItem?.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
+          ? 'company'
+          : 'supplier',
       items: regular.map((item) => ({
         id: item.id,
         rowKey: item.id ?? allocRowKey(),
@@ -743,6 +752,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: '',
       ongkos_keterangan: '',
       ongkos_keterangan_non_tonase: '',
+      ongkos_ditanggung: 'supplier',
       items: mode === 'new' ? [createEmptyFormItem()] : [],
       supplier_return_items: [],
       return_items: mode === 'return' ? [createEmptyReturnItem()] : [],
@@ -1104,7 +1114,7 @@ const IncomingStockCalendar: React.FC = () => {
     }, 0);
   };
 
-  const calculateOngkosTotal = () => {
+  const calculateOngkosTotal = (onlyDeductibleFromNota = false) => {
     const modeSet = new Set(
       String(formData.ongkos_mode || '')
         .split(',')
@@ -1115,15 +1125,19 @@ const IncomingStockCalendar: React.FC = () => {
     const ongkosHargaNonTonase = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
     const tonaseTotal = modeSet.has('tonase') ? calculateTotalWeight() * ongkosHargaTonase : 0;
     const nonTonaseTotal = modeSet.has('non_tonase') ? ongkosHargaNonTonase : 0;
-    return tonaseTotal + nonTonaseTotal;
+    const total = tonaseTotal + nonTonaseTotal;
+    if (onlyDeductibleFromNota && formData.ongkos_ditanggung === 'company') {
+      return 0;
+    }
+    return total;
   };
 
   const calculateFinalPayment = () => {
     const totalAmount = calculateTotalAmount();
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
-    const ongkosTotal = calculateOngkosTotal();
-    // Boleh negatif: Total - (DP - Sisa DP) - Ongkos
+    const ongkosTotal = calculateOngkosTotal(true);
+    // Boleh negatif: Total - (DP - Sisa DP) - Ongkos (hanya jika ditanggung supplier)
     return totalAmount - (dpAwal - sisaDp) - ongkosTotal;
   };
 
@@ -1140,7 +1154,7 @@ const IncomingStockCalendar: React.FC = () => {
 
     const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
     const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
-    const ongkosTotal = calculateOngkosTotal();
+    const ongkosTotal = calculateOngkosTotal(true);
     const finalPayment = totalAmount - (dpAwal - sisaDp) - ongkosTotal;
 
     const ongkos_lines = buildOngkosLines({
@@ -1149,7 +1163,8 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_harga_non_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || ''),
       ongkos_keterangan: formData.ongkos_keterangan,
       ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
-      total_berat: calculateTotalWeight()
+      total_berat: calculateTotalWeight(),
+      ongkos_ditanggung: formData.ongkos_ditanggung,
     });
 
     const regularNotaItems = formData.items
@@ -1191,6 +1206,7 @@ const IncomingStockCalendar: React.FC = () => {
       total_kg: totalKg,
       total_amount: totalAmount,
       ongkos_lines,
+      ongkos_ditanggung: formData.ongkos_ditanggung,
       dp_awal: dpAwal,
       sisa_dp: sisaDp,
       final_payment: finalPayment
@@ -1271,7 +1287,8 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_tonase: ongkosHargaTonaseSave,
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
-          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
+          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
         }));
 
       const supplierReturnItemsToSave = dedupedSupplierReturns
@@ -1300,6 +1317,7 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
           ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
+          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
         }));
 
       const returnItemsToSave = dedupedReturnItems
@@ -1326,7 +1344,8 @@ const IncomingStockCalendar: React.FC = () => {
           ongkos_harga_tonase: ongkosHargaTonaseSave,
           ongkos_harga_non_tonase: ongkosHargaNonTonaseSave,
           ongkos_keterangan: formData.ongkos_keterangan || '',
-          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || ''
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase || '',
+          ongkos_ditanggung: formData.ongkos_ditanggung || 'supplier',
         }));
 
       const allToSave =
@@ -1581,26 +1600,22 @@ const IncomingStockCalendar: React.FC = () => {
             <div className="form-row">
               <div className="form-group">
                 <label>Nama Barang</label>
-                <select
+                <SearchableSelect
                   value={editFormData.goods_name}
-                  onChange={(e) => setEditFormData({ ...editFormData, goods_name: e.target.value })}
-                >
-                  {(() => {
-                    // Retur pabrik: nama barang dari Jenis Barang; lokasi dari Daftar Retur Pabrik
-                    const nameOptions = productTypes;
-                    return (
-                      <>
-                        {editFormData.goods_name &&
-                          !nameOptions.some((option) => option.name === editFormData.goods_name) && (
-                            <option value={editFormData.goods_name}>{editFormData.goods_name}</option>
-                          )}
-                        {nameOptions.map((option) => (
-                          <option key={option.id} value={option.name}>{option.name}</option>
-                        ))}
-                      </>
-                    );
-                  })()}
-                </select>
+                  onChange={(value) => setEditFormData({ ...editFormData, goods_name: value })}
+                  placeholder="Pilih Barang"
+                  searchPlaceholder="Cari jenis barang…"
+                  options={[
+                    ...(editFormData.goods_name &&
+                    !productTypes.some((option) => option.name === editFormData.goods_name)
+                      ? [{ value: editFormData.goods_name, label: editFormData.goods_name }]
+                      : []),
+                    ...productTypes.map((option) => ({
+                      value: option.name,
+                      label: option.name,
+                    })),
+                  ]}
+                />
               </div>
               <div className="form-group">
                 <label>Berat (kg)</label>
@@ -1924,36 +1939,31 @@ const IncomingStockCalendar: React.FC = () => {
             <div className="form-row">
               <div className="form-group">
                 <label>{entryMode === 'return' ? 'Lokasi Retur Pabrik *' : 'Nama Supplier *'}</label>
-                <select
+                <SearchableSelect
                   value={formData.supplier_name}
-                  onChange={(e) => handleSupplierSelection(e.target.value)}
+                  onChange={(value) => handleSupplierSelection(value)}
                   required
                   disabled={isEditing}
-                >
-                  {entryMode === 'return' ? (
-                    <>
-                      <option value="">Pilih Lokasi Retur Pabrik</option>
-                      {formData.supplier_name &&
-                        !factoryReturnTypes.some((item) => item.name === formData.supplier_name) && (
-                          <option value={formData.supplier_name}>{formData.supplier_name}</option>
-                        )}
-                      {factoryReturnTypes.map((item) => (
-                        <option key={item.id} value={item.name}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </>
-                  ) : (
-                    <>
-                      <option value="">Pilih Supplier</option>
-                      {supplierMasterList.map((supplier) => (
-                        <option key={supplier.id} value={supplier.supplier_name}>
-                          {formatSupplierLabel(supplier)}
-                        </option>
-                      ))}
-                    </>
-                  )}
-                </select>
+                  placeholder={entryMode === 'return' ? 'Pilih Lokasi Retur Pabrik' : 'Pilih Supplier'}
+                  searchPlaceholder={entryMode === 'return' ? 'Cari lokasi…' : 'Cari supplier…'}
+                  options={
+                    entryMode === 'return'
+                      ? [
+                          ...(formData.supplier_name &&
+                          !factoryReturnTypes.some((item) => item.name === formData.supplier_name)
+                            ? [{ value: formData.supplier_name, label: formData.supplier_name }]
+                            : []),
+                          ...factoryReturnTypes.map((item) => ({
+                            value: item.name,
+                            label: item.name,
+                          })),
+                        ]
+                      : supplierMasterList.map((supplier) => ({
+                          value: supplier.supplier_name,
+                          label: formatSupplierLabel(supplier),
+                        }))
+                  }
+                />
               </div>
               <div className="form-group">
                 <label>Tanggal Kedatangan *</label>
@@ -2030,7 +2040,24 @@ const IncomingStockCalendar: React.FC = () => {
             </div>
             {showBebanOngkos && (
               <div className="ongkos-box">
-                <h4>Beban Ongkos</h4>
+                <div className="ongkos-box-header">
+                  <h4>Beban Ongkos</h4>
+                  <label className="ongkos-ditanggung-field">
+                    <span>Ditanggung oleh</span>
+                    <select
+                      value={formData.ongkos_ditanggung}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          ongkos_ditanggung: e.target.value === 'company' ? 'company' : 'supplier',
+                        })
+                      }
+                    >
+                      <option value="supplier">Supplier (potong nota)</option>
+                      <option value="company">Perusahaan (tidak potong nota)</option>
+                    </select>
+                  </label>
+                </div>
                 <div className="ongkos-table-wrap">
                   <table className="ongkos-table">
                     <thead>
@@ -2141,6 +2168,11 @@ const IncomingStockCalendar: React.FC = () => {
                 </div>
                 <div className="payment-summary" style={{ marginTop: '10px' }}>
                   <div><strong>Total Beban Ongkos:</strong> Rp {ongkosTotalNum.toLocaleString('id-ID')}</div>
+                  <div style={{ marginTop: 4, color: '#64748b', fontSize: '0.9rem' }}>
+                    {formData.ongkos_ditanggung === 'company'
+                      ? 'Ditanggung perusahaan — tidak dipotong dari nota supplier'
+                      : 'Ditanggung supplier — dipotong dari nota pembelian'}
+                  </div>
                 </div>
               </div>
             )}
@@ -2178,20 +2210,24 @@ const IncomingStockCalendar: React.FC = () => {
                         <tr key={item.rowKey}>
                           <td>{index + 1}</td>
                           <td>
-                            <select
+                            <SearchableSelect
+                              className="compact"
                               value={item.goods_name}
-                              onChange={(e) => handleItemChange(index, 'goods_name', e.target.value)}
+                              onChange={(value) => handleItemChange(index, 'goods_name', value)}
                               required
-                            >
-                              <option value="">Pilih Barang</option>
-                              {item.goods_name &&
-                                !productTypes.some((productType) => productType.name === item.goods_name) && (
-                                  <option value={item.goods_name}>{item.goods_name}</option>
-                                )}
-                              {productTypes.map((productType) => (
-                                <option key={productType.id} value={productType.name}>{productType.name}</option>
-                              ))}
-                            </select>
+                              placeholder="Pilih Barang"
+                              searchPlaceholder="Cari jenis barang…"
+                              options={[
+                                ...(item.goods_name &&
+                                !productTypes.some((productType) => productType.name === item.goods_name)
+                                  ? [{ value: item.goods_name, label: item.goods_name }]
+                                  : []),
+                                ...productTypes.map((productType) => ({
+                                  value: productType.name,
+                                  label: productType.name,
+                                })),
+                              ]}
+                            />
                           </td>
                           <td>
                             <input
@@ -2297,19 +2333,23 @@ const IncomingStockCalendar: React.FC = () => {
                       <tr key={item.rowKey}>
                         <td>{index + 1}</td>
                         <td>
-                          <select
+                          <SearchableSelect
+                            className="compact"
                             value={item.goods_name}
-                            onChange={(e) => handleSupplierReturnItemChange(index, 'goods_name', e.target.value)}
-                          >
-                            <option value="">Pilih Barang</option>
-                            {item.goods_name &&
-                              !productTypes.some((productType) => productType.name === item.goods_name) && (
-                                <option value={item.goods_name}>{item.goods_name}</option>
-                              )}
-                            {productTypes.map((productType) => (
-                              <option key={productType.id} value={productType.name}>{productType.name}</option>
-                            ))}
-                          </select>
+                            onChange={(value) => handleSupplierReturnItemChange(index, 'goods_name', value)}
+                            placeholder="Pilih Barang"
+                            searchPlaceholder="Cari jenis barang…"
+                            options={[
+                              ...(item.goods_name &&
+                              !productTypes.some((productType) => productType.name === item.goods_name)
+                                ? [{ value: item.goods_name, label: item.goods_name }]
+                                : []),
+                              ...productTypes.map((productType) => ({
+                                value: productType.name,
+                                label: productType.name,
+                              })),
+                            ]}
+                          />
                         </td>
                         <td>
                           <input
@@ -2388,19 +2428,23 @@ const IncomingStockCalendar: React.FC = () => {
                         <tr key={item.rowKey}>
                           <td>{index + 1}</td>
                           <td>
-                            <select
+                            <SearchableSelect
+                              className="compact"
                               value={item.goods_name}
-                              onChange={(e) => handleReturnItemChange(index, 'goods_name', e.target.value)}
-                            >
-                              <option value="">Pilih Barang</option>
-                              {item.goods_name &&
-                                !productTypes.some((productType) => productType.name === item.goods_name) && (
-                                  <option value={item.goods_name}>{item.goods_name}</option>
-                                )}
-                              {productTypes.map((productType) => (
-                                <option key={productType.id} value={productType.name}>{productType.name}</option>
-                              ))}
-                            </select>
+                              onChange={(value) => handleReturnItemChange(index, 'goods_name', value)}
+                              placeholder="Pilih Barang"
+                              searchPlaceholder="Cari jenis barang…"
+                              options={[
+                                ...(item.goods_name &&
+                                !productTypes.some((productType) => productType.name === item.goods_name)
+                                  ? [{ value: item.goods_name, label: item.goods_name }]
+                                  : []),
+                                ...productTypes.map((productType) => ({
+                                  value: productType.name,
+                                  label: productType.name,
+                                })),
+                              ]}
+                            />
                           </td>
                           <td>
                             <input

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
+import SearchableSelect from './SearchableSelect';
 import './SupplierDP.css';
 
 interface SupplierMaster {
@@ -169,18 +170,17 @@ const SupplierDP: React.FC = () => {
           <div className="supplier-dp-form-grid">
             <div className="form-group">
               <label>Nama Supplier *</label>
-              <select
+              <SearchableSelect
                 value={formData.supplier_name}
-                onChange={(e) => setFormData({ ...formData, supplier_name: e.target.value })}
+                onChange={(value) => setFormData({ ...formData, supplier_name: value })}
                 required
-              >
-                <option value="">Pilih Supplier</option>
-                {supplierMasterList.map((supplier) => (
-                  <option key={supplier.id} value={supplier.supplier_name}>
-                    {formatSupplierLabel(supplier)}
-                  </option>
-                ))}
-              </select>
+                placeholder="Pilih Supplier"
+                searchPlaceholder="Cari supplier…"
+                options={supplierMasterList.map((supplier) => ({
+                  value: supplier.supplier_name,
+                  label: formatSupplierLabel(supplier),
+                }))}
+              />
             </div>
             <div className="form-group">
               <label>Tanggal DP *</label>

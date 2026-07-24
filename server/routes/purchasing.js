@@ -1716,7 +1716,8 @@ router.post('/incoming-stock', (req, res) => {
     ongkos_harga_tonase,
     ongkos_harga_non_tonase,
     ongkos_keterangan,
-    ongkos_keterangan_non_tonase
+    ongkos_keterangan_non_tonase,
+    ongkos_ditanggung
   } = req.body;
 
   const validation = validateIncomingStockPayload(req.body);
@@ -1752,6 +1753,8 @@ router.post('/incoming-stock', (req, res) => {
   const ongkosHargaNonTonaseSafe = Math.max(0, parseFloat(ongkos_harga_non_tonase) || 0);
   const ongkosKeteranganSafe = ongkos_keterangan ? String(ongkos_keterangan).trim() : '';
   const ongkosKeteranganNonTonaseSafe = ongkos_keterangan_non_tonase ? String(ongkos_keterangan_non_tonase).trim() : '';
+  const ongkosDitanggungSafe =
+    String(ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
 
   // Check if old 'price' column exists and handle it
   const jumlahKarungNum = parseInt(jumlah_karung) || 0;
@@ -1759,9 +1762,9 @@ router.post('/incoming-stock', (req, res) => {
   const persistIncomingStock = (finalDpAwal, finalSisaDp) => {
     db.run(
     `INSERT INTO incoming_stock 
-     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, return_type, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe],
+     (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information, is_return_goods, return_reason, return_type, jumlah_karung, created_by, price, dp_awal, sisa_dp, potongan_persen, ongkos_mode, ongkos_total_berat, ongkos_harga, ongkos_total, ongkos_harga_tonase, ongkos_harga_non_tonase, ongkos_keterangan, ongkos_keterangan_non_tonase, ongkos_ditanggung) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, req.user.id, pricePerKgNum, finalDpAwal, finalSisaDp, potonganSafe, ongkosModeSafe, ongkosTotalBeratSafe, ongkosHargaSafe, ongkosTotalSafe, ongkosHargaTonaseSafe, ongkosHargaNonTonaseSafe, ongkosKeteranganSafe, ongkosKeteranganNonTonaseSafe, ongkosDitanggungSafe],
     function(err) {
       if (err) {
         console.error('='.repeat(50));
@@ -1841,7 +1844,8 @@ router.put('/incoming-stock/:id', (req, res) => {
     ongkos_harga_tonase,
     ongkos_harga_non_tonase,
     ongkos_keterangan,
-    ongkos_keterangan_non_tonase
+    ongkos_keterangan_non_tonase,
+    ongkos_ditanggung
   } = req.body;
 
   const validation = validateIncomingStockPayload(req.body);
@@ -1877,6 +1881,8 @@ router.put('/incoming-stock/:id', (req, res) => {
   const ongkosHargaNonTonaseSafe = Math.max(0, parseFloat(ongkos_harga_non_tonase) || 0);
   const ongkosKeteranganSafe = ongkos_keterangan ? String(ongkos_keterangan).trim() : '';
   const ongkosKeteranganNonTonaseSafe = ongkos_keterangan_non_tonase ? String(ongkos_keterangan_non_tonase).trim() : '';
+  const ongkosDitanggungSafe =
+    String(ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
 
   const dpAwalProvided = dp_awal !== undefined && dp_awal !== null && dp_awal !== '';
   const sisaDpProvided = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== '';
@@ -1888,6 +1894,7 @@ router.put('/incoming-stock/:id', (req, res) => {
   const ongkosHargaNonTonaseProvided = ongkos_harga_non_tonase !== undefined && ongkos_harga_non_tonase !== null && ongkos_harga_non_tonase !== '';
   const ongkosKeteranganProvided = ongkos_keterangan !== undefined && ongkos_keterangan !== null;
   const ongkosKeteranganNonTonaseProvided = ongkos_keterangan_non_tonase !== undefined && ongkos_keterangan_non_tonase !== null;
+  const ongkosDitanggungProvided = ongkos_ditanggung !== undefined && ongkos_ditanggung !== null && ongkos_ditanggung !== '';
 
   // Get old data first to sync stock and preserve omitted DP/ongkos fields
   db.get('SELECT * FROM incoming_stock WHERE id = ?', [id], (err, oldData) => {
@@ -1911,6 +1918,9 @@ router.put('/incoming-stock/:id', (req, res) => {
     const mergedOngkosKeteranganNonTonase = ongkosKeteranganNonTonaseProvided
       ? ongkosKeteranganNonTonaseSafe
       : (oldData.ongkos_keterangan_non_tonase || '');
+    const mergedOngkosDitanggung = ongkosDitanggungProvided
+      ? ongkosDitanggungSafe
+      : (String(oldData.ongkos_ditanggung || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier');
 
     // Update incoming stock
     const jumlahKarungNum = parseInt(jumlah_karung) || 0;
@@ -1919,9 +1929,9 @@ router.put('/incoming-stock/:id', (req, res) => {
     db.run(
       `UPDATE incoming_stock 
        SET supplier_name = ?, goods_name = ?, weight = ?, price_per_kg = ?, total_price = ?, code = ?, 
-           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, return_type = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?
+           arrival_date = ?, information = ?, is_return_goods = ?, return_reason = ?, return_type = ?, jumlah_karung = ?, price = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?, ongkos_mode = ?, ongkos_total_berat = ?, ongkos_harga = ?, ongkos_total = ?, ongkos_harga_tonase = ?, ongkos_harga_non_tonase = ?, ongkos_keterangan = ?, ongkos_keterangan_non_tonase = ?, ongkos_ditanggung = ?
        WHERE id = ?`,
-      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, id],
+      [supplier_name, goods_name, weightNum, pricePerKgNum, total_price, code, arrival_date, information || '', isReturnFlag, return_reason || '', returnTypeSafe, jumlahKarungNum, pricePerKgNum, potonganSafe, finalDpAwal, finalSisaDp, mergedOngkosMode, mergedOngkosTotalBerat, mergedOngkosHarga, mergedOngkosTotal, mergedOngkosHargaTonase, mergedOngkosHargaNonTonase, mergedOngkosKeterangan, mergedOngkosKeteranganNonTonase, mergedOngkosDitanggung, id],
       function(updateErr) {
         if (updateErr) {
           console.error('Error updating incoming stock:', updateErr);

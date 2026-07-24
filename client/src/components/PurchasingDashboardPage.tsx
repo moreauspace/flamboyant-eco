@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useLanguage } from '../context/LanguageContext';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import { parseThousandsNumber, formatPricePerKgInput } from '../utils/numberFormat';
+import SearchableSelect from './SearchableSelect';
 import './PurchasingDashboard.css';
 
 interface IncomingStock {
@@ -198,20 +199,23 @@ const PurchasingDashboardPage: React.FC = () => {
                 </div>
                 <div className="form-group">
                   <label>{t('goods_name')} *</label>
-                  <select
+                  <SearchableSelect
                     value={formData.goods_name}
-                    onChange={(e) => setFormData({ ...formData, goods_name: e.target.value })}
+                    onChange={(value) => setFormData({ ...formData, goods_name: value })}
                     required
-                  >
-                    <option value="">-- Pilih Barang --</option>
-                    {formData.goods_name &&
-                      !productTypes.some((productType) => productType.name === formData.goods_name) && (
-                        <option value={formData.goods_name}>{formData.goods_name}</option>
-                      )}
-                    {productTypes.map((productType) => (
-                      <option key={productType.id} value={productType.name}>{productType.name}</option>
-                    ))}
-                  </select>
+                    placeholder="-- Pilih Barang --"
+                    searchPlaceholder="Cari jenis barang…"
+                    options={[
+                      ...(formData.goods_name &&
+                      !productTypes.some((productType) => productType.name === formData.goods_name)
+                        ? [{ value: formData.goods_name, label: formData.goods_name }]
+                        : []),
+                      ...productTypes.map((productType) => ({
+                        value: productType.name,
+                        label: productType.name,
+                      })),
+                    ]}
+                  />
                 </div>
               </div>
               <div className="form-row">
