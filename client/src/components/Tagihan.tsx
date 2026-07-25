@@ -3,6 +3,7 @@ import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import { printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
+import { formatKgInput, parseKgNumber } from '../utils/numberFormat';
 import './Tagihan.css';
 
 interface CustomerTagihan {
@@ -204,26 +205,24 @@ const Tagihan: React.FC = () => {
       });
       setTtItems(
         rows.map((row) => {
-          const receivedWeight =
-            row.received_weight != null
-              ? String(row.received_weight)
-              : String(row.weight ?? '');
-          const bruto =
-            row.tt_bruto != null ? String(row.tt_bruto) : String(row.weight ?? receivedWeight);
+          const receivedWeightNum =
+            row.received_weight != null ? Number(row.received_weight) : Number(row.weight) || 0;
+          const brutoNum =
+            row.tt_bruto != null ? Number(row.tt_bruto) : Number(row.weight) || receivedWeightNum;
           return {
             id: row.id,
             product_name: row.product_name,
             weight: Number(row.weight) || 0,
             quantity: Number(row.quantity) || 0,
             sell_price: String(row.sell_price ?? ''),
-            received_weight: receivedWeight,
+            received_weight: formatKgInput(String(receivedWeightNum)),
             received_quantity:
               row.received_quantity != null
                 ? String(row.received_quantity)
                 : String(row.quantity ?? ''),
-            tt_bruto: bruto,
+            tt_bruto: formatKgInput(String(brutoNum)),
             tt_potongan_persen: String(row.tt_potongan_persen ?? 0),
-            tt_disc_persen: String(row.tt_disc_persen ?? 0),
+            tt_disc_persen: '0',
             retur_amount: Number(row.retur_amount) || 0,
             tt_manual: Boolean(row.tt_manual),
             isNew: false,
@@ -257,9 +256,11 @@ const Tagihan: React.FC = () => {
   };
 
   const parseTtNumber = (value: string) => {
-    const cleaned = String(value || '').replace(/\./g, '').replace(',', '.');
-    const num = parseFloat(cleaned);
-    return Number.isFinite(num) ? num : NaN;
+    const str = String(value ?? '').trim();
+    if (!str) return NaN;
+    // Dukung 1.445,4 (ID) dan 1445.4 (desimal JS) tanpa menghapus titik desimal
+    const n = parseKgNumber(str);
+    return Number.isFinite(n) ? n : NaN;
   };
 
   const getTtSellPrice = (row: TtFormRow) => {
@@ -267,17 +268,7 @@ const Tagihan: React.FC = () => {
     return Number.isNaN(price) ? 0 : price;
   };
 
-  const getTtDiscPersen = (row: TtFormRow) => {
-    const disc = parseTtNumber(row.tt_disc_persen);
-    if (Number.isNaN(disc) || disc < 0) return 0;
-    return Math.min(100, disc);
-  };
-
-  const getTtHargaAkhir = (row: TtFormRow) => {
-    const harga = getTtSellPrice(row);
-    const disc = getTtDiscPersen(row);
-    return Math.round(harga * (1 - disc / 100) * 1000) / 1000;
-  };
+  const getTtHargaAkhir = (row: TtFormRow) => getTtSellPrice(row);
 
   const getTtJumlah = (row: TtFormRow) => {
     const kg = parseTtNumber(row.received_weight);
@@ -303,7 +294,7 @@ const Tagihan: React.FC = () => {
     const harga = getTtSellPrice(row);
     const returAmount = Math.round(row.weight * harga);
     applyTtRowUpdate(row.id, {
-      received_weight: '0',
+      received_weight: formatKgInput('0'),
       received_quantity: '0',
       retur_amount: returAmount,
     });
@@ -354,7 +345,7 @@ const Tagihan: React.FC = () => {
     const returAmount = Math.round(returKg * harga);
 
     applyTtRowUpdate(returPartialRow.id, {
-      received_weight: String(receivedWeight),
+      received_weight: formatKgInput(String(receivedWeight)),
       received_quantity: String(receivedQuantity),
       retur_amount: returAmount,
     });
@@ -369,26 +360,31 @@ const Tagihan: React.FC = () => {
       | 'product_name'
       | 'sell_price'
       | 'tt_bruto'
-      | 'tt_potongan_persen'
-      | 'tt_disc_persen',
+      | 'tt_potongan_persen',
     value: string
   ) => {
     setTtItems((prev) =>
       prev.map((row) => {
         if (row.id !== id) return row;
-        const next: TtFormRow = { ...row, [field]: value };
+
+        let nextValue = value;
+        if (field === 'received_weight' || field === 'tt_bruto') {
+          nextValue = formatKgInput(value);
+        }
+
+        const next: TtFormRow = { ...row, [field]: nextValue };
 
         if (field === 'tt_bruto' || field === 'tt_potongan_persen') {
           const net = calcNetFromBruto(
-            field === 'tt_bruto' ? value : row.tt_bruto,
+            field === 'tt_bruto' ? nextValue : row.tt_bruto,
             field === 'tt_potongan_persen' ? value : row.tt_potongan_persen
           );
           if (net != null) {
-            next.received_weight = String(net);
+            next.received_weight = formatKgInput(String(net));
             next.retur_amount = recomputeReturAmount(next, net);
           }
         } else if (field === 'received_weight') {
-          const kg = parseTtNumber(value);
+          const kg = parseTtNumber(nextValue);
           if (!Number.isNaN(kg)) {
             next.retur_amount = recomputeReturAmount(next, kg);
           }
@@ -444,12 +440,6 @@ const Tagihan: React.FC = () => {
     const kg = parseTtNumber(row.received_weight);
     return sum + (Number.isNaN(kg) ? 0 : kg);
   }, 0);
-  const ttTotalSebelumDisc = ttItems.reduce((sum, row) => {
-    const kg = parseTtNumber(row.received_weight);
-    if (Number.isNaN(kg)) return sum;
-    return sum + kg * getTtSellPrice(row);
-  }, 0);
-  const ttTotalDisc = Math.max(0, ttTotalSebelumDisc - ttPreviewTotal);
 
   const formatInvoiceNotaNo = (dateStr: string) => {
     const display = formatDateDisplayId(dateStr).replace(/\//g, '');
@@ -467,13 +457,7 @@ const Tagihan: React.FC = () => {
       const volume = parseTtNumber(row.received_weight);
       const harga = getTtSellPrice(row);
       const potongan = parseTtNumber(row.tt_potongan_persen);
-      const disc = parseTtNumber(row.tt_disc_persen);
-      const pot =
-        !Number.isNaN(potongan) && potongan > 0
-          ? `${potongan}%`
-          : !Number.isNaN(disc) && disc > 0
-            ? `${disc}%`
-            : '';
+      const pot = !Number.isNaN(potongan) && potongan > 0 ? `${potongan}%` : '';
       return {
         product_name: row.product_name,
         volume_kg: Number.isNaN(volume) ? 0 : volume,
@@ -521,7 +505,6 @@ const Tagihan: React.FC = () => {
       const sellPrice = parseTtNumber(row.sell_price);
       const bruto = parseTtNumber(row.tt_bruto);
       const potongan = parseTtNumber(row.tt_potongan_persen);
-      const disc = parseTtNumber(row.tt_disc_persen);
       if (Number.isNaN(receivedWeight) || receivedWeight < 0) {
         setTtError(`KG tidak valid untuk ${productName}`);
         return;
@@ -543,7 +526,7 @@ const Tagihan: React.FC = () => {
         retur_amount: Number(row.retur_amount) || 0,
         tt_bruto: Number.isNaN(bruto) ? receivedWeight : bruto,
         tt_potongan_persen: Number.isNaN(potongan) ? 0 : potongan,
-        tt_disc_persen: Number.isNaN(disc) ? 0 : disc,
+        tt_disc_persen: 0,
       });
     }
 
@@ -1010,8 +993,6 @@ const Tagihan: React.FC = () => {
                           <th>BRUTO</th>
                           <th>KG</th>
                           <th>HARGA</th>
-                          <th>DISC%</th>
-                          <th>HARGA AKHIR</th>
                           <th>TOTAL</th>
                           <th className="tt-retur-col">Retur</th>
                           {ttEditMode && <th>Aksi</th>}
@@ -1020,14 +1001,13 @@ const Tagihan: React.FC = () => {
                       <tbody>
                         {ttItems.length === 0 ? (
                           <tr>
-                            <td colSpan={ttEditMode ? 10 : 9} className="empty-state">
+                            <td colSpan={ttEditMode ? 8 : 7} className="empty-state">
                               Tidak ada barang. Klik Edit Tanda Terima lalu + Tambah Baris.
                             </td>
                           </tr>
                         ) : (
                           ttItems.map((row) => {
                             const jumlahTt = getTtJumlah(row);
-                            const hargaAkhir = getTtHargaAkhir(row);
                             const canEditStructure = ttEditMode || Boolean(row.isNew);
                             return (
                               <tr key={row.id}>
@@ -1107,17 +1087,6 @@ const Tagihan: React.FC = () => {
                                   />
                                 </td>
                                 <td>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    className="tt-input tt-input-pct"
-                                    value={row.tt_disc_persen}
-                                    onChange={(e) => updateTtField(row.id, 'tt_disc_persen', e.target.value)}
-                                    disabled={ttSaving || !ttEditMode}
-                                  />
-                                </td>
-                                <td>Rp {Math.round(hargaAkhir).toLocaleString('id-ID')}</td>
-                                <td>
                                   <div>Rp {Math.round(jumlahTt).toLocaleString('id-ID')}</div>
                                   {row.retur_amount > 0 && (
                                     <div className="tt-retur-hint">
@@ -1192,14 +1161,6 @@ const Tagihan: React.FC = () => {
                       <span>Total KG: <strong>{ttTotalKg.toLocaleString('id-ID')} KG</strong></span>
                     </div>
                     <div className="tt-summary-right">
-                      <div className="tt-summary-line">
-                        <span>TOTAL Rp.</span>
-                        <strong>{Math.round(ttTotalSebelumDisc).toLocaleString('id-ID')}</strong>
-                      </div>
-                      <div className="tt-summary-line">
-                        <span>DISC Rp.</span>
-                        <strong>{Math.round(ttTotalDisc).toLocaleString('id-ID')}</strong>
-                      </div>
                       <div className="tt-summary-line tt-summary-final">
                         <span>TOTAL Rp.</span>
                         <strong>{Math.round(ttPreviewTotal).toLocaleString('id-ID')}</strong>

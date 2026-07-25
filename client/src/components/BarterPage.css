@@ -3,6 +3,20 @@
   margin: 0 auto;
 }
 
+.btn-back-barter {
+  border: none;
+  background: transparent;
+  color: #1e3a5f;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 12px;
+}
+
+.btn-back-barter:hover {
+  text-decoration: underline;
+}
+
 .barter-page h1 {
   margin-bottom: 8px;
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import { formatDateDisplayId } from '../utils/dateUtils';
@@ -92,6 +93,7 @@ const settlementLabel = (direction: string, selisih: number) => {
 };
 
 const BarterPage: React.FC = () => {
+  const navigate = useNavigate();
   const [customers, setCustomers] = useState<CustomerMaster[]>([]);
   const [accounts, setAccounts] = useState<PaymentAccount[]>([]);
   const [products, setProducts] = useState<ProductType[]>([]);
@@ -332,7 +334,10 @@ const BarterPage: React.FC = () => {
 
   return (
     <div className="barter-page">
-      <h1>Catat Barter</h1>
+      <button type="button" className="btn-back-barter" onClick={() => navigate('/sales')}>
+        ← Kembali ke Stok Keluar
+      </button>
+      <h1>Kirim Barang Untuk Barter</h1>
       <p className="barter-intro">
         Tukar barang dengan customer. Selisih nilai otomatis masuk Tagihan Customer (jika customer
         bayar) atau Tagihan Supplier atas nama customer (jika kami bayar).
