@@ -3,7 +3,8 @@ import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import { printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
-import { formatKgInput, parseKgNumber } from '../utils/numberFormat';
+import { formatKgInput, formatKgFromNumber, parseKgNumber } from '../utils/numberFormat';
+import SearchableSelect from './SearchableSelect';
 import './Tagihan.css';
 
 interface CustomerTagihan {
@@ -52,6 +53,7 @@ interface NotaItem {
   tt_disc_persen?: number;
   tt_manual?: boolean;
   information?: string;
+  retur_keterangan?: string | null;
 }
 
 interface TtFormRow {
@@ -66,6 +68,7 @@ interface TtFormRow {
   tt_potongan_persen: string;
   tt_disc_persen: string;
   retur_amount: number;
+  retur_keterangan: string;
   tt_manual: boolean;
   isNew?: boolean;
 }
@@ -103,6 +106,14 @@ const Tagihan: React.FC = () => {
   const [returPartialError, setReturPartialError] = useState('');
   const returMenuRef = useRef<HTMLDivElement | null>(null);
   const ttTempIdRef = useRef(-1);
+  const [productTypes, setProductTypes] = useState<Array<{ id: number; name: string }>>([]);
+
+  useEffect(() => {
+    axios
+      .get('/api/sales/product-types')
+      .then((res) => setProductTypes(res.data.data || []))
+      .catch(() => setProductTypes([]));
+  }, []);
 
   useEffect(() => {
     if (openReturMenuId == null) return;
@@ -215,15 +226,16 @@ const Tagihan: React.FC = () => {
             weight: Number(row.weight) || 0,
             quantity: Number(row.quantity) || 0,
             sell_price: String(row.sell_price ?? ''),
-            received_weight: formatKgInput(String(receivedWeightNum)),
+            received_weight: formatKgFromNumber(receivedWeightNum),
             received_quantity:
               row.received_quantity != null
                 ? String(row.received_quantity)
                 : String(row.quantity ?? ''),
-            tt_bruto: formatKgInput(String(brutoNum)),
+            tt_bruto: formatKgFromNumber(brutoNum),
             tt_potongan_persen: String(row.tt_potongan_persen ?? 0),
             tt_disc_persen: '0',
             retur_amount: Number(row.retur_amount) || 0,
+            retur_keterangan: row.retur_keterangan || '',
             tt_manual: Boolean(row.tt_manual),
             isNew: false,
           };
@@ -294,7 +306,7 @@ const Tagihan: React.FC = () => {
     const harga = getTtSellPrice(row);
     const returAmount = Math.round(row.weight * harga);
     applyTtRowUpdate(row.id, {
-      received_weight: formatKgInput('0'),
+      received_weight: formatKgFromNumber(0),
       received_quantity: '0',
       retur_amount: returAmount,
     });
@@ -345,7 +357,7 @@ const Tagihan: React.FC = () => {
     const returAmount = Math.round(returKg * harga);
 
     applyTtRowUpdate(returPartialRow.id, {
-      received_weight: formatKgInput(String(receivedWeight)),
+      received_weight: formatKgFromNumber(receivedWeight),
       received_quantity: String(receivedQuantity),
       retur_amount: returAmount,
     });
@@ -360,7 +372,8 @@ const Tagihan: React.FC = () => {
       | 'product_name'
       | 'sell_price'
       | 'tt_bruto'
-      | 'tt_potongan_persen',
+      | 'tt_potongan_persen'
+      | 'retur_keterangan',
     value: string
   ) => {
     setTtItems((prev) =>
@@ -380,7 +393,7 @@ const Tagihan: React.FC = () => {
             field === 'tt_potongan_persen' ? value : row.tt_potongan_persen
           );
           if (net != null) {
-            next.received_weight = formatKgInput(String(net));
+            next.received_weight = formatKgFromNumber(net);
             next.retur_amount = recomputeReturAmount(next, net);
           }
         } else if (field === 'received_weight') {
@@ -416,6 +429,7 @@ const Tagihan: React.FC = () => {
         tt_potongan_persen: '0',
         tt_disc_persen: '0',
         retur_amount: 0,
+        retur_keterangan: '',
         tt_manual: true,
         isNew: true,
       },
@@ -527,6 +541,7 @@ const Tagihan: React.FC = () => {
         tt_bruto: Number.isNaN(bruto) ? receivedWeight : bruto,
         tt_potongan_persen: Number.isNaN(potongan) ? 0 : potongan,
         tt_disc_persen: 0,
+        retur_keterangan: String(row.retur_keterangan || '').trim(),
       });
     }
 
@@ -995,13 +1010,14 @@ const Tagihan: React.FC = () => {
                           <th>HARGA</th>
                           <th>TOTAL</th>
                           <th className="tt-retur-col">Retur</th>
+                          <th>Keterangan</th>
                           {ttEditMode && <th>Aksi</th>}
                         </tr>
                       </thead>
                       <tbody>
                         {ttItems.length === 0 ? (
                           <tr>
-                            <td colSpan={ttEditMode ? 8 : 7} className="empty-state">
+                            <td colSpan={ttEditMode ? 9 : 8} className="empty-state">
                               Tidak ada barang. Klik Edit Tanda Terima lalu + Tambah Baris.
                             </td>
                           </tr>
@@ -1009,6 +1025,13 @@ const Tagihan: React.FC = () => {
                           ttItems.map((row) => {
                             const jumlahTt = getTtJumlah(row);
                             const canEditStructure = ttEditMode || Boolean(row.isNew);
+                            const productOptions = [
+                              ...(row.product_name &&
+                              !productTypes.some((p) => p.name === row.product_name)
+                                ? [{ value: row.product_name, label: row.product_name }]
+                                : []),
+                              ...productTypes.map((p) => ({ value: p.name, label: p.name })),
+                            ];
                             return (
                               <tr key={row.id}>
                                 <td>
@@ -1023,13 +1046,14 @@ const Tagihan: React.FC = () => {
                                 </td>
                                 <td>
                                   {canEditStructure ? (
-                                    <input
-                                      type="text"
-                                      className="tt-input tt-input-name"
+                                    <SearchableSelect
+                                      className="compact"
                                       value={row.product_name}
-                                      onChange={(e) => updateTtField(row.id, 'product_name', e.target.value)}
+                                      onChange={(value) => updateTtField(row.id, 'product_name', value)}
+                                      placeholder="Pilih barang"
+                                      searchPlaceholder="Cari nama barang…"
+                                      options={productOptions}
                                       disabled={ttSaving}
-                                      placeholder="Nama barang"
                                     />
                                   ) : (
                                     <div>
@@ -1088,11 +1112,6 @@ const Tagihan: React.FC = () => {
                                 </td>
                                 <td>
                                   <div>Rp {Math.round(jumlahTt).toLocaleString('id-ID')}</div>
-                                  {row.retur_amount > 0 && (
-                                    <div className="tt-retur-hint">
-                                      Retur: Rp {row.retur_amount.toLocaleString('id-ID')}
-                                    </div>
-                                  )}
                                 </td>
                                 <td className="tt-retur-cell">
                                   {!row.isNew && row.weight > 0 ? (
@@ -1124,6 +1143,16 @@ const Tagihan: React.FC = () => {
                                   ) : (
                                     <span className="tt-retur-na">—</span>
                                   )}
+                                </td>
+                                <td>
+                                  <input
+                                    type="text"
+                                    className="tt-input tt-input-retur-ket"
+                                    value={row.retur_keterangan}
+                                    onChange={(e) => updateTtField(row.id, 'retur_keterangan', e.target.value)}
+                                    disabled={ttSaving}
+                                    placeholder="Keterangan"
+                                  />
                                 </td>
                                 {ttEditMode && (
                                   <td>

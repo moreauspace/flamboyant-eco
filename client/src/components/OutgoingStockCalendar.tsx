@@ -38,6 +38,7 @@ interface OutgoingStockItem {
   sisa_dp?: number;
   potongan_kualitas?: number;
   potongan_alasan?: string;
+  tt_manual?: boolean | number;
   created_by_name: string;
 }
 
@@ -495,6 +496,7 @@ const OutgoingStockCalendar: React.FC = () => {
       const response = await axios.get('/api/sales/outgoing-stock');
       const dates = new Set<string>();
       response.data.data.forEach((item: OutgoingStockItem) => {
+        if (item.tt_manual === 1 || item.tt_manual === true) return;
         dates.add(item.departure_date);
       });
       setDatesWithData(dates);

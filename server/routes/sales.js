@@ -696,6 +696,7 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
      FROM outgoing_stock o 
      LEFT JOIN users u ON o.created_by = u.id 
      WHERE o.departure_date = ?
+       AND COALESCE(o.tt_manual, 0) = 0
      ORDER BY o.customer_name, o.created_at`,
     [date],
     (err, rows) => {
@@ -751,6 +752,7 @@ router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
        FROM outgoing_stock o 
        LEFT JOIN users u ON o.created_by = u.id 
        WHERE o.departure_date = ? AND o.customer_name = ?
+         AND COALESCE(o.tt_manual, 0) = 0
        ORDER BY o.created_at`,
       [date, decodedCustomer],
       (err, rows) => {
@@ -1618,9 +1620,11 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
         const revenue = Math.round(receivedWeight * hargaAkhir * 1000) / 1000;
 
         if (isNew) {
-          const shipWeight = receivedWeight;
-          const shipQty = receivedQuantity;
+          // Baris TT tambahan: bukan stok keluar gudang (weight/qty = 0, tt_manual = 1)
+          const shipWeight = 0;
+          const shipQty = 0;
           const susutKg = 0;
+          const returKet = String(item.retur_keterangan || '').trim() || null;
           db.run(
             `INSERT INTO outgoing_stock
              (customer_name, customer_address, departure_date, account_name, product_name,
@@ -1628,9 +1632,9 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
               buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
               information, created_by, dp_awal, sisa_dp,
               received_weight, received_quantity, tanda_terima_at, susut_kg, retur_amount,
-              tt_bruto, tt_potongan_persen, tt_disc_persen, tt_manual)
+              tt_bruto, tt_potongan_persen, tt_disc_persen, tt_manual, retur_keterangan)
              VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?,
-                     ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+                     ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
             [
               customer_name,
               template.customer_address || '',
@@ -1658,6 +1662,7 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
               bruto,
               potongan,
               disc,
+              returKet,
             ],
             (insErr) => {
               if (insErr) {
@@ -1673,7 +1678,9 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
         const row = notaRows.find((r) => Number(r.id) === id);
         const shipWeight = parseFloat(row?.weight) || 0;
         const susutKg = Math.max(0, Math.round((shipWeight - receivedWeight) * 1000) / 1000);
+        const returKet = String(item.retur_keterangan || '').trim() || null;
 
+        // Jangan ubah weight/quantity gudang — TT hanya mencatat yang diterima customer
         db.run(
           `UPDATE outgoing_stock
            SET product_name = ?,
@@ -1687,7 +1694,8 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
                revenue_after_fee = ?,
                tt_bruto = ?,
                tt_potongan_persen = ?,
-               tt_disc_persen = ?
+               tt_disc_persen = ?,
+               retur_keterangan = ?
            WHERE id = ? AND customer_name = ? AND departure_date = ? AND account_name = ?`,
           [
             productName,
@@ -1702,6 +1710,7 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
             bruto,
             potongan,
             disc,
+            returKet,
             id,
             customer_name,
             departure_date,

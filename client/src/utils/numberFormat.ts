@@ -132,8 +132,18 @@ export function formatKgInput(raw: string): string {
   let str = String(raw ?? '').trim();
   if (!str) return '';
 
+  // MySQL DECIMAL paste: 2000.000 → 2000 (bukan 2.000,000)
+  if (isMysqlDecimalPaste(str)) {
+    str = mysqlDecimalIntegerPart(str);
+  }
+
   str = str.replace(/[^\d.,]/g, '');
   if (!str) return '';
+
+  // Hindari koma/titik di depan tanpa angka: ",0" / ".5"
+  if (/^[.,]/.test(str)) {
+    str = `0${str}`;
+  }
 
   const lastComma = str.lastIndexOf(',');
   const lastDot = str.lastIndexOf('.');
@@ -154,10 +164,15 @@ export function formatKgInput(raw: string): string {
       // Murni pemisah ribuan: 1.000 / 12.345.678
       intDigits = str.replace(/\D/g, '');
     } else if (dotCount === 1 && after.length <= 3) {
-      // Desimal dengan titik: 10.5 → 10,5
       intDigits = before;
-      decDigits = after.slice(0, 3);
-      if (str.endsWith('.') && after === '') trailingComma = true;
+      // 2000.000 / 1980.000 → bilangan bulat, jangan jadi 2.000,000
+      if (/^0+$/.test(after)) {
+        decDigits = '';
+      } else if (str.endsWith('.') && after === '') {
+        trailingComma = true;
+      } else {
+        decDigits = after.slice(0, 3);
+      }
     } else {
       intDigits = str.replace(/\D/g, '');
     }
@@ -175,6 +190,16 @@ export function formatKgInput(raw: string): string {
   if (trailingComma) return `${formattedInt},`;
   if (decDigits) return `${formattedInt},${decDigits}`;
   return formattedInt;
+}
+
+/** Format angka kg dari nilai numerik (hasil hitungan / DB) */
+export function formatKgFromNumber(value: number): string {
+  if (!Number.isFinite(value)) return '';
+  const rounded = Math.round(value * 1000) / 1000;
+  const [intPart, decPart] = String(rounded).split('.');
+  const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  if (!decPart) return formattedInt;
+  return `${formattedInt},${decPart}`;
 }
 
 /** Parse berat kg (dukung desimal koma/titik) */

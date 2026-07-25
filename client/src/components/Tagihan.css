@@ -797,6 +797,10 @@
   font-weight: 600;
 }
 
+.tt-input-retur-ket {
+  min-width: 140px;
+}
+
 .tt-retur-partial-overlay {
   z-index: 1200;
 }

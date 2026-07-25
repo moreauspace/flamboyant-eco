@@ -95,6 +95,7 @@ if (!forceSqlite && hasMySqlEnv) {
           'ALTER TABLE outgoing_stock ADD COLUMN tt_potongan_persen DECIMAL(8,3) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN tt_disc_persen DECIMAL(8,3) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN tt_manual TINYINT(1) NOT NULL DEFAULT 0',
+          'ALTER TABLE outgoing_stock ADD COLUMN retur_keterangan TEXT NULL',
         ];
         let i = 0;
         const next = () => {
