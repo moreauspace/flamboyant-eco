@@ -25,6 +25,14 @@ export const formatSupplierReturnNotaName = (
   return `RETUR ${detail}${karungPart ? ` ${karungPart}` : ''}`.trim();
 };
 
+const formatSupplierReturnNotaNameHtml = (goodsName: string) => {
+  const text = String(goodsName || '').trim();
+  if (/^RETUR\b/i.test(text)) {
+    return text.replace(/^RETUR\b/i, '<strong>RETUR</strong>');
+  }
+  return `<strong>RETUR</strong> ${text}`.trim();
+};
+
 export type OngkosDitanggung = 'supplier' | 'company';
 
 export interface NotaOngkosLine {
@@ -164,7 +172,7 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
         return `
       <tr class="supplier-return-row">
         <td class="col-no"></td>
-        <td class="col-name">${item.goods_name}</td>
+        <td class="col-name">${formatSupplierReturnNotaNameHtml(item.goods_name)}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
         <td class="col-pot"></td>
@@ -310,6 +318,9 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
     .ongkos-row td {
       color: #c00000;
       font-weight: 600;
+    }
+    .supplier-return-row .col-name strong {
+      font-weight: 700;
     }
     .filler-row td {
       height: 22px;

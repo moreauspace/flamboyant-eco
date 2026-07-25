@@ -107,8 +107,7 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
     )
     .join('');
 
-  const minRows = 8;
-  const fillerCount = Math.max(0, minRows - normalizedItems.length);
+  const fillerCount = 2;
   const fillerRows = Array.from({ length: fillerCount })
     .map(
       () => `
@@ -133,7 +132,7 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
     body {
       font-family: "Times New Roman", Times, serif;
       margin: 0;
-      padding: 28px 32px;
+      padding: 16px 20px;
       color: #111;
       background: #fff;
     }
@@ -141,15 +140,16 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
-      gap: 16px;
-      margin-bottom: 8px;
+      gap: 12px;
+      margin-bottom: 4px;
     }
     .company-name {
-      color: #2f6fed;
-      font-size: 15px;
+      color: #7a8da1;
+      font-size: 13px;
       font-weight: 700;
       letter-spacing: 0.2px;
       max-width: 42%;
+      line-height: 1.25;
     }
     .title-block {
       text-align: center;
@@ -157,41 +157,45 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
     }
     .title-block h1 {
       margin: 0;
-      font-size: 28px;
+      font-size: 24px;
       font-weight: 700;
       letter-spacing: 1px;
+      line-height: 1.1;
     }
     .title-block .no-invoice {
-      margin-top: 4px;
-      font-size: 14px;
+      margin-top: 2px;
+      font-size: 13px;
       font-weight: 600;
     }
     .recipient {
       text-align: right;
-      font-size: 14px;
-      line-height: 1.45;
-      min-width: 180px;
+      font-size: 13px;
+      line-height: 1.3;
+      min-width: 160px;
     }
     .intro {
-      margin: 14px 0 10px;
-      font-size: 14px;
+      margin: 8px 0 6px;
+      font-size: 13px;
     }
     table.invoice-table {
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      font-size: 13px;
+      font-size: 12px;
     }
     table.invoice-table th,
     table.invoice-table td {
       border: 1px solid #111;
-      padding: 5px 6px;
+      padding: 3px 4px;
       vertical-align: middle;
+      line-height: 1.25;
     }
     table.invoice-table thead th {
-      background: #cfe2f3;
+      background: #d9e2f3;
       font-weight: 700;
       text-align: center;
+      padding: 4px 4px;
+      color: #000;
     }
     .c-no { width: 8%; }
     .c-name { width: 34%; }
@@ -199,14 +203,19 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
     .c-pot { width: 8%; }
     .c-harga { width: 16%; }
     .c-jumlah { width: 20%; }
-    .col-no, .col-pot { text-align: center; }
+    .col-no,
+    .col-pot,
+    .col-num,
+    .col-money {
+      text-align: center;
+    }
     .col-name { text-align: left; }
-    .col-num, .col-money { text-align: right; }
-    .filler-row td { height: 22px; }
+    .filler-row td { height: 16px; }
     .summary-row td { font-weight: 700; }
     .grand-row td {
-      background: #cfe2f3;
+      background: #d9e2f3;
       font-weight: 700;
+      color: #000;
     }
     .grand-row .grand-label {
       text-align: center;
@@ -215,22 +224,22 @@ export const buildInvoicePenjualanHtml = (data: InvoicePenjualanData) => {
     .footer-wrap {
       display: flex;
       justify-content: space-between;
-      gap: 24px;
-      margin-top: 22px;
+      gap: 16px;
+      margin-top: 12px;
     }
     .footer-left {
       width: 48%;
-      font-size: 14px;
-      line-height: 1.55;
+      font-size: 13px;
+      line-height: 1.4;
     }
     .footer-right {
       width: 42%;
       text-align: center;
-      font-size: 14px;
-      line-height: 1.5;
+      font-size: 13px;
+      line-height: 1.35;
     }
     .sign-space {
-      height: 70px;
+      height: 42px;
     }
   </style>
 </head>

@@ -82,6 +82,14 @@ const formatSupplierReturnNotaName = (goodsName, jumlahKarung, returnReason) => 
   return `RETUR ${detail}${karungPart ? ` ${karungPart}` : ''}`.trim();
 };
 
+const formatSupplierReturnNotaNameHtml = (goodsName) => {
+  const text = String(goodsName || '').trim();
+  if (/^RETUR\b/i.test(text)) {
+    return text.replace(/^RETUR\b/i, '<strong>RETUR</strong>');
+  }
+  return `<strong>RETUR</strong> ${text}`.trim();
+};
+
 const formatQty = (value) => {
   const n = toNumber(value);
   if (n === 0) return '';
@@ -110,7 +118,7 @@ const buildNotaPembelianHtml = (data) => {
         return `
       <tr class="supplier-return-row">
         <td class="col-no"></td>
-        <td class="col-name">${item.goods_name}</td>
+        <td class="col-name">${formatSupplierReturnNotaNameHtml(item.goods_name)}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
         <td class="col-pot"></td>
@@ -263,6 +271,9 @@ const buildNotaPembelianHtml = (data) => {
     .ongkos-row td {
       color: #c00000;
       font-weight: 600;
+    }
+    .supplier-return-row .col-name strong {
+      font-weight: 700;
     }
     .filler-row td {
       height: 22px;
