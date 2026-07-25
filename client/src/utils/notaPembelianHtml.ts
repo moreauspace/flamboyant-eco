@@ -319,7 +319,7 @@ export const buildNotaPembelianHtml = (data: NotaPembelianData) => {
       color: #c00000;
       font-weight: 600;
     }
-    .supplier-return-row .col-name strong {
+    .supplier-return-row td {
       font-weight: 700;
     }
     .filler-row td {
