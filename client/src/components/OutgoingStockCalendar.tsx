@@ -47,6 +47,8 @@ interface CustomerGroup {
   total_weight: number;
   total_quantity: number;
   total_revenue: number;
+  is_barter?: boolean;
+  barter_id?: number | null;
 }
 
 interface CustomerMaster {
@@ -1947,6 +1949,11 @@ const OutgoingStockCalendar: React.FC = () => {
                   title="Klik untuk lihat detail barang"
                 >
                   {customer.customer_name}
+                  {customer.is_barter && (
+                    <span className="barter-badge" style={{ marginLeft: 8 }}>
+                      Barter
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button

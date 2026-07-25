@@ -1,0 +1,258 @@
+.barter-page {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.barter-page h1 {
+  margin-bottom: 8px;
+}
+
+.barter-intro {
+  color: #4b5563;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
+.barter-form-card,
+.barter-table-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.barter-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.barter-notes {
+  grid-column: 1 / -1;
+}
+
+.barter-page .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.barter-page .form-group input {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 14px;
+}
+
+.barter-lines {
+  margin-bottom: 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.barter-lines-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.barter-lines-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.barter-line-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 0.7fr 1fr 1fr 36px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.barter-line-header {
+  font-size: 12px;
+  color: #6b7280;
+  font-weight: 600;
+}
+
+.barter-line-row input {
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 13px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.barter-line-total {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn-add-line,
+.btn-remove-line,
+.btn-save,
+.btn-cancel,
+.btn-edit,
+.btn-delete {
+  border: none;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  color: #fff;
+}
+
+.btn-add-line {
+  background: #059669;
+  font-size: 13px;
+}
+
+.btn-remove-line {
+  background: #9ca3af;
+  padding: 6px 10px;
+}
+
+.btn-save,
+.btn-edit {
+  background: #3b82f6;
+}
+
+.btn-cancel {
+  background: #6b7280;
+}
+
+.btn-delete {
+  background: #ef4444;
+}
+
+.barter-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 12px 0 16px;
+}
+
+.barter-summary > div {
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.barter-summary span {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.barter-summary strong {
+  font-size: 16px;
+}
+
+.barter-summary em {
+  font-style: normal;
+  font-size: 12px;
+  color: #374151;
+}
+
+.barter-summary .customer-pays {
+  background: #ecfdf5;
+}
+
+.barter-summary .we-pay {
+  background: #fff7ed;
+}
+
+.barter-summary .even {
+  background: #f1f5f9;
+}
+
+.barter-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.barter-table-card table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.barter-table-card th,
+.barter-table-card td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 8px 6px;
+  text-align: left;
+}
+
+.barter-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.barter-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 16px;
+}
+
+.barter-modal {
+  background: #fff;
+  border-radius: 10px;
+  padding: 20px;
+  max-width: 560px;
+  width: 100%;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.barter-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.barter-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 24px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.barter-detail-settlement {
+  font-weight: 600;
+}
+
+.barter-modal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 800px) {
+  .barter-form-grid,
+  .barter-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .barter-line-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .barter-line-header {
+    display: none;
+  }
+}

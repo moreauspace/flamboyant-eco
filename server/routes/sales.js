@@ -29,6 +29,10 @@ const {
   withRemainingStock,
   isRegularIncomingLot
 } = require('../utils/stockAvailability');
+const {
+  customerBillableAmount,
+  getBarterByNotaOut,
+} = require('../utils/barterHelpers');
 
 // Read-only product types for Stok Keluar dropdowns (managed in Purchasing)
 router.get('/product-types', (req, res) => {
@@ -710,11 +714,17 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
             items: [],
             total_weight: 0,
             total_quantity: 0,
-            total_revenue: 0
+            total_revenue: 0,
+            is_barter: Boolean(row.barter_id),
+            barter_id: row.barter_id || null,
           });
         }
         const group = customerMap.get(customer);
         group.items.push(row);
+        if (row.barter_id) {
+          group.is_barter = true;
+          group.barter_id = row.barter_id;
+        }
         group.total_weight += toNumber(row.weight);
         group.total_quantity += toNumber(row.quantity);
         group.total_revenue += toNumber(row.revenue_after_fee);
@@ -759,7 +769,7 @@ router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => 
   const decodedCustomer = decodeURIComponent(customer);
 
   db.all(
-    'SELECT id, product_name, weight, departure_date, customer_name FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?',
+    'SELECT id, product_name, weight, departure_date, customer_name, barter_id FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?',
     [date, decodedCustomer],
     (err, items) => {
       if (err) {
@@ -769,6 +779,12 @@ router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => 
 
       if (items.length === 0) {
         return res.status(404).json({ error: 'Tidak ada data untuk dihapus' });
+      }
+
+      if (items.some((item) => item.barter_id)) {
+        return res.status(400).json({
+          error: 'Data ini berasal dari Barter. Hapus lewat menu Barter agar stok masuk & tagihan ikut dibersihkan.',
+        });
       }
 
       let errors = 0;
@@ -1219,7 +1235,8 @@ const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callb
             MAX(COALESCE(payment_paid_amount, 0)) AS payment_paid_amount,
             MAX(COALESCE(potongan_kualitas, 0)) AS potongan_kualitas,
             MAX(potongan_alasan) AS potongan_alasan,
-            COALESCE(MAX(payment_status), 'unpaid') AS payment_status
+            COALESCE(MAX(payment_status), 'unpaid') AS payment_status,
+            MAX(barter_id) AS barter_id
      FROM outgoing_stock
      WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
     [customerName, departureDate, accountName],
@@ -1231,27 +1248,47 @@ const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callb
       if (!row || row.total_amount == null) {
         return callback(null, null);
       }
-      const paymentInfo = computeNotaPayment(
-        Number(row.total_amount) || 0,
-        Number(row.dp_awal) || 0,
-        Number(row.sisa_dp) || 0,
-        row.payment_paid_amount,
-        row.potongan_kualitas
-      );
-      callback(null, {
-        ...row,
-        ...paymentInfo,
-        potongan_alasan: row.potongan_alasan || '',
-      });
+
+      const finish = (totalAmount, barterMeta = null) => {
+        const paymentInfo = computeNotaPayment(
+          totalAmount,
+          Number(row.dp_awal) || 0,
+          Number(row.sisa_dp) || 0,
+          row.payment_paid_amount,
+          row.potongan_kualitas
+        );
+        callback(null, {
+          ...row,
+          total_amount: totalAmount,
+          ...paymentInfo,
+          potongan_alasan: row.potongan_alasan || '',
+          is_barter: Boolean(barterMeta),
+          barter_id: barterMeta?.id || row.barter_id || null,
+          barter_code: barterMeta?.barter_code || null,
+          barter_selisih: barterMeta ? Number(barterMeta.selisih) || 0 : null,
+        });
+      };
+
+      if (row.barter_id) {
+        return getBarterByNotaOut(customerName, departureDate, accountName, (bErr, barter) => {
+          if (bErr) return callback(bErr);
+          const billable = barter ? customerBillableAmount(barter.selisih) : Number(row.total_amount) || 0;
+          finish(billable, barter || null);
+        });
+      }
+      finish(Number(row.total_amount) || 0);
     }
   );
 };
 
 const mapTagihanListRow = (row) => {
-  const totalAmount = Number(row.total_amount) || 0;
-  const dpAwal = Number(row.dp_awal) || 0;
-  const sisaDp = Number(row.sisa_dp) || 0;
-  const potonganKualitas = Number(row.potongan_kualitas) || 0;
+  const isBarter = Boolean(row.barter_id);
+  const totalAmount = isBarter
+    ? customerBillableAmount(row.barter_selisih)
+    : Number(row.total_amount) || 0;
+  const dpAwal = isBarter ? 0 : Number(row.dp_awal) || 0;
+  const sisaDp = isBarter ? 0 : Number(row.sisa_dp) || 0;
+  const potonganKualitas = isBarter ? 0 : Number(row.potongan_kualitas) || 0;
   const paymentInfo = computeNotaPayment(
     totalAmount,
     dpAwal,
@@ -1275,7 +1312,7 @@ const mapTagihanListRow = (row) => {
     sisa_dp: sisaDp,
     dp_used: paymentInfo.dp_used,
     potongan_kualitas: paymentInfo.potongan_kualitas,
-    potongan_alasan: row.potongan_alasan || '',
+    potongan_alasan: isBarter ? '' : row.potongan_alasan || '',
     pendapatan_bersih: paymentInfo.pendapatan_bersih,
     nominal_total: paymentInfo.nominal_total,
     payment_paid_amount: paymentInfo.payment_paid_amount,
@@ -1286,6 +1323,10 @@ const mapTagihanListRow = (row) => {
     is_invoice: row.is_invoice === 1 || row.is_invoice === true || row.is_invoice === '1',
     bank_name: row.bank_name || '',
     account_number: row.account_number || '',
+    is_barter: isBarter,
+    barter_id: row.barter_id || null,
+    barter_code: row.barter_code || null,
+    barter_selisih: isBarter ? Number(row.barter_selisih) || 0 : null,
     created_at: row.created_at,
   };
 };
@@ -1313,9 +1354,13 @@ router.get('/tagihan-customer', (req, res) => {
        MIN(o.created_at) AS created_at,
        MAX(COALESCE(pa.is_invoice, 0)) AS is_invoice,
        MAX(pa.bank_name) AS bank_name,
-       MAX(pa.account_number) AS account_number
+       MAX(pa.account_number) AS account_number,
+       MAX(o.barter_id) AS barter_id,
+       MAX(bt.barter_code) AS barter_code,
+       MAX(bt.selisih) AS barter_selisih
      FROM outgoing_stock o
      LEFT JOIN payment_accounts pa ON pa.account_name = o.account_name
+     LEFT JOIN barter_transactions bt ON bt.id = o.barter_id
      GROUP BY o.customer_name, o.departure_date, o.account_name
      ORDER BY o.departure_date DESC, o.customer_name ASC`,
     [],
@@ -1364,7 +1409,8 @@ router.get('/tagihan-customer/detail', (req, res) => {
         return res.status(404).json({ error: 'Nota tidak ditemukan' });
       }
 
-      const totalAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
+      const barterId = items.find((i) => i.barter_id)?.barter_id || null;
+      const grossAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
       const totalWeight = items.reduce((sum, i) => sum + (Number(i.weight) || 0), 0);
       const totalQuantity = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
       const totalSjAmount = items.reduce(
@@ -1377,82 +1423,85 @@ router.get('/tagihan-customer/detail', (req, res) => {
         0
       );
       const tandaTerimaComplete = items.length > 0 && ttItems.length >= items.length;
-      const dpAwal = Number(items[0].dp_awal) || 0;
-      const sisaDp = Number(items[0].sisa_dp) || 0;
-      const paymentPaidAmount = Number(items[0].payment_paid_amount) || 0;
-      const potonganKualitas = Number(items[0].potongan_kualitas) || 0;
-      const potonganAlasan = items[0].potongan_alasan || '';
-      const paymentInfo = computeNotaPayment(
-        totalAmount,
-        dpAwal,
-        sisaDp,
-        paymentPaidAmount,
-        potonganKualitas
-      );
 
-      db.get(
-        `SELECT account_name, bank_name, account_number, COALESCE(is_invoice, 0) AS is_invoice
-         FROM payment_accounts
-         WHERE account_name = ?
-         LIMIT 1`,
-        [account_name],
-        (accountErr, accountRow) => {
-          if (accountErr) {
-            console.error('Error fetching payment account for nota detail:', accountErr);
+      const respondDetail = (totalAmount, barterMeta = null) => {
+        const isBarter = Boolean(barterMeta);
+        const dpAwal = isBarter ? 0 : Number(items[0].dp_awal) || 0;
+        const sisaDp = isBarter ? 0 : Number(items[0].sisa_dp) || 0;
+        const paymentPaidAmount = Number(items[0].payment_paid_amount) || 0;
+        const potonganKualitas = isBarter ? 0 : Number(items[0].potongan_kualitas) || 0;
+        const potonganAlasan = isBarter ? '' : items[0].potongan_alasan || '';
+        const paymentInfo = computeNotaPayment(
+          totalAmount,
+          dpAwal,
+          sisaDp,
+          paymentPaidAmount,
+          potonganKualitas
+        );
+
+        db.get(
+          `SELECT account_name, bank_name, account_number, COALESCE(is_invoice, 0) AS is_invoice
+           FROM payment_accounts
+           WHERE account_name = ?
+           LIMIT 1`,
+          [account_name],
+          (accountErr, accountRow) => {
+            if (accountErr) {
+              console.error('Error fetching payment account for nota detail:', accountErr);
+            }
+
+            res.json({
+              nota: {
+                customer_name,
+                customer_address: items[0].customer_address || '',
+                departure_date,
+                account_name,
+                total_amount: totalAmount,
+                gross_amount: grossAmount,
+                total_sj_amount: Math.round(totalSjAmount * 1000) / 1000,
+                total_tt_amount: tandaTerimaComplete ? Math.round(totalTtAmount * 1000) / 1000 : null,
+                total_weight: totalWeight,
+                total_quantity: totalQuantity,
+                dp_awal: dpAwal,
+                sisa_dp: sisaDp,
+                dp_used: paymentInfo.dp_used,
+                potongan_kualitas: paymentInfo.potongan_kualitas,
+                potongan_alasan: potonganAlasan,
+                pendapatan_bersih: paymentInfo.pendapatan_bersih,
+                nominal_total: paymentInfo.nominal_total,
+                payment_paid_amount: paymentInfo.payment_paid_amount,
+                nominal: paymentInfo.nominal,
+                payment_status: paymentInfo.payment_status,
+                tanda_terima_complete: tandaTerimaComplete,
+                is_invoice:
+                  accountRow?.is_invoice === 1 ||
+                  accountRow?.is_invoice === true ||
+                  accountRow?.is_invoice === '1',
+                bank_name: accountRow?.bank_name || '',
+                account_number: accountRow?.account_number || '',
+                is_barter: isBarter,
+                barter_id: barterMeta?.id || barterId,
+                barter_code: barterMeta?.barter_code || null,
+                barter_selisih: barterMeta ? Number(barterMeta.selisih) || 0 : null,
+                settlement_direction: barterMeta?.settlement_direction || null,
+              },
+              items: items.map((i) => normalizeOutgoingStockRow(i)),
+            });
           }
+        );
+      };
 
-          res.json({
-            nota: {
-              customer_name,
-              customer_address: items[0].customer_address || '',
-              departure_date,
-              account_name,
-              total_amount: totalAmount,
-              total_sj_amount: Math.round(totalSjAmount * 1000) / 1000,
-              total_tt_amount: tandaTerimaComplete ? Math.round(totalTtAmount * 1000) / 1000 : null,
-              total_weight: totalWeight,
-              total_quantity: totalQuantity,
-              dp_awal: dpAwal,
-              sisa_dp: sisaDp,
-              dp_used: paymentInfo.dp_used,
-              potongan_kualitas: paymentInfo.potongan_kualitas,
-              potongan_alasan: potonganAlasan,
-              pendapatan_bersih: paymentInfo.pendapatan_bersih,
-              nominal_total: paymentInfo.nominal_total,
-              payment_paid_amount: paymentInfo.payment_paid_amount,
-              nominal: paymentInfo.nominal,
-              payment_status: paymentInfo.payment_status,
-              tanda_terima_complete: tandaTerimaComplete,
-              created_by_name: items[0].created_by_name,
-              is_invoice:
-                accountRow?.is_invoice === 1 ||
-                accountRow?.is_invoice === true ||
-                accountRow?.is_invoice === '1',
-              bank_name: accountRow?.bank_name || '',
-              account_number: accountRow?.account_number || '',
-            },
-            items: items.map((i) => ({
-              id: i.id,
-              product_name: i.product_name,
-              weight: Number(i.weight) || 0,
-              quantity: Number(i.quantity) || 0,
-              sell_price: Number(i.sell_price) || 0,
-              buy_price: Number(i.buy_price) || 0,
-              revenue_before_fee: Number(i.revenue_before_fee) || 0,
-              revenue_after_fee: Number(i.revenue_after_fee) || 0,
-              received_weight: i.received_weight != null ? Number(i.received_weight) : null,
-              received_quantity: i.received_quantity != null ? Number(i.received_quantity) : null,
-              retur_amount: Number(i.retur_amount) || 0,
-              tt_bruto: i.tt_bruto != null ? Number(i.tt_bruto) : null,
-              tt_potongan_persen: Number(i.tt_potongan_persen) || 0,
-              tt_disc_persen: Number(i.tt_disc_persen) || 0,
-              tt_manual: Number(i.tt_manual) === 1,
-              tanda_terima_at: i.tanda_terima_at || null,
-              information: i.information,
-            })),
-          });
-        }
-      );
+      if (barterId) {
+        return getBarterByNotaOut(customer_name, departure_date, account_name, (bErr, barter) => {
+          if (bErr) {
+            console.error('Error fetching barter for tagihan detail:', bErr);
+            return res.status(500).json({ error: 'Error mengambil detail nota' });
+          }
+          respondDetail(barter ? customerBillableAmount(barter.selisih) : grossAmount, barter || null);
+        });
+      }
+
+      respondDetail(grossAmount);
     }
   );
 });
@@ -2377,6 +2426,8 @@ router.get('/rekap-penjualan/pdf', (req, res) => {
     }
   });
 });
+
+router.use(require('./barter'));
 
 module.exports = router;
 

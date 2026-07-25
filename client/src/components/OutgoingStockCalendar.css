@@ -211,6 +211,21 @@
 }
 
 .customer-name:hover {
+  color: #007bff;
+}
+
+.barter-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.customer-name:hover {
   color: #333;
 }
 

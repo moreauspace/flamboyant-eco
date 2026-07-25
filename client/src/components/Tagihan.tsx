@@ -13,6 +13,10 @@ interface CustomerTagihan {
   bank_name?: string;
   account_number?: string;
   is_invoice?: boolean;
+  is_barter?: boolean;
+  barter_id?: number | null;
+  barter_code?: string | null;
+  barter_selisih?: number | null;
   total_amount: number;
   total_weight: number;
   total_quantity: number;
@@ -751,6 +755,11 @@ const Tagihan: React.FC = () => {
                   <td>
                     <div className="note-customer">{item.customer_name}</div>
                     <div className="note-item-count">{item.item_count} barang</div>
+                    {item.is_barter && (
+                      <span className="barter-badge" title={item.barter_code || 'Barter'}>
+                        Barter{item.barter_code ? ` ${item.barter_code}` : ''}
+                      </span>
+                    )}
                     {item.tanda_terima_complete && (
                       <span className="tt-badge">TT OK</span>
                     )}
@@ -842,6 +851,19 @@ const Tagihan: React.FC = () => {
                   <span>Akun Pembayaran</span>
                   <strong>{notaDetail.nota.account_name}</strong>
                 </div>
+                {notaDetail.nota.is_barter && (
+                  <div className="confirm-row">
+                    <span>Barter</span>
+                    <strong>
+                      <span className="barter-badge">{notaDetail.nota.barter_code || 'Barter'}</span>
+                      {' '}
+                      Tagihan = selisih Rp {(notaDetail.nota.barter_selisih != null
+                        ? Math.max(0, notaDetail.nota.barter_selisih)
+                        : notaDetail.nota.total_amount
+                      ).toLocaleString('id-ID')}
+                    </strong>
+                  </div>
+                )}
                 <div className="confirm-row">
                   <span>Total Berat</span>
                   <strong>{notaDetail.nota.total_weight.toLocaleString('id-ID')} kg</strong>

@@ -243,6 +243,17 @@
   color: #333;
 }
 
+.barter-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
 .btn-edit-supplier {
   background: #3b82f6;
   color: white;

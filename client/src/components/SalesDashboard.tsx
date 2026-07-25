@@ -8,6 +8,7 @@ import CustomerList from './CustomerList';
 import PaymentAccountList from './PaymentAccountList';
 import CustomerDP from './CustomerDP';
 import FactoryReturnStock from './FactoryReturnStock';
+import BarterPage from './BarterPage';
 
 const SalesDashboard: React.FC = () => {
   return (
@@ -16,6 +17,7 @@ const SalesDashboard: React.FC = () => {
         <Route path="/" element={<OutgoingStockCalendar />} />
         <Route path="/dashboard" element={<SalesDashboardMain />} />
         <Route path="/tagihan" element={<Tagihan />} />
+        <Route path="/barter" element={<BarterPage />} />
         <Route path="/stok-retur-pabrik" element={<FactoryReturnStock />} />
         <Route path="/customers" element={<CustomerList />} />
         <Route path="/payment-accounts" element={<PaymentAccountList />} />

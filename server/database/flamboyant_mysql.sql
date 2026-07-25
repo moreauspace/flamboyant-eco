@@ -106,6 +106,7 @@ CREATE TABLE incoming_stock (
   ongkos_keterangan_non_tonase TEXT,
   payment_paid_amount DECIMAL(18,3) NOT NULL DEFAULT 0,
   payment_status VARCHAR(50) NOT NULL DEFAULT 'unpaid',
+  barter_id INT NULL,
   PRIMARY KEY (id),
   CONSTRAINT fk_incoming_stock_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
@@ -147,9 +148,48 @@ CREATE TABLE outgoing_stock (
   factory_return_taken_at DATETIME NULL COMMENT 'diisi saat retur dari Tanda Terima sudah diproses/diambil',
   created_by INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  barter_id INT NULL,
   PRIMARY KEY (id),
   CONSTRAINT fk_outgoing_stock_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE barter_transactions (
+  id INT NOT NULL AUTO_INCREMENT,
+  barter_code VARCHAR(50) NOT NULL,
+  customer_name TEXT NOT NULL,
+  customer_address TEXT,
+  barter_date DATE NOT NULL,
+  account_name TEXT NOT NULL,
+  total_nilai_keluar DECIMAL(18,3) NOT NULL DEFAULT 0,
+  total_nilai_masuk DECIMAL(18,3) NOT NULL DEFAULT 0,
+  selisih DECIMAL(18,3) NOT NULL DEFAULT 0,
+  settlement_direction VARCHAR(20) NOT NULL DEFAULT 'even',
+  notes TEXT,
+  created_by INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_barter_code (barter_code),
+  KEY idx_barter_date (barter_date),
+  CONSTRAINT fk_barter_created_by FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE barter_items (
+  id INT NOT NULL AUTO_INCREMENT,
+  barter_id INT NOT NULL,
+  direction VARCHAR(10) NOT NULL,
+  product_name TEXT NOT NULL,
+  supplier_code VARCHAR(100) NULL,
+  weight DECIMAL(18,3) NOT NULL DEFAULT 0,
+  quantity INT NOT NULL DEFAULT 0,
+  price DECIMAL(18,6) NOT NULL DEFAULT 0,
+  line_total DECIMAL(18,3) NOT NULL DEFAULT 0,
+  outgoing_stock_id INT NULL,
+  incoming_stock_id INT NULL,
+  PRIMARY KEY (id),
+  KEY idx_barter_items_barter (barter_id),
+  CONSTRAINT fk_barter_items_barter
+    FOREIGN KEY (barter_id) REFERENCES barter_transactions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE product_types (

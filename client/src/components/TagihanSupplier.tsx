@@ -26,6 +26,10 @@ interface SupplierTagihan {
   created_at: string;
   ongkos_lines?: OngkosLine[];
   ongkos_total?: number;
+  is_barter?: boolean;
+  barter_id?: number | null;
+  barter_code?: string | null;
+  barter_selisih?: number | null;
 }
 
 interface NotaItem {
@@ -469,7 +473,16 @@ const TagihanSupplier: React.FC = () => {
                 >
                   <td>{index + 1}</td>
                   <td>{formatDateDisplayId(item.arrival_date)}</td>
-                  <td>{item.supplier_name}</td>
+                  <td>
+                    {item.supplier_name}
+                    {item.is_barter && (
+                      <div>
+                        <span className="barter-badge" title={item.barter_code || 'Barter'}>
+                          Barter{item.barter_code ? ` ${item.barter_code}` : ''}
+                        </span>
+                      </div>
+                    )}
+                  </td>
                   <td>{item.nama_rekening}</td>
                   <td>{item.nama_bank}</td>
                   <td>{item.nomor_rekening}</td>
@@ -534,6 +547,16 @@ const TagihanSupplier: React.FC = () => {
                   <span>Kode Nota</span>
                   <strong>{notaDetail.nota.code || '-'}</strong>
                 </div>
+                {notaDetail.nota.is_barter && (
+                  <div className="confirm-row">
+                    <span>Barter</span>
+                    <strong>
+                      <span className="barter-badge">{notaDetail.nota.barter_code || 'Barter'}</span>
+                      {' '}
+                      Tagihan = selisih yang kami bayar
+                    </strong>
+                  </div>
+                )}
                 <div className="confirm-row">
                   <span>Rekening</span>
                   <strong>

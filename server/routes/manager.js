@@ -4,6 +4,7 @@ const { authenticateToken, checkRole } = require('../middleware/auth');
 const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildOngkosLines, summarizeOngkosLines } = require('../utils/notaPembelianHtml');
 const { postTagihanSupplierPayment } = require('../utils/moneyMutation');
+const { supplierBillableAmount } = require('../utils/barterHelpers');
 
 const router = express.Router();
 
@@ -141,25 +142,32 @@ router.get('/outgoing-stock', (req, res) => {
 // =========================
 
 const mapSupplierTagihanRow = (row) => {
-  const totalAmount = Number(row.total_amount) || 0;
+  const isBarter = Boolean(row.barter_id);
+  const totalAmount = isBarter
+    ? supplierBillableAmount(row.barter_selisih)
+    : Number(row.total_amount) || 0;
   const totalWeight = Number(row.total_weight) || 0;
-  const ongkosLines = buildOngkosLines({
-    ongkos_mode: row.ongkos_mode,
-    ongkos_harga_tonase: Number(row.ongkos_harga_tonase) || 0,
-    ongkos_harga_non_tonase: Number(row.ongkos_harga_non_tonase) || 0,
-    ongkos_keterangan: row.ongkos_keterangan,
-    ongkos_keterangan_non_tonase: row.ongkos_keterangan_non_tonase,
-    total_berat: Number(row.ongkos_total_berat) || totalWeight,
-    ongkos_ditanggung: row.ongkos_ditanggung,
-    ongkos_ditanggung_tonase: row.ongkos_ditanggung_tonase,
-    ongkos_ditanggung_non_tonase: row.ongkos_ditanggung_non_tonase,
-  });
+  const ongkosLines = isBarter
+    ? []
+    : buildOngkosLines({
+        ongkos_mode: row.ongkos_mode,
+        ongkos_harga_tonase: Number(row.ongkos_harga_tonase) || 0,
+        ongkos_harga_non_tonase: Number(row.ongkos_harga_non_tonase) || 0,
+        ongkos_keterangan: row.ongkos_keterangan,
+        ongkos_keterangan_non_tonase: row.ongkos_keterangan_non_tonase,
+        total_berat: Number(row.ongkos_total_berat) || totalWeight,
+        ongkos_ditanggung: row.ongkos_ditanggung,
+        ongkos_ditanggung_tonase: row.ongkos_ditanggung_tonase,
+        ongkos_ditanggung_non_tonase: row.ongkos_ditanggung_non_tonase,
+      });
   const { supplierTotal, companyTotal, allTotal: ongkosTotal } = summarizeOngkosLines(ongkosLines);
-  const tagihanSebelumDp = Math.max(0, totalAmount - supplierTotal + companyTotal);
+  const tagihanSebelumDp = isBarter
+    ? totalAmount
+    : Math.max(0, totalAmount - supplierTotal + companyTotal);
   const paymentInfo = computeNotaPayment(
     tagihanSebelumDp,
-    Number(row.dp_awal) || 0,
-    Number(row.sisa_dp) || 0,
+    isBarter ? 0 : Number(row.dp_awal) || 0,
+    isBarter ? 0 : Number(row.sisa_dp) || 0,
     Number(row.payment_paid_amount) || 0
   );
 
@@ -176,12 +184,16 @@ const mapSupplierTagihanRow = (row) => {
     item_count: Number(row.item_count) || 0,
     ongkos_lines: ongkosLines,
     ongkos_total: ongkosTotal,
-    dp_awal: Number(row.dp_awal) || 0,
-    sisa_dp: Number(row.sisa_dp) || 0,
+    dp_awal: isBarter ? 0 : Number(row.dp_awal) || 0,
+    sisa_dp: isBarter ? 0 : Number(row.sisa_dp) || 0,
     nominal_total: paymentInfo.nominal_total,
     payment_paid_amount: paymentInfo.payment_paid_amount,
     nominal: paymentInfo.nominal,
     payment_status: paymentInfo.payment_status,
+    is_barter: isBarter,
+    barter_id: row.barter_id || null,
+    barter_code: row.barter_code || null,
+    barter_selisih: isBarter ? Number(row.barter_selisih) || 0 : null,
     created_at: row.created_at,
     created_by_name: row.created_by_name || '',
   };
@@ -206,14 +218,21 @@ const fetchSupplierNotaSummary = (supplierName, arrivalDate, callback) => {
        MAX(i.ongkos_mode) AS ongkos_mode,
        MAX(i.ongkos_keterangan) AS ongkos_keterangan,
        MAX(i.ongkos_keterangan_non_tonase) AS ongkos_keterangan_non_tonase,
+       MAX(i.ongkos_ditanggung) AS ongkos_ditanggung,
+       MAX(i.ongkos_ditanggung_tonase) AS ongkos_ditanggung_tonase,
+       MAX(i.ongkos_ditanggung_non_tonase) AS ongkos_ditanggung_non_tonase,
        MIN(i.created_at) AS created_at,
        MAX(u.username) AS created_by_name,
        MAX(s.account_owner) AS account_owner,
        MAX(s.bank_name) AS bank_name,
-       MAX(s.account_number) AS account_number
+       MAX(s.account_number) AS account_number,
+       MAX(i.barter_id) AS barter_id,
+       MAX(bt.barter_code) AS barter_code,
+       MAX(bt.selisih) AS barter_selisih
      FROM incoming_stock i
      LEFT JOIN suppliers s ON s.supplier_name = i.supplier_name
      LEFT JOIN users u ON u.id = i.created_by
+     LEFT JOIN barter_transactions bt ON bt.id = i.barter_id
      WHERE i.supplier_name = ? AND i.arrival_date = ?
      GROUP BY i.supplier_name, i.arrival_date`,
     [supplierName, arrivalDate],
@@ -246,14 +265,21 @@ router.get('/tagihan-supplier', (req, res) => {
        MAX(i.ongkos_mode) AS ongkos_mode,
        MAX(i.ongkos_keterangan) AS ongkos_keterangan,
        MAX(i.ongkos_keterangan_non_tonase) AS ongkos_keterangan_non_tonase,
+       MAX(i.ongkos_ditanggung) AS ongkos_ditanggung,
+       MAX(i.ongkos_ditanggung_tonase) AS ongkos_ditanggung_tonase,
+       MAX(i.ongkos_ditanggung_non_tonase) AS ongkos_ditanggung_non_tonase,
        MIN(i.created_at) AS created_at,
        MAX(u.username) AS created_by_name,
        MAX(s.account_owner) AS account_owner,
        MAX(s.bank_name) AS bank_name,
-       MAX(s.account_number) AS account_number
+       MAX(s.account_number) AS account_number,
+       MAX(i.barter_id) AS barter_id,
+       MAX(bt.barter_code) AS barter_code,
+       MAX(bt.selisih) AS barter_selisih
      FROM incoming_stock i
      LEFT JOIN suppliers s ON s.supplier_name = i.supplier_name
      LEFT JOIN users u ON u.id = i.created_by
+     LEFT JOIN barter_transactions bt ON bt.id = i.barter_id
      GROUP BY i.supplier_name, i.arrival_date
      ORDER BY i.arrival_date DESC, i.supplier_name ASC`,
     [],

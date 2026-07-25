@@ -168,6 +168,76 @@ if (!forceSqlite && hasMySqlEnv) {
         next();
       };
 
+      const ensureBarterTables = (done) => {
+        pool.query(
+          `CREATE TABLE IF NOT EXISTS barter_transactions (
+            id INT NOT NULL AUTO_INCREMENT,
+            barter_code VARCHAR(50) NOT NULL,
+            customer_name TEXT NOT NULL,
+            customer_address TEXT,
+            barter_date DATE NOT NULL,
+            account_name TEXT NOT NULL,
+            total_nilai_keluar DECIMAL(18,3) NOT NULL DEFAULT 0,
+            total_nilai_masuk DECIMAL(18,3) NOT NULL DEFAULT 0,
+            selisih DECIMAL(18,3) NOT NULL DEFAULT 0,
+            settlement_direction VARCHAR(20) NOT NULL DEFAULT 'even',
+            notes TEXT,
+            created_by INT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY uq_barter_code (barter_code),
+            KEY idx_barter_date (barter_date),
+            KEY idx_barter_customer (customer_name(191)),
+            CONSTRAINT fk_barter_created_by FOREIGN KEY (created_by) REFERENCES users(id)
+          ) ENGINE=InnoDB`,
+          (btErr) => {
+            if (btErr) console.error('❌ barter_transactions ensure:', btErr.message);
+            else console.log('✅ Tabel barter_transactions siap');
+            pool.query(
+              `CREATE TABLE IF NOT EXISTS barter_items (
+                id INT NOT NULL AUTO_INCREMENT,
+                barter_id INT NOT NULL,
+                direction VARCHAR(10) NOT NULL,
+                product_name TEXT NOT NULL,
+                supplier_code VARCHAR(100) NULL,
+                weight DECIMAL(18,3) NOT NULL DEFAULT 0,
+                quantity INT NOT NULL DEFAULT 0,
+                price DECIMAL(18,6) NOT NULL DEFAULT 0,
+                line_total DECIMAL(18,3) NOT NULL DEFAULT 0,
+                outgoing_stock_id INT NULL,
+                incoming_stock_id INT NULL,
+                PRIMARY KEY (id),
+                KEY idx_barter_items_barter (barter_id),
+                CONSTRAINT fk_barter_items_barter
+                  FOREIGN KEY (barter_id) REFERENCES barter_transactions(id) ON DELETE CASCADE
+              ) ENGINE=InnoDB`,
+              (biErr) => {
+                if (biErr) console.error('❌ barter_items ensure:', biErr.message);
+                else console.log('✅ Tabel barter_items siap');
+                pool.query(
+                  'ALTER TABLE outgoing_stock ADD COLUMN barter_id INT NULL',
+                  (oErr) => {
+                    if (oErr && !/duplicate column/i.test(oErr.message)) {
+                      console.error('outgoing_stock barter_id alter:', oErr.message);
+                    }
+                    pool.query(
+                      'ALTER TABLE incoming_stock ADD COLUMN barter_id INT NULL',
+                      (iErr) => {
+                        if (iErr && !/duplicate column/i.test(iErr.message)) {
+                          console.error('incoming_stock barter_id alter:', iErr.message);
+                        }
+                        console.log('✅ Kolom barter_id stok siap');
+                        if (typeof done === 'function') done();
+                      }
+                    );
+                  }
+                );
+              }
+            );
+          }
+        );
+      };
+
       // Pastikan tabel utang karyawan ada (DB lama sebelum fitur ini). Harus berurutan.
       const ensureEmployeeDebts = () => {
         pool.query(
@@ -227,7 +297,7 @@ if (!forceSqlite && hasMySqlEnv) {
                     if (invErr && !/duplicate column/i.test(invErr.message)) {
                       console.error('payment_accounts is_invoice alter:', invErr.message);
                     }
-                    ensureOutgoingTtColumns();
+                    ensureBarterTables(() => ensureOutgoingTtColumns());
                   }
                 );
               }

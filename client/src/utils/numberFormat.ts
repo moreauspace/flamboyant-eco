@@ -1,6 +1,6 @@
 /**
  * Format & parse angka format Indonesia (titik = pemisah ribuan).
- * Field berat/harga/rupiah disimpan sebagai bilangan bulat tanpa desimal di UI.
+ * Berat (kg) mendukung desimal (koma); harga/rupiah tetap bilangan bulat di UI.
  */
 
 /** Apakah string memakai titik sebagai pemisah ribuan (1.000, 1.000.000) */
@@ -122,4 +122,89 @@ export function formatQtyDisplay(value: unknown): string {
 /** Alias: format harga per kg (selalu bilangan bulat) */
 export function formatPricePerKgInput(raw: string): string {
   return formatIntegerRupiahInput(raw);
+}
+
+/**
+ * Format input berat (kg) dengan desimal.
+ * Pemisah ribuan = titik, desimal = koma (contoh: 1.234,5).
+ */
+export function formatKgInput(raw: string): string {
+  let str = String(raw ?? '').trim();
+  if (!str) return '';
+
+  str = str.replace(/[^\d.,]/g, '');
+  if (!str) return '';
+
+  const lastComma = str.lastIndexOf(',');
+  const lastDot = str.lastIndexOf('.');
+  let intDigits = '';
+  let decDigits = '';
+  let trailingComma = false;
+
+  if (lastComma >= 0 && lastComma >= lastDot) {
+    intDigits = str.slice(0, lastComma).replace(/\D/g, '');
+    decDigits = str.slice(lastComma + 1).replace(/\D/g, '').slice(0, 3);
+    trailingComma = str.endsWith(',') && decDigits === '';
+  } else if (lastDot >= 0) {
+    const before = str.slice(0, lastDot).replace(/\D/g, '');
+    const after = str.slice(lastDot + 1).replace(/\D/g, '');
+    const dotCount = (str.match(/\./g) || []).length;
+
+    if (/^\d{1,3}(\.\d{3})+$/.test(str)) {
+      // Murni pemisah ribuan: 1.000 / 12.345.678
+      intDigits = str.replace(/\D/g, '');
+    } else if (dotCount === 1 && after.length <= 3) {
+      // Desimal dengan titik: 10.5 → 10,5
+      intDigits = before;
+      decDigits = after.slice(0, 3);
+      if (str.endsWith('.') && after === '') trailingComma = true;
+    } else {
+      intDigits = str.replace(/\D/g, '');
+    }
+  } else {
+    intDigits = str.replace(/\D/g, '');
+  }
+
+  if (!intDigits && !decDigits && !trailingComma) return '';
+
+  const normalizedInt =
+    intDigits.replace(/^0+(?=\d)/, '') || (decDigits || trailingComma ? '0' : '');
+  if (!normalizedInt) return '';
+
+  const formattedInt = normalizedInt.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  if (trailingComma) return `${formattedInt},`;
+  if (decDigits) return `${formattedInt},${decDigits}`;
+  return formattedInt;
+}
+
+/** Parse berat kg (dukung desimal koma/titik) */
+export function parseKgNumber(value: string | number | null | undefined): number {
+  if (value === null || value === undefined || value === '') return 0;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+
+  const str = String(value).trim();
+  if (!str) return 0;
+
+  if (/^\d{1,3}(\.\d{3})*(,\d+)?$/.test(str)) {
+    const n = parseFloat(str.replace(/\./g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  if (/^\d+,\d*$/.test(str)) {
+    const n = parseFloat(str.replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  // Desimal Barat / string DECIMAL MySQL: 10.5, 6550.500
+  if (/^\d+\.\d+$/.test(str) && !/^\d{1,3}(\.\d{3})+$/.test(str)) {
+    const n = parseFloat(str);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  if (isMysqlDecimalPaste(str)) {
+    const n = parseFloat(mysqlDecimalIntegerPart(str));
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  return parseThousandsNumber(str);
 }

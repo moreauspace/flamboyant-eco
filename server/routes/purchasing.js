@@ -1341,13 +1341,19 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
             items: [],
             total_bal: 0,
             total_kg: 0,
-            total_amount: 0
+            total_amount: 0,
+            is_barter: Boolean(row.barter_id),
+            barter_id: row.barter_id || null,
           });
         }
         const group = supplierMap.get(supplier);
         group.items.push(normalizeIncomingStockRow({
           ...row,
         }));
+        if (row.barter_id) {
+          group.is_barter = true;
+          group.barter_id = row.barter_id;
+        }
         group.total_bal += toNumber(row.jumlah_karung);
         group.total_kg += toNumber(row.weight);
         group.total_amount += toNumber(row.total_price);
@@ -2077,7 +2083,7 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
 
   // Get all incoming stock items for this supplier and date (including return goods)
   db.all(
-    'SELECT id, goods_name, weight, arrival_date, is_return_goods FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ?',
+    'SELECT id, goods_name, weight, arrival_date, is_return_goods, barter_id FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ?',
     [date, decodedSupplier],
     (err, items) => {
       if (err) {
@@ -2087,6 +2093,12 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
 
       if (items.length === 0) {
         return res.status(404).json({ error: 'Tidak ada data untuk dihapus' });
+      }
+
+      if (items.some((item) => item.barter_id)) {
+        return res.status(400).json({
+          error: 'Data ini berasal dari Barter. Hapus lewat menu Sales → Barter.',
+        });
       }
 
       // Process deletions sequentially to avoid race conditions

@@ -142,9 +142,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/tagihan') && !location.pathname.includes('/customers') && !location.pathname.includes('/payment-accounts') && !location.pathname.includes('/customer-dp') && !location.pathname.includes('/stok-retur-pabrik') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/tagihan') && !location.pathname.includes('/customers') && !location.pathname.includes('/payment-accounts') && !location.pathname.includes('/customer-dp') && !location.pathname.includes('/stok-retur-pabrik') && !location.pathname.includes('/barter') ? 'active' : ''}
                 >
                   📤 Stok Keluar
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/barter`}
+                  className={isActive(`${basePath}/barter`) ? 'active' : ''}
+                >
+                  🔄 Barter
                 </Link>
               </li>
               <li>

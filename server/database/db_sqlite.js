@@ -513,6 +513,41 @@ db.serialize(() => {
     UNIQUE(month, year)
   )`);
 
+  db.run(`CREATE TABLE IF NOT EXISTS barter_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    barter_code TEXT NOT NULL UNIQUE,
+    customer_name TEXT NOT NULL,
+    customer_address TEXT,
+    barter_date DATE NOT NULL,
+    account_name TEXT NOT NULL,
+    total_nilai_keluar REAL NOT NULL DEFAULT 0,
+    total_nilai_masuk REAL NOT NULL DEFAULT 0,
+    selisih REAL NOT NULL DEFAULT 0,
+    settlement_direction TEXT NOT NULL DEFAULT 'even',
+    notes TEXT,
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS barter_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    barter_id INTEGER NOT NULL,
+    direction TEXT NOT NULL,
+    product_name TEXT NOT NULL,
+    supplier_code TEXT,
+    weight REAL NOT NULL DEFAULT 0,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    price REAL NOT NULL DEFAULT 0,
+    line_total REAL NOT NULL DEFAULT 0,
+    outgoing_stock_id INTEGER,
+    incoming_stock_id INTEGER,
+    FOREIGN KEY (barter_id) REFERENCES barter_transactions(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`ALTER TABLE outgoing_stock ADD COLUMN barter_id INTEGER`, () => {});
+  db.run(`ALTER TABLE incoming_stock ADD COLUMN barter_id INTEGER`, () => {});
+
   // Create default manager account (username: manager, password: manager123)
   const defaultPassword = bcrypt.hashSync('manager123', 10);
   db.run(`INSERT OR IGNORE INTO users (username, password, password_plain, role, phone_number) 
