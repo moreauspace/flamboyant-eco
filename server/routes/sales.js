@@ -1069,6 +1069,97 @@ router.get('/stock-info/:productName', (req, res) => {
   });
 });
 
+/**
+ * Darurat: sales boleh menaikkan/menurunkan stok masuk (kg + karung)
+ * agar sisa tersedia (masuk − keluar) sesuai yang diisi di modal.
+ */
+router.post('/adjust-stock', (req, res) => {
+  const { incoming_stock_id, weight, jumlah_karung } = req.body || {};
+  const id = Number(incoming_stock_id);
+  const desiredRemainingWeight = parseFloat(weight);
+  const desiredRemainingKarung = parseInt(jumlah_karung, 10);
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: 'ID stok masuk tidak valid' });
+  }
+  if (isNaN(desiredRemainingWeight) || desiredRemainingWeight < 0) {
+    return res.status(400).json({ error: 'Stok (kg) tidak valid' });
+  }
+  if (isNaN(desiredRemainingKarung) || desiredRemainingKarung < 0) {
+    return res.status(400).json({ error: 'Stok karung tidak valid' });
+  }
+
+  db.get(
+    `SELECT id, goods_name, code, weight, jumlah_karung, price_per_kg, return_type
+     FROM incoming_stock
+     WHERE id = ?`,
+    [id],
+    (findErr, row) => {
+      if (findErr) {
+        console.error('Error loading incoming stock for adjust:', findErr);
+        return res.status(500).json({ error: 'Error mengambil data stok' });
+      }
+      if (!row) {
+        return res.status(404).json({ error: 'Data stok tidak ditemukan' });
+      }
+      if (String(row.return_type || '').trim().toLowerCase() === 'supplier') {
+        return res.status(400).json({ error: 'Stok retur supplier tidak bisa diubah dari sini' });
+      }
+
+      fetchLotsWithRemainingForProduct(row.goods_name, [row.code], (lotErr, _forCut, allLots) => {
+        if (lotErr) {
+          console.error('Error computing remaining for adjust:', lotErr);
+          return res.status(500).json({ error: 'Error menghitung sisa stok' });
+        }
+
+        const lot = (allLots || []).find((item) => Number(item.id) === id);
+        if (!lot) {
+          return res.status(404).json({ error: 'Lot stok tidak ditemukan' });
+        }
+
+        const currentRemainingWeight = toNumber(lot.remaining_weight);
+        const currentRemainingKarung = toNumber(lot.remaining_karung);
+        const currentOriginalWeight = toNumber(lot.original_weight ?? lot.weight);
+        const currentOriginalKarung = toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung);
+
+        const soldWeight = Math.max(0, currentOriginalWeight - currentRemainingWeight);
+        const soldKarung = Math.max(0, currentOriginalKarung - currentRemainingKarung);
+
+        const nextWeight = Math.round((desiredRemainingWeight + soldWeight) * 1000) / 1000;
+        const nextKarung = Math.max(0, Math.round(desiredRemainingKarung + soldKarung));
+        const pricePerKg = toNumber(row.price_per_kg);
+        const nextTotal = Math.round(nextWeight * pricePerKg * 1000) / 1000;
+
+        db.run(
+          `UPDATE incoming_stock
+           SET weight = ?, jumlah_karung = ?, total_price = ?
+           WHERE id = ?`,
+          [nextWeight, nextKarung, nextTotal, id],
+          function (updErr) {
+            if (updErr) {
+              console.error('Error adjusting incoming stock:', updErr);
+              return res.status(500).json({ error: 'Gagal menyimpan penyesuaian stok' });
+            }
+
+            res.json({
+              message: 'Stok berhasil disesuaikan',
+              data: {
+                incoming_stock_id: id,
+                supplier_code: row.code || '',
+                goods_name: row.goods_name || '',
+                weight: desiredRemainingWeight,
+                jumlah_karung: desiredRemainingKarung,
+                original_weight: nextWeight,
+                original_jumlah_karung: nextKarung,
+              },
+            });
+          }
+        );
+      });
+    }
+  );
+});
+
 // =========================
 // Master Customers
 // =========================

@@ -443,6 +443,15 @@ const OutgoingStockCalendar: React.FC = () => {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [openSupplierDropdown, setOpenSupplierDropdown] = useState<number | null>(null);
   const [supplierSearchByRow, setSupplierSearchByRow] = useState<{ [key: number]: string }>({});
+  const [addStockModal, setAddStockModal] = useState<{
+    rowIndex: number;
+    supplierCode: string;
+    incomingStockId: number;
+    goodsName: string;
+    weight: string;
+    jumlah_karung: string;
+  } | null>(null);
+  const [addStockSaving, setAddStockSaving] = useState(false);
   const [suratJalanData, setSuratJalanData] = useState({
     nama_sopir: '',
     jenis_kendaraan: '',
@@ -1318,6 +1327,97 @@ const OutgoingStockCalendar: React.FC = () => {
     };
     newOptions[rowIndex] = options;
     setStockOptions(newOptions);
+  };
+
+  const openAddStockModal = (rowIndex: number, supplierCode: string) => {
+    const stock = (stockOptions[rowIndex] || []).find(
+      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
+    );
+    if (!stock) {
+      setToast({ message: 'Data stok tidak ditemukan', type: 'error' });
+      return;
+    }
+    if (!stock.incoming_stock_id) {
+      setToast({ message: 'ID stok masuk tidak tersedia untuk lot ini', type: 'error' });
+      return;
+    }
+
+    setAddStockModal({
+      rowIndex,
+      supplierCode,
+      incomingStockId: Number(stock.incoming_stock_id),
+      goodsName: String(stock.goods_name || formData.items[rowIndex]?.product_name || ''),
+      weight: formatWeightDisplay(stock.weight),
+      jumlah_karung: String(stock.jumlah_karung ?? 0),
+    });
+  };
+
+  const handleSaveAddStock = async () => {
+    if (!addStockModal) return;
+
+    const nextWeight = parseFloat(String(addStockModal.weight).replace(',', '.'));
+    const nextKarung = parseInt(addStockModal.jumlah_karung, 10);
+
+    if (isNaN(nextWeight) || nextWeight < 0) {
+      setToast({ message: 'Stok (kg) tidak valid', type: 'error' });
+      return;
+    }
+    if (isNaN(nextKarung) || nextKarung < 0) {
+      setToast({ message: 'Stok karung tidak valid', type: 'error' });
+      return;
+    }
+
+    try {
+      setAddStockSaving(true);
+      const response = await axios.post('/api/sales/adjust-stock', {
+        incoming_stock_id: addStockModal.incomingStockId,
+        weight: nextWeight,
+        jumlah_karung: nextKarung,
+      });
+
+      const saved = response.data?.data || {};
+      const productName = formData.items[addStockModal.rowIndex]?.product_name;
+      const updatedWeight = Number(saved.weight ?? nextWeight);
+      const updatedKarung = Number(saved.jumlah_karung ?? nextKarung);
+
+      setStockOptions((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((key) => {
+          const idx = Number(key);
+          next[idx] = (prev[idx] || []).map((opt: any) => {
+            const sameLot =
+              Number(opt.incoming_stock_id) === addStockModal.incomingStockId ||
+              (opt.supplier_code === addStockModal.supplierCode &&
+                String(formData.items[idx]?.product_name || '').trim().toUpperCase() ===
+                  String(productName || '').trim().toUpperCase());
+            if (!sameLot) return opt;
+            return {
+              ...opt,
+              weight: updatedWeight,
+              jumlah_karung: updatedKarung,
+              original_weight: Number(saved.original_weight ?? opt.original_weight ?? updatedWeight),
+              original_jumlah_karung: Number(
+                saved.original_jumlah_karung ?? opt.original_jumlah_karung ?? updatedKarung
+              ),
+            };
+          });
+        });
+        return next;
+      });
+
+      setAddStockModal(null);
+      setToast({
+        message: `Stok ${addStockModal.supplierCode} diperbarui: ${formatWeightDisplay(updatedWeight)} kg / ${updatedKarung} karung`,
+        type: 'success',
+      });
+    } catch (error: any) {
+      setToast({
+        message: error.response?.data?.error || 'Gagal menyesuaikan stok',
+        type: 'error',
+      });
+    } finally {
+      setAddStockSaving(false);
+    }
   };
 
   const clampTakeValue = (
@@ -2548,7 +2648,7 @@ const OutgoingStockCalendar: React.FC = () => {
                             <th className="col-num">Stok Karung</th>
                             <th className="col-ambil">Ambil (kg)</th>
                             <th className="col-ambil">Ambil Karung</th>
-                            <th className="col-action">Potong</th>
+                            <th className="col-action">Aksi</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2561,7 +2661,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                 String(stock.supplier_name || '').toLowerCase().includes(q)
                               );
                             })
-                            .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number }, stockIndex: number) => {
+                            .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number; incoming_stock_id?: number }, stockIndex: number) => {
                               const isSelected = (currentItem.selected_supplier_codes || []).includes(stock.supplier_code);
                               const alloc = currentItem.code_allocations?.[stock.supplier_code];
                               return (
@@ -2619,14 +2719,25 @@ const OutgoingStockCalendar: React.FC = () => {
                                     />
                                   </td>
                                   <td className="col-action">
-                                    <button
-                                      type="button"
-                                      className={`btn-potong-stok btn-potong-stok-sm${alloc?.cut_done ? ' is-cut' : ''}`}
-                                      disabled={!isSelected || alloc?.cut_done || editingItem !== null}
-                                      onClick={() => handlePotongStokCode(rowIndex, stock.supplier_code)}
-                                    >
-                                      {alloc?.cut_done ? 'Sudah' : 'Potong'}
-                                    </button>
+                                    <div className="supplier-cut-actions">
+                                      <button
+                                        type="button"
+                                        className={`btn-potong-stok btn-potong-stok-sm${alloc?.cut_done ? ' is-cut' : ''}`}
+                                        disabled={!isSelected || alloc?.cut_done || editingItem !== null}
+                                        onClick={() => handlePotongStokCode(rowIndex, stock.supplier_code)}
+                                      >
+                                        {alloc?.cut_done ? 'Sudah' : 'Potong'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn-tambah-stok btn-tambah-stok-sm"
+                                        disabled={!stock.incoming_stock_id}
+                                        onClick={() => openAddStockModal(rowIndex, stock.supplier_code)}
+                                        title="Darurat: sesuaikan stok tersedia"
+                                      >
+                                        Tambah Stok
+                                      </button>
+                                    </div>
                                   </td>
                                 </tr>
                               );
@@ -2638,6 +2749,79 @@ const OutgoingStockCalendar: React.FC = () => {
                 </div>
               );
             })()
+          )}
+
+          {addStockModal && (
+            <div className="add-stock-modal-overlay" onClick={() => !addStockSaving && setAddStockModal(null)}>
+              <div className="add-stock-modal" onClick={(e) => e.stopPropagation()}>
+                <div className="add-stock-modal-header">
+                  <div>
+                    <h3>Tambah / Sesuaikan Stok</h3>
+                    <p>
+                      {addStockModal.goodsName || 'Produk'} · {addStockModal.supplierCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="add-stock-modal-close"
+                    onClick={() => !addStockSaving && setAddStockModal(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <p className="add-stock-modal-hint">
+                  Untuk keadaan darurat bila stok tersedia kurang dari yang akan dikirim.
+                  Nilai di bawah adalah sisa stok saat ini dan bisa diubah.
+                </p>
+                <div className="add-stock-modal-grid">
+                  <div className="form-group">
+                    <label>Stok (kg) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      value={addStockModal.weight}
+                      onChange={(e) =>
+                        setAddStockModal({ ...addStockModal, weight: e.target.value })
+                      }
+                      disabled={addStockSaving}
+                      autoFocus
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Stok Karung *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={addStockModal.jumlah_karung}
+                      onChange={(e) =>
+                        setAddStockModal({ ...addStockModal, jumlah_karung: e.target.value })
+                      }
+                      disabled={addStockSaving}
+                    />
+                  </div>
+                </div>
+                <div className="add-stock-modal-actions">
+                  <button
+                    type="button"
+                    className="btn-cancel"
+                    onClick={() => setAddStockModal(null)}
+                    disabled={addStockSaving}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-save-form"
+                    onClick={handleSaveAddStock}
+                    disabled={addStockSaving}
+                  >
+                    {addStockSaving ? 'Menyimpan...' : 'Simpan Stok'}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
 
           <div className="form-section">
