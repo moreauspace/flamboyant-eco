@@ -1061,6 +1061,19 @@
   color: #1f2937;
 }
 
+.ongkos-kirim-box {
+  margin-top: 14px;
+  padding: 15px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.ongkos-kirim-box .form-group {
+  max-width: 280px;
+  margin: 0;
+}
+
 .dp-money-input {
   font-variant-numeric: tabular-nums;
 }

@@ -238,7 +238,8 @@ router.post('/outgoing-stock', (req, res) => {
     information,
     stock_already_cut,
     dp_awal,
-    sisa_dp
+    sisa_dp,
+    ongkos
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -268,16 +269,20 @@ router.post('/outgoing-stock', (req, res) => {
   const sisaDpNum = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== ''
     ? parseFloat(sisa_dp)
     : 0;
+  const ongkosNum = ongkos !== undefined && ongkos !== null && ongkos !== ''
+    ? parseFloat(ongkos)
+    : 0;
+  const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
 
   db.run(
     `INSERT INTO outgoing_stock 
      (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
-      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
       buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-      information || '', req.user.id, dpAwalNum, sisaDpNum
+      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe
     ],
     function(err) {
       if (err) {
@@ -343,7 +348,8 @@ router.put('/outgoing-stock/:id', (req, res) => {
     payment_status,
     information,
     dp_awal,
-    sisa_dp
+    sisa_dp,
+    ongkos
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -369,14 +375,17 @@ router.put('/outgoing-stock/:id', (req, res) => {
 
   const dpAwalProvided = dp_awal !== undefined && dp_awal !== null && dp_awal !== '';
   const sisaDpProvided = sisa_dp !== undefined && sisa_dp !== null && sisa_dp !== '';
+  const ongkosProvided = ongkos !== undefined && ongkos !== null && ongkos !== '';
   const dpAwalNum = dpAwalProvided ? parseFloat(dp_awal) : 0;
   const sisaDpNum = sisaDpProvided ? parseFloat(sisa_dp) : 0;
+  const ongkosNum = ongkosProvided ? parseFloat(ongkos) : 0;
   const dpAwalSafe = !isNaN(dpAwalNum) && dpAwalNum >= 0 ? dpAwalNum : 0;
   const sisaDpSafe = !isNaN(sisaDpNum) && sisaDpNum >= 0 ? sisaDpNum : 0;
+  const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
 
   // Get old data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, oldData) => {
       if (getErr) {
@@ -388,6 +397,7 @@ router.put('/outgoing-stock/:id', (req, res) => {
 
       const finalDpAwal = dpAwalProvided ? dpAwalSafe : (Number(oldData.dp_awal) || 0);
       const finalSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
+      const finalOngkos = ongkosProvided ? ongkosSafe : (Number(oldData.ongkos) || 0);
 
       // Restore old stock first
       restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
@@ -400,12 +410,12 @@ router.put('/outgoing-stock/:id', (req, res) => {
           `UPDATE outgoing_stock 
            SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
                supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
-               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?
+               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?
            WHERE id = ?`,
           [
             customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
             buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-            information || '', finalDpAwal, finalSisaDp, id
+            information || '', finalDpAwal, finalSisaDp, finalOngkos, id
           ],
           function(updateErr) {
             if (updateErr) {

@@ -130,6 +130,7 @@ const normalizeOutgoingStockRow = (row) => {
     revenue_after_fee: toNumber(row.revenue_after_fee),
     dp_awal: toNumber(row.dp_awal),
     sisa_dp: toNumber(row.sisa_dp),
+    ongkos: toNumber(row.ongkos),
     speleng: toNumber(row.speleng),
   };
 };

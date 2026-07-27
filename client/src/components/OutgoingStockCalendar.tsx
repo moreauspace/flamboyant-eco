@@ -36,6 +36,7 @@ interface OutgoingStockItem {
   information: string;
   dp_awal?: number;
   sisa_dp?: number;
+  ongkos?: number;
   potongan_kualitas?: number;
   potongan_alasan?: string;
   tt_manual?: boolean | number;
@@ -459,6 +460,7 @@ const OutgoingStockCalendar: React.FC = () => {
     account_name: '',
     dp_awal: '',
     sisa_dp: '',
+    ongkos_kirim: '',
     items: [emptyFormItem()]
   });
 
@@ -603,7 +605,7 @@ const OutgoingStockCalendar: React.FC = () => {
     });
   };
 
-  const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp', raw: string) => {
+  const handleDpFieldChange = (field: 'dp_awal' | 'sisa_dp' | 'ongkos_kirim', raw: string) => {
     setFormData({ ...formData, [field]: formatIntegerRupiahInput(raw) });
   };
 
@@ -666,6 +668,10 @@ const OutgoingStockCalendar: React.FC = () => {
     let dpAwalNum = Number(firstItem?.dp_awal) || 0;
     const savedSisaDp = Number(firstItem?.sisa_dp);
     let sisaDpNum = Number.isFinite(savedSisaDp) ? savedSisaDp : 0;
+    const ongkosKirimNum = Math.max(
+      ...items.map((item) => Number(item.ongkos) || 0),
+      0
+    );
 
     try {
       if (dpAwalNum <= 0) {
@@ -688,6 +694,7 @@ const OutgoingStockCalendar: React.FC = () => {
       account_name: firstItem.account_name || '',
       dp_awal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
       sisa_dp: formatIntegerRupiahInput(String(Math.round(sisaDpNum))),
+      ongkos_kirim: formatIntegerRupiahInput(String(Math.round(ongkosKirimNum))),
       items: items.map((item) => {
         const codes = String(item.supplier_code || '')
           .split(',')
@@ -1526,6 +1533,7 @@ const OutgoingStockCalendar: React.FC = () => {
       try {
         const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
         const sisaDpSave = computeAutoSisaDpNumber();
+        const ongkosKirimSave = parseMoneyDisplayToNumber(formData.ongkos_kirim);
         const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
         const firstItem = syncedItems[0];
         const dataToSend = {
@@ -1550,7 +1558,8 @@ const OutgoingStockCalendar: React.FC = () => {
           payment_status: firstItem.payment_status,
           information: firstItem.information || '',
           dp_awal: dpAwalSave,
-          sisa_dp: sisaDpSave
+          sisa_dp: sisaDpSave,
+          ongkos: ongkosKirimSave,
         };
 
         await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);
@@ -1585,6 +1594,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
         const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
         const sisaDpSave = computeAutoSisaDpNumber();
+        const ongkosKirimSave = parseMoneyDisplayToNumber(formData.ongkos_kirim);
         const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
 
         const itemsToSave = syncedItems
@@ -1614,6 +1624,7 @@ const OutgoingStockCalendar: React.FC = () => {
             stock_already_cut: item.stock_cut || Boolean(item.id),
             dp_awal: dpAwalSave,
             sisa_dp: sisaDpSave,
+            ongkos: ongkosKirimSave,
           }));
 
         if (itemsToSave.length === 0) {
@@ -1648,12 +1659,15 @@ const OutgoingStockCalendar: React.FC = () => {
           account_name: '',
           dp_awal: '',
           sisa_dp: '',
+          ongkos_kirim: '',
           items: [emptyFormItem()],
         });
         setStockOptions({});
         fetchDatesWithData();
-        if (selectedDate) {
-          fetchCustomersByDate(selectedDate);
+        const refreshedDate = formData.departure_date || selectedDate;
+        if (refreshedDate) {
+          setSelectedDate(refreshedDate);
+          fetchCustomersByDate(refreshedDate);
         }
       } catch (error: any) {
         setToast({ message: error.response?.data?.error || 'Error mengupdate data', type: 'error' });
@@ -1675,6 +1689,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
       const dpAwalSave = parseMoneyDisplayToNumber(formData.dp_awal);
       const sisaDpSave = computeAutoSisaDpNumber();
+      const ongkosKirimSave = parseMoneyDisplayToNumber(formData.ongkos_kirim);
       const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
 
       const itemsToSave = syncedItems
@@ -1702,7 +1717,8 @@ const OutgoingStockCalendar: React.FC = () => {
         information: item.information || '',
         stock_already_cut: item.stock_cut || false,
         dp_awal: dpAwalSave,
-        sisa_dp: sisaDpSave
+        sisa_dp: sisaDpSave,
+        ongkos: ongkosKirimSave,
       }));
 
       if (itemsToSave.length === 0) {
@@ -1730,6 +1746,7 @@ const OutgoingStockCalendar: React.FC = () => {
         account_name: '',
         dp_awal: '',
         sisa_dp: '',
+        ongkos_kirim: '',
         items: [emptyFormItem()]
       });
       setStockOptions({});
@@ -1772,6 +1789,7 @@ const OutgoingStockCalendar: React.FC = () => {
       account_name: item.account_name,
       dp_awal: dpAwal,
       sisa_dp: sisaDp,
+      ongkos_kirim: formatIntegerRupiahInput(String(Math.round(Number(item.ongkos) || 0))),
       items: [{
         id: item.id,
         product_name: item.product_name,
@@ -2236,7 +2254,6 @@ const OutgoingStockCalendar: React.FC = () => {
                   value={formData.departure_date}
                   onChange={(e) => setFormData({ ...formData, departure_date: e.target.value })}
                   required
-                  readOnly={isEditingNota}
                 />
               </div>
               <div className="form-group">
@@ -2291,6 +2308,21 @@ const OutgoingStockCalendar: React.FC = () => {
                 <div><strong>Total Pendapatan:</strong> Rp {calculateTotalAmount().toLocaleString('id-ID')}</div>
                 <div><strong>Rumus:</strong> Total pendapatan - (DP awal - Sisa DP)</div>
                 <div><strong>Harga Akhir Dibayar Customer:</strong> Rp {calculateFinalPayment().toLocaleString('id-ID')}</div>
+              </div>
+            </div>
+
+            <div className="ongkos-kirim-box">
+              <div className="form-group">
+                <label>Ongkos Kirim</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={formData.ongkos_kirim}
+                  onChange={(e) => handleDpFieldChange('ongkos_kirim', e.target.value)}
+                  placeholder="0"
+                  className="dp-money-input"
+                />
               </div>
             </div>
           </div>
@@ -2681,6 +2713,7 @@ const OutgoingStockCalendar: React.FC = () => {
       account_name: '',
       dp_awal: '',
       sisa_dp: '',
+      ongkos_kirim: '',
       items: [emptyFormItem()],
     });
     setSuratJalanData({ nama_sopir: '', jenis_kendaraan: '', plat_nomor: '' });

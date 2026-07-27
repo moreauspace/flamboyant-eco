@@ -57,6 +57,7 @@ const buildRekapPenjualan = (rows, month, year) => {
     groupNo += 1;
     const items = group.items;
     const potonganNota = Math.max(...items.map((i) => Number(i.potongan_kualitas) || 0), 0);
+    const ongkosNota = Math.max(...items.map((i) => Number(i.ongkos) || 0), 0);
     const totalAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
     const dpAwal = Math.max(...items.map((i) => Number(i.dp_awal) || 0), 0);
     const sisaDp = Math.max(...items.map((i) => Number(i.sisa_dp) || 0), 0);
@@ -91,7 +92,7 @@ const buildRekapPenjualan = (rows, month, year) => {
             ? Math.max(0, round3(sjKg - ttKg))
             : null;
       const retur = Number(item.retur_amount) || 0;
-      const ongkos = Number(item.ongkos) || 0;
+      const ongkos = isFirst ? ongkosNota : 0;
       const weightForHpp = hasTt ? ttKg : sjKg;
       const hpp = round3(buyPrice * weightForHpp);
       const potongan = isFirst ? potonganNota : 0;
