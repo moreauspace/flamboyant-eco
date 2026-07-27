@@ -23,7 +23,11 @@ const {
   ensureFactoryReturnTypesTable,
   listFactoryReturnTypes
 } = require('../utils/factoryReturnTypes');
-const { checkSupplierCodeAvailable } = require('../utils/supplierMaster');
+const {
+  checkSupplierCodeAvailable,
+  duplicateSupplierErrorMessage,
+  normalizeSupplierCode,
+} = require('../utils/supplierMaster');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -577,15 +581,20 @@ router.post('/suppliers', (req, res) => {
     return res.status(400).json({ error: 'Nama supplier wajib diisi' });
   }
 
-  const newCode = supplier_code ? String(supplier_code).trim() : null;
+  const newCode = normalizeSupplierCode(supplier_code);
+  if (!newCode) {
+    return res.status(400).json({ error: 'Kode supplier wajib diisi' });
+  }
 
-  checkSupplierCodeAvailable(newCode, null, (checkErr, taken) => {
+  checkSupplierCodeAvailable(newCode, null, (checkErr, taken, takenRow) => {
     if (checkErr) {
       console.error('Error checking supplier code:', checkErr);
       return res.status(500).json({ error: 'Error menambah supplier' });
     }
     if (taken) {
-      return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+      return res.status(400).json({
+        error: `Kode "${newCode}" sudah dipakai${takenRow?.supplier_name ? ` (${takenRow.supplier_name})` : ''}`,
+      });
     }
 
     db.run(
@@ -605,7 +614,7 @@ router.post('/suppliers', (req, res) => {
       function(err) {
         if (err) {
           if (isDuplicateError(err)) {
-            return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+            return res.status(400).json({ error: duplicateSupplierErrorMessage(err) });
           }
           console.error('Error adding supplier:', err);
           return res.status(500).json({ error: 'Error menambah supplier' });
@@ -670,15 +679,20 @@ router.put('/suppliers/:id', (req, res) => {
   }
 
   const newName = String(supplier_name).trim();
-  const newCode = supplier_code ? String(supplier_code).trim() : null;
+  const newCode = normalizeSupplierCode(supplier_code);
+  if (!newCode) {
+    return res.status(400).json({ error: 'Kode supplier wajib diisi' });
+  }
 
-  checkSupplierCodeAvailable(newCode, id, (checkErr, taken) => {
+  checkSupplierCodeAvailable(newCode, id, (checkErr, taken, takenRow) => {
     if (checkErr) {
       console.error('Error checking supplier code:', checkErr);
       return res.status(500).json({ error: 'Error mengupdate supplier' });
     }
     if (taken) {
-      return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+      return res.status(400).json({
+        error: `Kode "${newCode}" sudah dipakai${takenRow?.supplier_name ? ` (${takenRow.supplier_name})` : ''}`,
+      });
     }
 
   db.get('SELECT * FROM suppliers WHERE id = ?', [id], (findErr, oldSupplier) => {
@@ -711,7 +725,7 @@ router.put('/suppliers/:id', (req, res) => {
       function(err) {
         if (err) {
           if (isDuplicateError(err)) {
-            return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+            return res.status(400).json({ error: duplicateSupplierErrorMessage(err) });
           }
           console.error('Error updating supplier:', err);
           return res.status(500).json({ error: 'Error mengupdate supplier' });
@@ -723,8 +737,16 @@ router.put('/suppliers/:id', (req, res) => {
         const nameChanged = oldName.toUpperCase() !== newName.toUpperCase();
         const codeChanged = oldCode.toUpperCase() !== String(newCode || '').toUpperCase();
 
-        // Selalu sinkronkan kode stok masuk ke kode supplier terbaru,
-        // supaya edit kode sebelumnya yang belum ikut ke Catat Barang Keluar ikut diperbaiki.
+        // Tanpa kode lama: jangan cascade ke stok berdasarkan nama saja
+        // (bisa ada beberapa supplier dengan nama sama, mis. beberapa "EKO").
+        if (!oldCode) {
+          return res.json({ message: 'Supplier berhasil diupdate' });
+        }
+
+        if (!codeChanged && !nameChanged) {
+          return res.json({ message: 'Supplier berhasil diupdate' });
+        }
+
         if (!newCode && !nameChanged) {
           return res.json({ message: 'Supplier berhasil diupdate' });
         }
@@ -745,15 +767,15 @@ router.put('/suppliers/:id', (req, res) => {
               });
             }
 
+            // Hanya stok milik kode supplier ini (jangan sentuh EKO lain).
             const incomingRows = (incomingRowsRaw || []).filter((row) => {
-              if (!oldCode) return true;
               const codeBase = extractSupplierCodeFromItemCode(row.code);
               return codeBase.toUpperCase() === oldCode.toUpperCase();
             });
 
             const updateIncomingNext = (index) => {
               if (index >= (incomingRows || []).length) {
-                if (!codeChanged || !oldCode || !newCode) {
+                if (!codeChanged || !newCode) {
                   return res.json({
                     message: 'Supplier berhasil diupdate. Kode di Catat Barang Keluar ikut diperbarui.',
                   });
@@ -804,7 +826,7 @@ router.put('/suppliers/:id', (req, res) => {
 
               const row = incomingRows[index];
               const nextCode = newCode
-                ? rewriteStockItemCode(row.code, oldCode || extractSupplierCodeFromItemCode(row.code), newCode, row.arrival_date)
+                ? rewriteStockItemCode(row.code, oldCode, newCode, row.arrival_date)
                 : String(row.code || '');
               const nextName = nameChanged ? newName : String(row.supplier_name || oldName);
 

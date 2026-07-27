@@ -177,13 +177,19 @@ const dedupeSupplierReturnItems = <T extends SupplierReturnItem>(items: T[]): T[
 };
 
 const formatSupplierLabel = (
-  supplier: { supplier_name?: string; address?: string | null } | null | undefined,
+  supplier: {
+    supplier_name?: string;
+    supplier_code?: string | null;
+    address?: string | null;
+  } | null | undefined,
 ): string => {
   if (!supplier) return 'Supplier';
   const name = String(supplier.supplier_name || '').trim();
+  const code = String(supplier.supplier_code || '').trim();
   const address = String(supplier.address || '').trim();
-  if (name && address) return `${name} ${address}`;
-  return name || address || 'Supplier';
+  const base = code ? `${name} [${code}]` : name;
+  if (base && address) return `${base} — ${address}`;
+  return base || address || 'Supplier';
 };
 
 const fetchSupplierDpFields = async (supplierName: string) => {
@@ -507,15 +513,34 @@ const IncomingStockCalendar: React.FC = () => {
     }
   };
 
-  const findSupplierMaster = (supplierName: string) =>
-    supplierMasterList.find(
-      (s) =>
-        String(s.supplier_name || '').trim().toLowerCase() ===
-        String(supplierName || '').trim().toLowerCase(),
+  const findSupplierMaster = (supplierName: string, supplierCode?: string | null) => {
+    const name = String(supplierName || '').trim().toLowerCase();
+    const code = String(supplierCode || '').trim().toUpperCase();
+    if (code) {
+      const byCode = supplierMasterList.find(
+        (s) => String(s.supplier_code || '').trim().toUpperCase() === code
+      );
+      if (byCode) return byCode;
+    }
+    const sameName = supplierMasterList.filter(
+      (s) => String(s.supplier_name || '').trim().toLowerCase() === name
     );
+    if (sameName.length === 1) return sameName[0];
+    return sameName[0] || null;
+  };
 
-  const getSupplierAddress = (supplierName: string) =>
-    String(findSupplierMaster(supplierName)?.address || '').trim();
+  const findSupplierMasterById = (supplierId: string | number) =>
+    supplierMasterList.find((s) => String(s.id) === String(supplierId)) || null;
+
+  const getSelectedSupplierOptionValue = () => {
+    const byCode = findSupplierMaster(formData.supplier_name, formData.supplier_code);
+    if (byCode) return String(byCode.id);
+    const byName = findSupplierMaster(formData.supplier_name);
+    return byName ? String(byName.id) : '';
+  };
+
+  const getSupplierAddress = (supplierName: string, supplierCode?: string | null) =>
+    String(findSupplierMaster(supplierName, supplierCode)?.address || '').trim();
 
   const fetchProductTypes = async () => {
     try {
@@ -640,7 +665,27 @@ const IncomingStockCalendar: React.FC = () => {
     const supplierReturns = items.filter(isSupplierReturnItem);
     const factoryReturns = items.filter(isFactoryReturnItem);
     const firstItem = items[0];
-    const masterSupplier = supplierMasterList.find((s) => s.supplier_name === supplierName);
+    const masterSupplier = supplierMasterList.find((s) => {
+      const sameName =
+        String(s.supplier_name || '').trim().toLowerCase() ===
+        String(supplierName || '').trim().toLowerCase();
+      if (!sameName) return false;
+      const itemBase =
+        itemCode && String(itemCode).includes('-')
+          ? String(itemCode).split('-')[0]
+          : String(itemCode || '');
+      if (itemBase) {
+        return (
+          String(s.supplier_code || '').trim().toUpperCase() ===
+          String(itemBase).trim().toUpperCase()
+        );
+      }
+      return true;
+    }) || supplierMasterList.find(
+      (s) =>
+        String(s.supplier_name || '').trim().toLowerCase() ===
+        String(supplierName || '').trim().toLowerCase()
+    );
     const supplierCode =
       masterSupplier?.supplier_code ||
       (itemCode && itemCode.includes('-') ? itemCode.split('-')[0] : itemCode) ||
@@ -793,21 +838,24 @@ const IncomingStockCalendar: React.FC = () => {
       .replace(/[^A-Z0-9]/g, '')
       .slice(0, 12);
 
-  const handleSupplierSelection = async (supplierName: string) => {
+  const handleSupplierSelection = async (supplierIdOrName: string) => {
     // Mode retur pabrik: pilihan dari Daftar Retur Pabrik (bukan Daftar Supplier)
     if (entryMode === 'return') {
       dpAutoLoadRef.current = '';
       setFormData((prev) => ({
         ...prev,
-        supplier_name: supplierName,
-        supplier_code: makeFactoryReturnCode(supplierName),
+        supplier_name: supplierIdOrName,
+        supplier_code: makeFactoryReturnCode(supplierIdOrName),
         dp_awal: '',
         sisa_dp: '',
       }));
       return;
     }
 
-    const selectedSupplier = findSupplierMaster(supplierName);
+    const selectedSupplier =
+      findSupplierMasterById(supplierIdOrName) || findSupplierMaster(supplierIdOrName);
+    const supplierName = selectedSupplier?.supplier_name || supplierIdOrName;
+    const supplierCode = selectedSupplier?.supplier_code || '';
     const { dpAwal } = await fetchSupplierDpFields(supplierName);
 
     dpAutoLoadRef.current = supplierName;
@@ -815,7 +863,7 @@ const IncomingStockCalendar: React.FC = () => {
     setFormData((prev) => ({
       ...prev,
       supplier_name: supplierName,
-      supplier_code: selectedSupplier?.supplier_code || '',
+      supplier_code: supplierCode,
       dp_awal: dpAwal,
       sisa_dp: '0',
     }));
@@ -877,7 +925,7 @@ const IncomingStockCalendar: React.FC = () => {
         params: {
           date: selectedDate,
           supplier: supplier.supplier_name,
-          supplier_address: getSupplierAddress(supplier.supplier_name),
+          supplier_address: getSupplierAddress(supplier.supplier_name, supplier.code),
         },
         responseType: 'text'
       });
@@ -1242,7 +1290,7 @@ const IncomingStockCalendar: React.FC = () => {
 
     return {
       supplier_name: formData.supplier_name,
-      supplier_address: getSupplierAddress(formData.supplier_name),
+      supplier_address: getSupplierAddress(formData.supplier_name, formData.supplier_code),
       date: formData.arrival_date,
       notaOrder,
       items: [...regularNotaItems, ...supplierReturnNotaItems],
@@ -2013,7 +2061,7 @@ const IncomingStockCalendar: React.FC = () => {
               <div className="form-group">
                 <label>{entryMode === 'return' ? 'Lokasi Retur Pabrik *' : 'Nama Supplier *'}</label>
                 <SearchableSelect
-                  value={formData.supplier_name}
+                  value={entryMode === 'return' ? formData.supplier_name : getSelectedSupplierOptionValue()}
                   onChange={(value) => handleSupplierSelection(value)}
                   required
                   disabled={isEditing}
@@ -2032,7 +2080,7 @@ const IncomingStockCalendar: React.FC = () => {
                           })),
                         ]
                       : supplierMasterList.map((supplier) => ({
-                          value: supplier.supplier_name,
+                          value: String(supplier.id),
                           label: formatSupplierLabel(supplier),
                         }))
                   }

@@ -32,13 +32,20 @@ interface SupplierDPSummary {
 }
 
 const formatSupplierLabel = (
-  supplier: { supplier_name?: string; name?: string; address?: string | null } | null | undefined,
+  supplier: {
+    supplier_name?: string;
+    name?: string;
+    supplier_code?: string | null;
+    address?: string | null;
+  } | null | undefined,
 ): string => {
   if (!supplier) return 'Supplier';
   const name = String(supplier.supplier_name || supplier.name || '').trim();
+  const code = String(supplier.supplier_code || '').trim();
   const address = String(supplier.address || '').trim();
-  if (name && address) return `${name} ${address}`;
-  return name || address || 'Supplier';
+  const base = code ? `${name} [${code}]` : name;
+  if (base && address) return `${base} — ${address}`;
+  return base || address || 'Supplier';
 };
 
 const getDpKeterangan = (record: SupplierDPRecord) => {
@@ -171,13 +178,26 @@ const SupplierDP: React.FC = () => {
             <div className="form-group">
               <label>Nama Supplier *</label>
               <SearchableSelect
-                value={formData.supplier_name}
-                onChange={(value) => setFormData({ ...formData, supplier_name: value })}
+                value={
+                  (() => {
+                    const match = supplierMasterList.find(
+                      (s) => s.supplier_name === formData.supplier_name
+                    );
+                    return match ? String(match.id) : '';
+                  })()
+                }
+                onChange={(value) => {
+                  const selected = supplierMasterList.find((s) => String(s.id) === String(value));
+                  setFormData({
+                    ...formData,
+                    supplier_name: selected?.supplier_name || value,
+                  });
+                }}
                 required
                 placeholder="Pilih Supplier"
                 searchPlaceholder="Cari supplier…"
                 options={supplierMasterList.map((supplier) => ({
-                  value: supplier.supplier_name,
+                  value: String(supplier.id),
                   label: formatSupplierLabel(supplier),
                 }))}
               />

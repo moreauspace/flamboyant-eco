@@ -64,12 +64,35 @@ const SupplierList: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const name = formData.supplier_name.trim();
+    const code = formData.supplier_code.trim().toUpperCase();
+    if (!name) {
+      alert('Nama supplier wajib diisi');
+      return;
+    }
+    if (!code) {
+      alert('Kode supplier wajib diisi');
+      return;
+    }
+
+    const duplicateCode = suppliers.find(
+      (s) =>
+        String(s.supplier_code || '').trim().toUpperCase() === code &&
+        s.id !== editingId
+    );
+    if (duplicateCode) {
+      alert(`Kode "${code}" sudah dipakai supplier "${duplicateCode.supplier_name}"`);
+      return;
+    }
+
     try {
       setSubmitting(true);
+      const payload = { ...formData, supplier_name: name, supplier_code: code };
       if (editingId) {
-        await axios.put(`/api/purchasing/suppliers/${editingId}`, formData);
+        await axios.put(`/api/purchasing/suppliers/${editingId}`, payload);
       } else {
-        await axios.post('/api/purchasing/suppliers', formData);
+        await axios.post('/api/purchasing/suppliers', payload);
       }
       await fetchSuppliers();
       setShowFormModal(false);
@@ -197,13 +220,18 @@ const SupplierList: React.FC = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label>Kode Supplier</label>
+                  <label>Kode Supplier *</label>
                   <input
                     type="text"
                     value={formData.supplier_code}
                     onChange={(e) => setFormData({ ...formData, supplier_code: e.target.value.toUpperCase() })}
                     disabled={submitting}
+                    required
+                    placeholder="Isi kode sendiri, mis. EK"
                   />
+                  <small style={{ color: '#64748b', display: 'block', marginTop: 4 }}>
+                    Nama boleh sama. Kode tidak boleh sama dengan supplier lain.
+                  </small>
                 </div>
                 <div className="form-group">
                   <label>No. Telepon</label>

@@ -1,11 +1,25 @@
 const db = require('../database/db');
 
+const normalizeSupplierCode = (value) => String(value || '').trim().toUpperCase();
+
 const isDuplicateError = (err) =>
   Boolean(
     err?.message &&
       (err.message.includes('UNIQUE constraint failed') ||
         err.message.includes('Duplicate entry'))
   );
+
+const duplicateSupplierErrorMessage = (err) => {
+  const msg = String(err?.message || '');
+  if (/supplier_name|uq_suppliers_supplier_name/i.test(msg)) {
+    // Nama seharusnya sudah boleh duplikat; kalau masih kena constraint lama, beri pesan jelas.
+    return 'Gagal menyimpan karena database masih memblokir nama supplier ganda. Restart server, lalu coba lagi.';
+  }
+  if (/supplier_code|uq_suppliers_supplier_code/i.test(msg)) {
+    return 'Kode supplier sudah digunakan';
+  }
+  return 'Data supplier bentrok (duplikat)';
+};
 
 const isMysqlAdapter = () => {
   try {
@@ -18,14 +32,53 @@ const isMysqlAdapter = () => {
 /** Izinkan nama supplier duplikat; kode supplier tetap unik. */
 const ensureSuppliersSchema = (callback) => {
   if (isMysqlAdapter()) {
-    db.run('ALTER TABLE suppliers DROP INDEX uq_suppliers_supplier_name', [], (err) => {
-      if (
-        err &&
-        !/check that column|doesn't exist|Unknown key|Can't DROP/i.test(String(err.message || ''))
-      ) {
-        console.error('suppliers drop unique supplier_name:', err.message);
-      }
-      callback();
+    const dropNameUniques = (done) => {
+      db.all('SHOW INDEX FROM suppliers', [], (idxErr, indexes) => {
+        if (idxErr) {
+          return db.run('ALTER TABLE suppliers DROP INDEX uq_suppliers_supplier_name', [], () => done());
+        }
+
+        const toDrop = (indexes || []).filter(
+          (idx) =>
+            Number(idx.Non_unique) === 0 &&
+            String(idx.Column_name || '').toLowerCase() === 'supplier_name' &&
+            String(idx.Key_name || '').toUpperCase() !== 'PRIMARY'
+        );
+
+        const dropNext = (i) => {
+          if (i >= toDrop.length) return done();
+          const keyName = toDrop[i].Key_name;
+          db.run(`ALTER TABLE suppliers DROP INDEX \`${keyName}\``, [], (dropErr) => {
+            if (
+              dropErr &&
+              !/check that column|doesn't exist|Unknown key|Can't DROP/i.test(String(dropErr.message || ''))
+            ) {
+              console.error('suppliers drop unique supplier_name:', dropErr.message);
+            } else if (!dropErr) {
+              console.log(`✅ Index unik nama supplier dihapus: ${keyName}`);
+            }
+            dropNext(i + 1);
+          });
+        };
+
+        dropNext(0);
+      });
+    };
+
+    dropNameUniques(() => {
+      db.run(
+        'ALTER TABLE suppliers ADD UNIQUE KEY uq_suppliers_supplier_code (supplier_code)',
+        [],
+        (addErr) => {
+          if (
+            addErr &&
+            !/Duplicate key name|already exists/i.test(String(addErr.message || ''))
+          ) {
+            console.error('suppliers ensure unique supplier_code:', addErr.message);
+          }
+          callback();
+        }
+      );
     });
     return;
   }
@@ -92,30 +145,31 @@ const ensureSuppliersSchema = (callback) => {
 };
 
 const checkSupplierCodeAvailable = (supplierCode, excludeId, callback) => {
-  const code = String(supplierCode || '').trim();
+  const code = normalizeSupplierCode(supplierCode);
   if (!code) {
     callback(null, false);
     return;
   }
 
-  let sql = `SELECT id FROM suppliers
-             WHERE TRIM(IFNULL(supplier_code, '')) <> ''
-               AND UPPER(TRIM(supplier_code)) = UPPER(TRIM(?))`;
+  let sql = `SELECT id, supplier_name, supplier_code FROM suppliers
+             WHERE UPPER(TRIM(supplier_code)) = ?`;
   const params = [code];
   if (excludeId != null && excludeId !== '') {
     sql += ' AND id <> ?';
-    params.push(excludeId);
+    params.push(Number(excludeId));
   }
   sql += ' LIMIT 1';
 
   db.get(sql, params, (err, row) => {
     if (err) return callback(err);
-    callback(null, Boolean(row));
+    callback(null, Boolean(row), row || null);
   });
 };
 
 module.exports = {
   ensureSuppliersSchema,
   checkSupplierCodeAvailable,
+  normalizeSupplierCode,
   isDuplicateError,
+  duplicateSupplierErrorMessage,
 };

@@ -91,7 +91,9 @@ const GelondongStock: React.FC = () => {
   const [items, setItems] = useState<GelondongItem[]>([]);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [productTypes, setProductTypes] = useState<{ name: string; latest_price?: number | null }[]>([]);
-  const [suppliers, setSuppliers] = useState<{ supplier_name: string; supplier_code?: string | null }[]>([]);
+  const [suppliers, setSuppliers] = useState<
+    { id?: number; supplier_name: string; supplier_code?: string | null }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [status, setStatus] = useState<ListStatus>('at_mill');
@@ -120,9 +122,16 @@ const GelondongStock: React.FC = () => {
   const supplierOptions = useMemo(
     () =>
       suppliers
-        .map((s) => String(s.supplier_name || '').trim())
-        .filter(Boolean)
-        .map((name) => ({ value: name, label: name })),
+        .filter((s) => String(s.supplier_name || '').trim())
+        .map((s) => {
+          const name = String(s.supplier_name || '').trim();
+          const code = String(s.supplier_code || '').trim();
+          return {
+            value: String(s.id || `${name}__${code}`),
+            label: code ? `${name} [${code}]` : name,
+            name,
+          };
+        }),
     [suppliers]
   );
 
@@ -443,8 +452,22 @@ const GelondongStock: React.FC = () => {
               <div className="form-group">
                 <label>Supplier Gelas *</label>
                 <SearchableSelect
-                  value={form.supplier_gelas_name}
-                  onChange={(value) => setForm({ ...form, supplier_gelas_name: value })}
+                  value={
+                    (() => {
+                      const match = suppliers.find(
+                        (s) =>
+                          String(s.supplier_name || '').trim() === form.supplier_gelas_name.trim()
+                      );
+                      return match ? String(match.id || match.supplier_name) : '';
+                    })()
+                  }
+                  onChange={(value) => {
+                    const selected = suppliers.find((s) => String(s.id) === String(value));
+                    setForm({
+                      ...form,
+                      supplier_gelas_name: selected?.supplier_name || value,
+                    });
+                  }}
                   options={supplierOptions}
                   placeholder="Pilih supplier gelas"
                   searchPlaceholder="Cari supplier..."

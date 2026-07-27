@@ -43,6 +43,7 @@ const StockManagement: React.FC = () => {
   const [summaryReturn, setSummaryReturn] = useState<any[]>([]);
   const [totalWarehouse, setTotalWarehouse] = useState<number>(0);
   const [totalReturn, setTotalReturn] = useState<number>(0);
+  const [totalFactoryReturn, setTotalFactoryReturn] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [chartDataNewGoods, setChartDataNewGoods] = useState<ChartData[]>([]);
   const [chartDataReturnGoods, setChartDataReturnGoods] = useState<ChartData[]>([]);
@@ -68,7 +69,8 @@ const StockManagement: React.FC = () => {
         fetchSummary(names),
         fetchSummaryReturn(names),
         fetchTotal(),
-        fetchTotalReturn()
+        fetchTotalReturn(),
+        fetchTotalFactoryReturn(),
       ]);
       setLoading(false);
     };
@@ -81,6 +83,7 @@ const StockManagement: React.FC = () => {
       fetchSummaryReturn(names);
       fetchTotal();
       fetchTotalReturn();
+      fetchTotalFactoryReturn();
     }, 3000);
 
     return () => clearInterval(interval);
@@ -200,6 +203,18 @@ const StockManagement: React.FC = () => {
     }
   };
 
+  const fetchTotalFactoryReturn = async () => {
+    try {
+      const response = await axios.get('/api/purchasing/stock/total-factory-return');
+      const total = response.data?.total ?? 0;
+      const totalNumber = typeof total === 'string' ? parseFloat(total) : Number(total);
+      setTotalFactoryReturn(Number.isFinite(totalNumber) ? totalNumber : 0);
+    } catch (error) {
+      console.error('[STOCK MANAGEMENT] Error fetching factory return total:', error);
+      setTotalFactoryReturn(0);
+    }
+  };
+
   if (loading) {
     return <div className="loading">Memuat data...</div>;
   }
@@ -219,6 +234,15 @@ const StockManagement: React.FC = () => {
           <div className="stat-card">
             <h3>Total Stock Warehouse (Return Goods)</h3>
             <p className="stat-value">{typeof totalReturn === 'number' && !isNaN(totalReturn) ? totalReturn.toLocaleString('id-ID') : '0'} kg</p>
+          </div>
+          <div className="stat-card">
+            <h3>Total Stok Retur di Pabrik</h3>
+            <p className="stat-value">
+              {typeof totalFactoryReturn === 'number' && !isNaN(totalFactoryReturn)
+                ? totalFactoryReturn.toLocaleString('id-ID')
+                : '0'}{' '}
+              kg
+            </p>
           </div>
         </div>
 

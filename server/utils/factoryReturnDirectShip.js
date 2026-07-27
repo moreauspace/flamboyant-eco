@@ -5,78 +5,108 @@ const db = require('../database/db');
 const { toNumber, normalizeOutgoingStockRow } = require('./numberFormat');
 const accountingPost = require('./accountingPost');
 
+const listFactoryReturns = (status, callback) => {
+  const normalizedStatus = String(status || 'pending').toLowerCase();
+  let statusClause = 'AND o.factory_return_taken_at IS NULL';
+  if (normalizedStatus === 'taken') {
+    statusClause = 'AND o.factory_return_taken_at IS NOT NULL';
+  } else if (normalizedStatus === 'all') {
+    statusClause = '';
+  }
+
+  db.all(
+    `SELECT o.*, u.username as created_by_name,
+            COALESCE((
+              SELECT SUM(d.weight) FROM outgoing_stock d
+              WHERE d.source_factory_return_id = o.id
+            ), 0) AS shipped_kg,
+            COALESCE((
+              SELECT SUM(d.quantity) FROM outgoing_stock d
+              WHERE d.source_factory_return_id = o.id
+            ), 0) AS shipped_qty
+     FROM outgoing_stock o
+     LEFT JOIN users u ON o.created_by = u.id
+     WHERE o.retur_amount > 0
+       AND o.tanda_terima_at IS NOT NULL
+       AND COALESCE(o.bypass_warehouse, 0) = 0
+       ${statusClause}
+     ORDER BY o.departure_date DESC, o.customer_name ASC, o.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) return callback(err);
+
+      const data = (rows || [])
+        .map((row) => {
+          const weight = toNumber(row.weight);
+          const quantity = toNumber(row.quantity);
+          const receivedWeight = row.received_weight == null ? weight : toNumber(row.received_weight);
+          const receivedQuantity = row.received_quantity == null ? quantity : toNumber(row.received_quantity);
+          const returKg = Math.max(0, weight - receivedWeight);
+          const returBall = Math.max(0, quantity - receivedQuantity);
+          const shippedKg = toNumber(row.shipped_kg);
+          const shippedQty = toNumber(row.shipped_qty);
+          const availableKg = Math.max(0, Math.round((returKg - shippedKg) * 1000) / 1000);
+          const availableBall = Math.max(0, Math.round(returBall - shippedQty));
+          return {
+            ...normalizeOutgoingStockRow(row),
+            received_weight: receivedWeight,
+            received_quantity: receivedQuantity,
+            retur_kg: returKg,
+            retur_ball: returBall,
+            shipped_kg: shippedKg,
+            shipped_qty: shippedQty,
+            available_kg: availableKg,
+            available_ball: availableBall,
+            retur_amount: toNumber(row.retur_amount),
+            factory_return_taken_at: row.factory_return_taken_at || null,
+            tanda_terima_at: row.tanda_terima_at || null,
+            created_by_name: row.created_by_name || null,
+            buy_price: toNumber(row.buy_price),
+            sell_price: toNumber(row.sell_price),
+          };
+        })
+        .filter((row) => {
+          if (normalizedStatus === 'pending') {
+            return row.available_kg > 0.0005 || row.available_ball > 0;
+          }
+          return true;
+        });
+
+      callback(null, data);
+    }
+  );
+};
+
+const getFactoryReturnPendingSummary = (callback) => {
+  listFactoryReturns('pending', (err, rows) => {
+    if (err) return callback(err);
+
+    const summary = (rows || []).reduce(
+      (acc, row) => {
+        acc.total_kg += Number(row.available_kg) || 0;
+        acc.total_ball += Number(row.available_ball) || 0;
+        acc.total_amount += Number(row.retur_amount) || 0;
+        acc.note_count += 1;
+        return acc;
+      },
+      { total_kg: 0, total_ball: 0, total_amount: 0, note_count: 0 }
+    );
+
+    summary.total_kg = Math.round(summary.total_kg * 1000) / 1000;
+    callback(null, summary);
+  });
+};
+
 const attachFactoryReturnRoutes = (router) => {
   router.get('/factory-returns', (req, res) => {
     const status = String(req.query.status || 'pending').toLowerCase();
-    let statusClause = 'AND o.factory_return_taken_at IS NULL';
-    if (status === 'taken') {
-      statusClause = 'AND o.factory_return_taken_at IS NOT NULL';
-    } else if (status === 'all') {
-      statusClause = '';
-    }
-
-    db.all(
-      `SELECT o.*, u.username as created_by_name,
-              COALESCE((
-                SELECT SUM(d.weight) FROM outgoing_stock d
-                WHERE d.source_factory_return_id = o.id
-              ), 0) AS shipped_kg,
-              COALESCE((
-                SELECT SUM(d.quantity) FROM outgoing_stock d
-                WHERE d.source_factory_return_id = o.id
-              ), 0) AS shipped_qty
-       FROM outgoing_stock o
-       LEFT JOIN users u ON o.created_by = u.id
-       WHERE o.retur_amount > 0
-         AND o.tanda_terima_at IS NOT NULL
-         AND COALESCE(o.bypass_warehouse, 0) = 0
-         ${statusClause}
-       ORDER BY o.departure_date DESC, o.customer_name ASC, o.created_at DESC`,
-      [],
-      (err, rows) => {
-        if (err) {
-          console.error('Error fetching factory returns:', err);
-          return res.status(500).json({ error: 'Error mengambil stok retur pabrik' });
-        }
-
-        const data = (rows || [])
-          .map((row) => {
-            const weight = toNumber(row.weight);
-            const quantity = toNumber(row.quantity);
-            const receivedWeight = row.received_weight == null ? weight : toNumber(row.received_weight);
-            const receivedQuantity = row.received_quantity == null ? quantity : toNumber(row.received_quantity);
-            const returKg = Math.max(0, weight - receivedWeight);
-            const returBall = Math.max(0, quantity - receivedQuantity);
-            const shippedKg = toNumber(row.shipped_kg);
-            const shippedQty = toNumber(row.shipped_qty);
-            const availableKg = Math.max(0, Math.round((returKg - shippedKg) * 1000) / 1000);
-            const availableBall = Math.max(0, Math.round(returBall - shippedQty));
-            return {
-              ...normalizeOutgoingStockRow(row),
-              received_weight: receivedWeight,
-              received_quantity: receivedQuantity,
-              retur_kg: returKg,
-              retur_ball: returBall,
-              shipped_kg: shippedKg,
-              shipped_qty: shippedQty,
-              available_kg: availableKg,
-              available_ball: availableBall,
-              retur_amount: toNumber(row.retur_amount),
-              factory_return_taken_at: row.factory_return_taken_at || null,
-              tanda_terima_at: row.tanda_terima_at || null,
-              created_by_name: row.created_by_name || null,
-              buy_price: toNumber(row.buy_price),
-              sell_price: toNumber(row.sell_price),
-            };
-          })
-          .filter((row) => {
-            if (status === 'pending') return row.available_kg > 0.0005 || row.available_ball > 0;
-            return true;
-          });
-
-        res.json({ data });
+    listFactoryReturns(status, (err, data) => {
+      if (err) {
+        console.error('Error fetching factory returns:', err);
+        return res.status(500).json({ error: 'Error mengambil stok retur pabrik' });
       }
-    );
+      res.json({ data });
+    });
   });
 
   router.post('/factory-returns/direct-ship', (req, res) => {
@@ -372,4 +402,8 @@ const attachFactoryReturnRoutes = (router) => {
   });
 };
 
-module.exports = { attachFactoryReturnRoutes };
+module.exports = {
+  attachFactoryReturnRoutes,
+  listFactoryReturns,
+  getFactoryReturnPendingSummary,
+};

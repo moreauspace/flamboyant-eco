@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
+const { getFactoryReturnPendingSummary } = require('../utils/factoryReturnDirectShip');
 
 const router = express.Router();
 
@@ -221,6 +222,22 @@ router.get('/stock/total-return', (req, res) => {
       res.json({ total: Math.max(0, total) });
     }
   );
+});
+
+// Total stok retur di pabrik (belum diambil) — sama dengan Stok Retur Pabrik di akun sales
+router.get('/stock/total-factory-return', (req, res) => {
+  getFactoryReturnPendingSummary((err, summary) => {
+    if (err) {
+      console.error('[STOCK/TOTAL-FACTORY-RETURN] Error:', err);
+      return res.status(500).json({ error: 'Error mengambil total stok retur pabrik' });
+    }
+    res.json({
+      total: summary.total_kg,
+      total_ball: summary.total_ball,
+      total_amount: summary.total_amount,
+      note_count: summary.note_count,
+    });
+  });
 });
 
 // Get summary for return goods
