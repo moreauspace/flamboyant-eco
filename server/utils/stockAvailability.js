@@ -254,6 +254,7 @@ const loadIncomingAndOutgoing = (callback) => {
       db.all(
         `SELECT product_name, supplier_code, weight, quantity, departure_date
          FROM outgoing_stock
+         WHERE COALESCE(bypass_warehouse, 0) = 0
          ORDER BY departure_date ASC, id ASC`,
         [],
         (outErr, outgoingRows) => {
@@ -411,7 +412,7 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
 
   db.all(
     `SELECT id, code, goods_name, weight, jumlah_karung, price_per_kg, arrival_date, created_at,
-            is_return_goods, return_type
+            is_return_goods, return_type, supplier_name
      FROM incoming_stock
      WHERE COALESCE(return_type, '') != 'supplier'
        AND UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
@@ -423,7 +424,8 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
       db.all(
         `SELECT product_name, supplier_code, weight, quantity
          FROM outgoing_stock
-         WHERE UPPER(TRIM(product_name)) = UPPER(TRIM(?))`,
+         WHERE UPPER(TRIM(product_name)) = UPPER(TRIM(?))
+           AND COALESCE(bypass_warehouse, 0) = 0`,
         [product],
         (outErr, outgoingRows) => {
           if (outErr) return callback(outErr);

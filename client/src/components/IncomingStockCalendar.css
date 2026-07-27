@@ -243,6 +243,17 @@
   color: #333;
 }
 
+.supplier-name-return,
+.supplier-name-return:hover {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.supplier-name-return .return-label {
+  color: #dc2626;
+  font-weight: 700;
+}
+
 .barter-badge {
   display: inline-block;
   padding: 2px 6px;

@@ -20,6 +20,7 @@ const {
 } = require('../utils/moneyMutation');
 const { toNumber, normalizeRowNumbers, normalizeRows } = require('../utils/numberFormat');
 const { parseKlikBcaCsv } = require('../utils/klikBcaCsv');
+const accountingPost = require('../utils/accountingPost');
 
 const router = express.Router();
 
@@ -83,7 +84,8 @@ router.get('/plants', (req, res) => {
     if (err) {
       return res.status(500).json({ error: 'Error mengambil data pabrik' });
     }
-    res.json({ data: normalizeRows(rows) });
+    const gilinganRows = rows.filter((p) => String(p.code || '').toLowerCase() === 'gilingan' || Number(p.id) === 1);
+    res.json({ data: normalizeRows(gilinganRows) });
   });
 });
 
@@ -294,6 +296,18 @@ router.post('/cashflow', (req, res) => {
           account_id || null,
           (mErr) => {
             if (mErr) console.error('Error sync mutasi dari cashflow:', mErr.message);
+            accountingPost
+              .postCashflow({
+                cashflowId,
+                type,
+                amount,
+                date,
+                category: selectedCategory,
+                plantId: plant_id,
+                createdBy: req.user.id,
+                description,
+              })
+              .catch((jErr) => console.error('Jurnal cashflow gagal:', jErr.message));
             res.json({ message: 'Data berhasil ditambahkan & tercatat di mutasi', id: cashflowId });
           }
         );
@@ -344,6 +358,18 @@ router.put('/cashflow/:id', (req, res) => {
           account_id || null,
           (mErr) => {
             if (mErr) console.error('Error sync mutasi update cashflow:', mErr.message);
+            accountingPost
+              .postCashflow({
+                cashflowId: id,
+                type,
+                amount,
+                date,
+                category: selectedCategory,
+                plantId: plant_id,
+                createdBy: req.user.id,
+                description,
+              })
+              .catch((jErr) => console.error('Jurnal cashflow gagal:', jErr.message));
             res.json({ message: 'Data berhasil diupdate' });
           }
         );
@@ -364,6 +390,7 @@ router.delete('/cashflow/:id', (req, res) => {
       return res.status(404).json({ error: 'Data tidak ditemukan' });
     }
     deleteBySource('cashflow', `cashflow_${id}`, () => {
+      accountingPost.removeCashflow(id).catch(() => {});
       res.json({ message: 'Data berhasil dihapus' });
     });
   });
@@ -648,7 +675,11 @@ router.post('/employee-debts', (req, res) => {
               : `Error menyimpan utang: ${insErr.message}`,
           });
         }
-        res.json({ message: 'Utang berhasil dicatat', id: this.lastID });
+        const debtId = this.lastID;
+        accountingPost
+          .postEmployeeDebt({ debtId, amount: amt, date: debt_date, createdBy: req.user.id })
+          .catch((jErr) => console.error('Jurnal utang karyawan gagal:', jErr.message));
+        res.json({ message: 'Utang berhasil dicatat', id: debtId });
       }
     );
   });
@@ -720,6 +751,7 @@ router.delete('/employee-debts/:id', (req, res) => {
         }
         db.run('DELETE FROM employee_debts WHERE id = ?', [id], function (delErr) {
           if (delErr) return res.status(500).json({ error: 'Error menghapus utang' });
+          accountingPost.removeEmployeeDebt(id).catch(() => {});
           res.json({ message: 'Utang berhasil dihapus' });
         });
       }
@@ -743,6 +775,14 @@ router.post('/employee-debts/:id/payments', (req, res) => {
       const status = msg.includes('tidak ditemukan') ? 404 : 400;
       return res.status(status).json({ error: msg });
     }
+    accountingPost
+      .postEmployeeDebtPayment({
+        paymentId: result.payment_id,
+        amount: result.amount,
+        date: payDate,
+        createdBy: req.user.id,
+      })
+      .catch((jErr) => console.error('Jurnal pelunasan utang karyawan gagal:', jErr.message));
     res.json({ message: 'Pembayaran berhasil dicatat', ...result });
   });
 });
@@ -1204,6 +1244,16 @@ router.put('/salary/:id/mark-paid', (req, res) => {
               },
               (mErr) => {
                 if (mErr) console.error('Error post mutasi gaji:', mErr.message);
+                accountingPost
+                  .postPayrollPaid({
+                    payrollId: id,
+                    amount: record.total_amount,
+                    date: paymentDate,
+                    plantId: record.plant_id,
+                    createdBy: req.user.id,
+                    employeeName: record.employee_name,
+                  })
+                  .catch((jErr) => console.error('Jurnal gaji gagal:', jErr.message));
                 res.json({ message: 'Gaji dibayar & tercatat di mutasi kas/bank' });
               }
             );
@@ -1236,6 +1286,7 @@ router.delete('/salary/:id', (req, res) => {
     if (err) return res.status(500).json({ error: 'Error menghapus data gaji' });
     if (this.changes === 0) return res.status(404).json({ error: 'Data gaji tidak ditemukan' });
     deleteBySource('payroll', `payroll_${id}`, () => {
+      accountingPost.removePayroll(id).catch(() => {});
       res.json({ message: 'Data gaji berhasil dihapus' });
     });
   });
@@ -1528,7 +1579,28 @@ router.post('/mutations/transfer', (req, res) => {
     },
     (err) => {
       if (err) return res.status(400).json({ error: err.message || 'Error transfer' });
-      res.json({ message: 'Transfer berhasil dicatat di mutasi' });
+      db.all(
+        'SELECT id, type FROM money_accounts WHERE id IN (?, ?)',
+        [from_account_id, to_account_id],
+        (accErr, accRows) => {
+          if (!accErr && accRows) {
+            const fromAcc = accRows.find((a) => a.id === Number(from_account_id));
+            const toAcc = accRows.find((a) => a.id === Number(to_account_id));
+            accountingPost
+              .postTransfer({
+                transferKey: `transfer_${from_account_id}_${to_account_id}_${date}_${amount}`,
+                amount,
+                date,
+                fromType: fromAcc?.type,
+                toType: toAcc?.type,
+                createdBy: req.user.id,
+                description,
+              })
+              .catch((jErr) => console.error('Jurnal transfer gagal:', jErr.message));
+          }
+          res.json({ message: 'Transfer berhasil dicatat di mutasi' });
+        }
+      );
     }
   );
 });

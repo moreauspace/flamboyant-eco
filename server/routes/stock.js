@@ -65,6 +65,7 @@ router.get('/stock/summary', (req, res) => {
           product_name as goods_name,
           SUM(weight) as total_quantity
          FROM outgoing_stock
+         WHERE COALESCE(bypass_warehouse, 0) = 0
          GROUP BY product_name`,
         [],
         (outgoingErr, outgoingRows) => {
@@ -160,7 +161,7 @@ router.get('/stock/total', (req, res) => {
       
       // Get total outgoing stock
       db.get(
-        `SELECT SUM(weight) as total FROM outgoing_stock`,
+        `SELECT SUM(weight) as total FROM outgoing_stock WHERE COALESCE(bypass_warehouse, 0) = 0`,
         [],
         (outgoingErr, outgoingRow) => {
           if (outgoingErr) {

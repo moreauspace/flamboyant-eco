@@ -74,7 +74,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/jadwal-pengambilan') && !location.pathname.includes('/product-types') && !location.pathname.includes('/retur-pabrik') && !location.pathname.includes('/stok-retur-supplier') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/jadwal-pengambilan') && !location.pathname.includes('/product-types') && !location.pathname.includes('/retur-pabrik') && !location.pathname.includes('/stok-retur-supplier') && !location.pathname.includes('/stok-gelondong') ? 'active' : ''}
                 >
                   📥 Stok Masuk
                 </Link>
@@ -125,6 +125,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   className={isActive(`${basePath}/stok-retur-supplier`) ? 'active' : ''}
                 >
                   📦 Stok Retur Supplier
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/stok-gelondong`}
+                  className={isActive(`${basePath}/stok-gelondong`) ? 'active' : ''}
+                >
+                  ⚙️ Stok Gelondong
                 </Link>
               </li>
             </>
@@ -219,6 +227,30 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               </li>
               <li>
                 <Link
+                  to={`${basePath}/pembukaan`}
+                  className={isActive(`${basePath}/pembukaan`) ? 'active' : ''}
+                >
+                  📗 Pembukaan Buku
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/daftar-akun`}
+                  className={isActive(`${basePath}/daftar-akun`) ? 'active' : ''}
+                >
+                  🧮 Daftar Akun
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/jurnal`}
+                  className={isActive(`${basePath}/jurnal`) ? 'active' : ''}
+                >
+                  📒 Jurnal Umum
+                </Link>
+              </li>
+              <li>
+                <Link
                   to={`${basePath}/mutasi`}
                   className={isActive(`${basePath}/mutasi`) ? 'active' : ''}
                 >
@@ -286,7 +318,10 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     !location.pathname.includes('/akun-uang') &&
                     !location.pathname.includes('/mutasi') &&
                     !location.pathname.includes('/kas-tunai') &&
-                    !location.pathname.includes('/laporan')
+                    !location.pathname.includes('/laporan') &&
+                    !location.pathname.includes('/pembukaan') &&
+                    !location.pathname.includes('/daftar-akun') &&
+                    !location.pathname.includes('/jurnal')
                       ? 'active'
                       : ''
                   }

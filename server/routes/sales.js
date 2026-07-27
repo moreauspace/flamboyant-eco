@@ -23,6 +23,7 @@ const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildRekapPenjualan } = require('../utils/rekapPenjualan');
 const { buildRekapPenjualanPdfBuffer } = require('../utils/rekapPenjualanPdf');
 const { postTagihanCustomerPayment } = require('../utils/moneyMutation');
+const accountingPost = require('../utils/accountingPost');
 const {
   normalizeCode,
   fetchLotsWithRemainingForProduct,
@@ -283,6 +284,19 @@ router.post('/outgoing-stock', (req, res) => {
         return res.status(500).json({ error: 'Error menyimpan data' });
       }
 
+      const newOutgoingId = this.lastID;
+      accountingPost
+        .postSaleOutgoing({
+          outgoingId: newOutgoingId,
+          productName: product_name,
+          date: departure_date,
+          quantityKg: weightNum,
+          revenue: toNumber(revenue_after_fee),
+          createdBy: req.user.id,
+          customerName: customer_name,
+        })
+        .catch((jErr) => console.error('Jurnal penjualan gagal:', jErr.message));
+
       const finishResponse = () => {
         reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
           if (dpErr) {
@@ -290,7 +304,7 @@ router.post('/outgoing-stock', (req, res) => {
           }
           res.json({
             message: 'Data berhasil ditambahkan',
-            id: this.lastID
+            id: newOutgoingId
           });
         });
       };
@@ -408,6 +422,22 @@ router.put('/outgoing-stock/:id', (req, res) => {
               }
             });
 
+            // Re-sync jurnal & HPP penjualan
+            accountingPost
+              .removeSaleOutgoing(id)
+              .then(() =>
+                accountingPost.postSaleOutgoing({
+                  outgoingId: id,
+                  productName: product_name,
+                  date: departure_date,
+                  quantityKg: weightNum,
+                  revenue: toNumber(revenue_after_fee),
+                  createdBy: req.user.id,
+                  customerName: customer_name,
+                })
+              )
+              .catch((jErr) => console.error('Jurnal update penjualan gagal:', jErr.message));
+
             reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
               if (dpErr) {
                 console.error('Warning: Error reconciling customer DP:', dpErr);
@@ -427,7 +457,7 @@ router.delete('/outgoing-stock/:id', (req, res) => {
 
   // Get data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date, customer_name FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, customer_name, bypass_warehouse, source_factory_return_id FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, data) => {
       if (getErr) {
@@ -446,18 +476,38 @@ router.delete('/outgoing-stock/:id', (req, res) => {
           return res.status(404).json({ error: 'Data tidak ditemukan' });
         }
 
+        const afterDelete = () => {
+          accountingPost.removeSaleOutgoing(id).catch(() => {});
+
+          reconcileCustomerDpRecords(data.customer_name, (dpErr) => {
+            if (dpErr) {
+              console.error('Warning: Error reconciling customer DP:', dpErr);
+            }
+            res.json({ message: 'Data berhasil dihapus' });
+          });
+        };
+
+        // Kirim langsung: jangan restore stok gudang; buka kembali retur sumber jika perlu
+        if (Number(data.bypass_warehouse) === 1 || data.bypass_warehouse === true) {
+          const sourceId = data.source_factory_return_id;
+          if (sourceId) {
+            db.run(
+              `UPDATE outgoing_stock SET factory_return_taken_at = NULL WHERE id = ?`,
+              [sourceId],
+              () => afterDelete()
+            );
+          } else {
+            afterDelete();
+          }
+          return;
+        }
+
         // Restore stock
         restoreStockFromOutgoingStock(data.product_name, data.weight, data.departure_date, (restoreErr) => {
           if (restoreErr) {
             console.error('Warning: Error restoring stock:', restoreErr);
           }
-        });
-
-        reconcileCustomerDpRecords(data.customer_name, (dpErr) => {
-          if (dpErr) {
-            console.error('Warning: Error reconciling customer DP:', dpErr);
-          }
-          res.json({ message: 'Data berhasil dihapus' });
+          afterDelete();
         });
       });
     }
@@ -490,6 +540,7 @@ router.get('/stock/summary', (req, res) => {
           product_name as goods_name,
           SUM(weight) as total_quantity
          FROM outgoing_stock
+         WHERE COALESCE(bypass_warehouse, 0) = 0
          GROUP BY product_name`,
         [],
         (outgoingErr, outgoingRows) => {
@@ -583,7 +634,7 @@ router.get('/stock/total', (req, res) => {
       
       // Get total outgoing stock
       db.get(
-        `SELECT SUM(weight) as total FROM outgoing_stock`,
+        `SELECT SUM(weight) as total FROM outgoing_stock WHERE COALESCE(bypass_warehouse, 0) = 0`,
         [],
         (outgoingErr, outgoingRow) => {
           if (outgoingErr) {
@@ -641,7 +692,7 @@ router.get('/stock/total-new-goods', (req, res) => {
       
       // Get total outgoing stock (subtract from new goods)
       db.get(
-        `SELECT SUM(weight) as total FROM outgoing_stock`,
+        `SELECT SUM(weight) as total FROM outgoing_stock WHERE COALESCE(bypass_warehouse, 0) = 0`,
         [],
         (outgoingErr, outgoingRow) => {
           if (outgoingErr) {
@@ -718,6 +769,7 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
             total_revenue: 0,
             is_barter: Boolean(row.barter_id),
             barter_id: row.barter_id || null,
+            is_direct_return_ship: false,
           });
         }
         const group = customerMap.get(customer);
@@ -725,6 +777,9 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
         if (row.barter_id) {
           group.is_barter = true;
           group.barter_id = row.barter_id;
+        }
+        if (Number(row.bypass_warehouse) === 1 || row.bypass_warehouse === true || row.source_factory_return_id) {
+          group.is_direct_return_ship = true;
         }
         group.total_weight += toNumber(row.weight);
         group.total_quantity += toNumber(row.quantity);
@@ -861,6 +916,7 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
     `SELECT i.id,
             i.code,
             i.goods_name,
+            i.supplier_name,
             i.arrival_date,
             i.weight,
             i.jumlah_karung,
@@ -888,7 +944,8 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
       }
 
       db.all(
-        `SELECT product_name, supplier_code, weight, quantity FROM outgoing_stock`,
+        `SELECT product_name, supplier_code, weight, quantity FROM outgoing_stock
+         WHERE COALESCE(bypass_warehouse, 0) = 0`,
         [],
         (outErr, outgoingRows) => {
           if (outErr) {
@@ -902,6 +959,7 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
           const stockInfo = withRemaining.map((row) => ({
             incoming_stock_id: row.id,
             supplier_code: row.code || '',
+            supplier_name: row.supplier_name || '',
             goods_name: row.goods_name || '',
             arrival_date: row.arrival_date || '',
             weight: toNumber(row.remaining_weight),
@@ -998,6 +1056,7 @@ router.get('/stock-info/:productName', (req, res) => {
       .map((lot) => ({
         incoming_stock_id: lot.id,
         supplier_code: lot.code || '',
+        supplier_name: lot.supplier_name || '',
         goods_name: lot.goods_name || '',
         arrival_date: lot.arrival_date || '',
         weight: toNumber(lot.remaining_weight),
@@ -1731,122 +1790,8 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
   );
 });
 
-// =========================
-// Stok Retur Pabrik (dari Retur di Tanda Terima)
-// =========================
-
-router.get('/factory-returns', (req, res) => {
-  const status = String(req.query.status || 'pending').toLowerCase();
-  let statusClause = 'AND o.factory_return_taken_at IS NULL';
-  if (status === 'taken') {
-    statusClause = 'AND o.factory_return_taken_at IS NOT NULL';
-  } else if (status === 'all') {
-    statusClause = '';
-  }
-
-  db.all(
-    `SELECT o.*, u.username as created_by_name
-     FROM outgoing_stock o
-     LEFT JOIN users u ON o.created_by = u.id
-     WHERE o.retur_amount > 0
-       AND o.tanda_terima_at IS NOT NULL
-       ${statusClause}
-     ORDER BY o.departure_date DESC, o.customer_name ASC, o.created_at DESC`,
-    [],
-    (err, rows) => {
-      if (err) {
-        console.error('Error fetching factory returns:', err);
-        return res.status(500).json({ error: 'Error mengambil stok retur pabrik' });
-      }
-
-      const data = (rows || []).map((row) => {
-        const weight = toNumber(row.weight);
-        const quantity = toNumber(row.quantity);
-        const receivedWeight = row.received_weight == null ? weight : toNumber(row.received_weight);
-        const receivedQuantity = row.received_quantity == null ? quantity : toNumber(row.received_quantity);
-        return {
-          ...normalizeOutgoingStockRow(row),
-          received_weight: receivedWeight,
-          received_quantity: receivedQuantity,
-          retur_kg: Math.max(0, weight - receivedWeight),
-          retur_ball: Math.max(0, quantity - receivedQuantity),
-          retur_amount: toNumber(row.retur_amount),
-          factory_return_taken_at: row.factory_return_taken_at || null,
-          tanda_terima_at: row.tanda_terima_at || null,
-          created_by_name: row.created_by_name || null
-        };
-      });
-
-      res.json({ data });
-    }
-  );
-});
-
-router.put('/factory-returns/:id/taken', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ error: 'ID retur pabrik tidak valid' });
-  }
-
-  db.get(
-    `SELECT id, retur_amount, tanda_terima_at, factory_return_taken_at
-     FROM outgoing_stock WHERE id = ?`,
-    [id],
-    (err, row) => {
-      if (err) {
-        return res.status(500).json({ error: 'Error memeriksa data retur pabrik' });
-      }
-      if (!row || !(toNumber(row.retur_amount) > 0) || !row.tanda_terima_at) {
-        return res.status(404).json({ error: 'Data retur pabrik tidak ditemukan' });
-      }
-      if (row.factory_return_taken_at) {
-        return res.json({ message: 'Retur sudah ditandai diambil sebelumnya' });
-      }
-      db.run(
-        `UPDATE outgoing_stock SET factory_return_taken_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [id],
-        function(updateErr) {
-          if (updateErr) {
-            console.error('Error marking factory return taken:', updateErr);
-            return res.status(500).json({ error: 'Error menandai retur sudah diambil' });
-          }
-          res.json({ message: 'Retur pabrik ditandai sudah diambil' });
-        }
-      );
-    }
-  );
-});
-
-router.put('/factory-returns/:id/restore', (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    return res.status(400).json({ error: 'ID retur pabrik tidak valid' });
-  }
-
-  db.get(
-    `SELECT id, retur_amount, tanda_terima_at FROM outgoing_stock WHERE id = ?`,
-    [id],
-    (err, row) => {
-      if (err) {
-        return res.status(500).json({ error: 'Error memeriksa data retur pabrik' });
-      }
-      if (!row || !(toNumber(row.retur_amount) > 0) || !row.tanda_terima_at) {
-        return res.status(404).json({ error: 'Data retur pabrik tidak ditemukan' });
-      }
-      db.run(
-        `UPDATE outgoing_stock SET factory_return_taken_at = NULL WHERE id = ?`,
-        [id],
-        function(updateErr) {
-          if (updateErr) {
-            console.error('Error restoring factory return:', updateErr);
-            return res.status(500).json({ error: 'Error mengembalikan retur ke daftar' });
-          }
-          res.json({ message: 'Retur pabrik dikembalikan ke daftar stok retur' });
-        }
-      );
-    }
-  );
-});
+const { attachFactoryReturnRoutes } = require('../utils/factoryReturnDirectShip');
+attachFactoryReturnRoutes(router);
 
 router.put('/tagihan-customer/lunas', (req, res) => {
   const { customer_name, departure_date, account_name, amount, informasi_tambahan } = req.body;
@@ -1942,6 +1887,16 @@ router.put('/tagihan-customer/lunas', (req, res) => {
           },
           (mErr) => {
             if (mErr) console.error('Error mutasi tagihan customer:', mErr.message);
+            accountingPost
+              .postCustomerPayment({
+                paymentKey: `tc_${customer_name}_${departure_date}_${account_name}_${Date.now()}_${payAmount}`,
+                amount: payAmount,
+                date: departure_date,
+                cashType: 'bank',
+                createdBy: req.user.id,
+                customerName: customer_name,
+              })
+              .catch((jErr) => console.error('Jurnal pembayaran customer gagal:', jErr.message));
             res.json({
               message: potonganKualitas > 0
                 ? 'Tagihan lunas dengan potongan kualitas otomatis (tercatat di mutasi)'
@@ -2026,6 +1981,16 @@ router.put('/tagihan-customer/bayar-sebagian', (req, res) => {
           },
           (mErr) => {
             if (mErr) console.error('Error mutasi bayar sebagian customer:', mErr.message);
+            accountingPost
+              .postCustomerPayment({
+                paymentKey: `tc_${customer_name}_${departure_date}_${account_name}_${Date.now()}_${payAmount}`,
+                amount: payAmount,
+                date: departure_date,
+                cashType: 'bank',
+                createdBy: req.user.id,
+                customerName: customer_name,
+              })
+              .catch((jErr) => console.error('Jurnal pembayaran customer gagal:', jErr.message));
             res.json({
               message: updatedInfo.payment_status === 'paid'
                 ? 'Tagihan berhasil dilunasi (tercatat di mutasi)'

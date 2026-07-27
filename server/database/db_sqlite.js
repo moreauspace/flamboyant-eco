@@ -159,7 +159,7 @@ db.serialize(() => {
 
   db.run(`CREATE TABLE IF NOT EXISTS suppliers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    supplier_name TEXT UNIQUE NOT NULL,
+    supplier_name TEXT NOT NULL,
     supplier_code TEXT UNIQUE,
     phone TEXT,
     address TEXT,
@@ -200,6 +200,32 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT UNIQUE NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS gelondong_stock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    jasa_giling_name TEXT NOT NULL,
+    goods_name TEXT NOT NULL,
+    weight REAL NOT NULL DEFAULT 0,
+    jumlah_karung INTEGER NOT NULL DEFAULT 0,
+    arrival_date TEXT NOT NULL,
+    information TEXT,
+    supplier_gelas_name TEXT,
+    buy_price_per_kg REAL NOT NULL DEFAULT 0,
+    buy_total REAL NOT NULL DEFAULT 0,
+    ongkos_giling_per_kg REAL NOT NULL DEFAULT 0,
+    ongkos_giling_total REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'at_mill',
+    milled_at TEXT,
+    milled_date TEXT,
+    milled_goods_name TEXT,
+    milled_code TEXT,
+    milled_weight REAL,
+    incoming_stock_id INTEGER,
     created_by INTEGER,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -260,6 +286,8 @@ db.serialize(() => {
     'ALTER TABLE outgoing_stock ADD COLUMN tt_disc_persen REAL DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN tt_manual INTEGER DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN retur_keterangan TEXT',
+    'ALTER TABLE outgoing_stock ADD COLUMN bypass_warehouse INTEGER DEFAULT 0',
+    'ALTER TABLE outgoing_stock ADD COLUMN source_factory_return_id INTEGER',
   ].forEach((sql) => {
     db.run(sql, () => {});
   });

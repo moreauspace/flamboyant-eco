@@ -5,6 +5,7 @@ const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildOngkosLines, summarizeOngkosLines } = require('../utils/notaPembelianHtml');
 const { postTagihanSupplierPayment } = require('../utils/moneyMutation');
 const { supplierBillableAmount } = require('../utils/barterHelpers');
+const accountingPost = require('../utils/accountingPost');
 
 const router = express.Router();
 
@@ -414,6 +415,16 @@ router.put('/tagihan-supplier/lunas', (req, res) => {
           },
           (mErr) => {
             if (mErr) console.error('Error mutasi tagihan supplier:', mErr.message);
+            accountingPost
+              .postSupplierPayment({
+                paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount || summary.nominal_total}`,
+                amount: payAmount || summary.nominal_total,
+                date: arrival_date,
+                cashType: 'bank',
+                createdBy: req.user.id,
+                supplierName: supplier_name,
+              })
+              .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
             res.json({
               message: 'Tagihan supplier berhasil ditandai lunas (tercatat di mutasi)',
               payment_status: 'paid',
@@ -490,6 +501,16 @@ router.put('/tagihan-supplier/bayar-sebagian', (req, res) => {
           },
           (mErr) => {
             if (mErr) console.error('Error mutasi bayar sebagian supplier:', mErr.message);
+            accountingPost
+              .postSupplierPayment({
+                paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount}`,
+                amount: payAmount,
+                date: arrival_date,
+                cashType: 'bank',
+                createdBy: req.user.id,
+                supplierName: supplier_name,
+              })
+              .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
             res.json({
               message: updatedInfo.payment_status === 'paid'
                 ? 'Tagihan supplier berhasil dilunasi (tercatat di mutasi)'

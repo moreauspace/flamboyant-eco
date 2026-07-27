@@ -10,6 +10,9 @@ import AttendancePresensi from './AttendancePresensi';
 import MoneyAccounts from './MoneyAccounts';
 import MoneyMutations from './MoneyMutations';
 import FinancialReport from './FinancialReport';
+import ChartOfAccounts from './ChartOfAccounts';
+import GeneralJournal from './GeneralJournal';
+import OpeningBooks from './OpeningBooks';
 
 const AccountingDashboard: React.FC = () => {
   return (
@@ -43,6 +46,9 @@ const AccountingDashboard: React.FC = () => {
           }
         />
         <Route path="/laporan" element={<FinancialReport />} />
+        <Route path="/daftar-akun" element={<ChartOfAccounts />} />
+        <Route path="/jurnal" element={<GeneralJournal />} />
+        <Route path="/pembukaan" element={<OpeningBooks />} />
       </Routes>
     </Layout>
   );

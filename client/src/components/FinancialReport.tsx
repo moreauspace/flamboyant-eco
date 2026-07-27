@@ -4,7 +4,14 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell,
 } from 'recharts';
 import { formatCurrency, formatMonth, CHART_COLORS } from '../utils/accountingUtils';
+import LabaRugiReport from './LabaRugiReport';
+import NeracaReport from './NeracaReport';
+import NeracaSaldoReport from './NeracaSaldoReport';
+import BukuBesarReport from './BukuBesarReport';
 import './AccountingDashboard.css';
+import './AccountingFormal.css';
+
+type ReportTab = 'arus-kas' | 'laba-rugi' | 'neraca' | 'neraca-saldo' | 'buku-besar';
 
 interface Summary {
   total_in: number;
@@ -35,10 +42,20 @@ const FinancialReport: React.FC = () => {
   const [byAccount, setByAccount] = useState<AccountRow[]>([]);
   const [monthly, setMonthly] = useState<{ month: string; income: number; outcome: number; balance: number }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<ReportTab>('arus-kas');
 
   useEffect(() => {
-    fetchAll();
-  }, [startDate, endDate]);
+    if (tab === 'arus-kas') fetchAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startDate, endDate, tab]);
+
+  const TABS: { id: ReportTab; label: string }[] = [
+    { id: 'arus-kas', label: 'Arus Kas' },
+    { id: 'laba-rugi', label: 'Laba Rugi' },
+    { id: 'neraca', label: 'Neraca' },
+    { id: 'neraca-saldo', label: 'Neraca Saldo' },
+    { id: 'buku-besar', label: 'Buku Besar' },
+  ];
 
   const fetchAll = async () => {
     setLoading(true);
@@ -93,9 +110,28 @@ const FinancialReport: React.FC = () => {
   return (
     <div className="dashboard">
       <div className="dashboard-content">
+        <div className="af-tabs">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              className={`af-tab ${tab === t.id ? 'active' : ''}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'laba-rugi' && <LabaRugiReport />}
+        {tab === 'neraca' && <NeracaReport />}
+        {tab === 'neraca-saldo' && <NeracaSaldoReport />}
+        {tab === 'buku-besar' && <BukuBesarReport />}
+
+        {tab === 'arus-kas' && (
+        <>
         <div className="section-header">
           <div>
-            <h2>Laporan Keuangan</h2>
+            <h2>Laporan Arus Kas</h2>
             <p className="section-desc">
               Otomatis dari mutasi kas & bank (tagihan, gaji, cashflow) — tanpa rekap manual
             </p>
@@ -246,6 +282,8 @@ const FinancialReport: React.FC = () => {
               </div>
             </div>
           </>
+        )}
+        </>
         )}
       </div>
     </div>

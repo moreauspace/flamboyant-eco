@@ -51,6 +51,7 @@ interface CustomerGroup {
   total_revenue: number;
   is_barter?: boolean;
   barter_id?: number | null;
+  is_direct_return_ship?: boolean;
 }
 
 interface CustomerMaster {
@@ -1959,6 +1960,15 @@ const OutgoingStockCalendar: React.FC = () => {
                       Barter
                     </span>
                   )}
+                  {customer.is_direct_return_ship && (
+                    <span
+                      className="barter-badge"
+                      style={{ marginLeft: 8, background: '#ffedd5', color: '#c2410c' }}
+                      title="Dari retur pabrik — kirim langsung tanpa masuk gudang"
+                    >
+                      Dari Retur
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
@@ -2489,7 +2499,7 @@ const OutgoingStockCalendar: React.FC = () => {
                       <input
                         type="text"
                         className="multi-supplier-search"
-                        placeholder="Cari kode supplier..."
+                        placeholder="Cari kode / nama supplier..."
                         value={supplierSearchByRow[rowIndex] || ''}
                         onChange={(e) => setSupplierSearchByRow({ ...supplierSearchByRow, [rowIndex]: e.target.value })}
                       />
@@ -2500,6 +2510,7 @@ const OutgoingStockCalendar: React.FC = () => {
                           <tr>
                             <th className="col-check"></th>
                             <th>Kode Barang</th>
+                            <th>Supplier</th>
                             <th>Tgl Masuk</th>
                             <th className="col-num">Stok (kg)</th>
                             <th className="col-num">Stok Karung</th>
@@ -2510,10 +2521,15 @@ const OutgoingStockCalendar: React.FC = () => {
                         </thead>
                         <tbody>
                           {availableOptions
-                            .filter((stock: { supplier_code: string }) =>
-                              stock.supplier_code.toLowerCase().includes((supplierSearchByRow[rowIndex] || '').toLowerCase())
-                            )
-                            .map((stock: { supplier_code: string; arrival_date?: string; weight?: number; jumlah_karung?: number }, stockIndex: number) => {
+                            .filter((stock: { supplier_code: string; supplier_name?: string }) => {
+                              const q = (supplierSearchByRow[rowIndex] || '').toLowerCase().trim();
+                              if (!q) return true;
+                              return (
+                                String(stock.supplier_code || '').toLowerCase().includes(q) ||
+                                String(stock.supplier_name || '').toLowerCase().includes(q)
+                              );
+                            })
+                            .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number }, stockIndex: number) => {
                               const isSelected = (currentItem.selected_supplier_codes || []).includes(stock.supplier_code);
                               const alloc = currentItem.code_allocations?.[stock.supplier_code];
                               return (
@@ -2525,7 +2541,10 @@ const OutgoingStockCalendar: React.FC = () => {
                                       onChange={(e) => handleSupplierCodeToggle(rowIndex, stock.supplier_code, e.target.checked)}
                                     />
                                   </td>
-                                  <td className="col-code">{stock.supplier_code}</td>
+                                  <td className="col-code" title={stock.supplier_code}>{stock.supplier_code}</td>
+                                  <td className="col-supplier" title={stock.supplier_name || ''}>
+                                    {stock.supplier_name || '-'}
+                                  </td>
                                   <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>
                                   <td className="col-num">{formatWeightDisplay(stock.weight)}</td>
                                   <td className="col-num">

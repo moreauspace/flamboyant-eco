@@ -73,15 +73,26 @@ const authRoutes = require('./routes/auth');
 const purchasingRoutes = require('./routes/purchasing');
 const salesRoutes = require('./routes/sales');
 const accountingRoutes = require('./routes/accounting');
+const accountingFormalRoutes = require('./routes/accountingFormal');
 const managerRoutes = require('./routes/manager');
 const stockRoutes = require('./routes/stock');
 const db = require('./database/db');
 const { ensurePasswordPlainColumn } = require('./utils/passwordVisible');
 const { ensureProductTypesTable } = require('./utils/productTypes');
 const { ensureFactoryReturnTypesTable } = require('./utils/factoryReturnTypes');
+const { ensureGelondongStockTable } = require('./utils/gelondongStock');
+const { ensureAccountingTables } = require('./utils/accountingSchema');
+const { ensureSuppliersSchema } = require('./utils/supplierMaster');
 
 // Ensure manager-visible password column exists (MySQL + SQLite)
 ensurePasswordPlainColumn(db);
+ensureSuppliersSchema((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan skema suppliers:', err.message);
+  } else {
+    console.log('✅ Skema suppliers siap (nama boleh duplikat, kode unik)');
+  }
+});
 ensureProductTypesTable((err) => {
   if (err) {
     console.error('❌ Gagal menyiapkan tabel product_types:', err.message);
@@ -96,12 +107,25 @@ ensureFactoryReturnTypesTable((err) => {
     console.log('✅ Tabel factory_return_types siap');
   }
 });
+ensureGelondongStockTable((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan tabel gelondong_stock:', err.message);
+  } else {
+    console.log('✅ Tabel gelondong_stock siap');
+  }
+});
+ensureAccountingTables((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan tabel akuntansi:', err.message);
+  }
+});
 
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/purchasing', purchasingRoutes);
 app.use('/api/sales', salesRoutes);
 app.use('/api/accounting', accountingRoutes);
+app.use('/api/accounting', accountingFormalRoutes);
 app.use('/api/manager', managerRoutes);
 app.use('/api/purchasing', stockRoutes);
 

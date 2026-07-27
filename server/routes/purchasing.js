@@ -13,6 +13,7 @@ const { restoreIncomingWeightsFromOutgoing } = require('../utils/stockAvailabili
 const { runIncomingWeightRestoreMigration, clearMigration, MIGRATION_ID } = require('../utils/incomingWeightRestoreMigration');
 const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
+const accountingPost = require('../utils/accountingPost');
 const {
   ensureProductTypesTable,
   listProductTypes,
@@ -22,6 +23,7 @@ const {
   ensureFactoryReturnTypesTable,
   listFactoryReturnTypes
 } = require('../utils/factoryReturnTypes');
+const { checkSupplierCodeAvailable } = require('../utils/supplierMaster');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -575,32 +577,88 @@ router.post('/suppliers', (req, res) => {
     return res.status(400).json({ error: 'Nama supplier wajib diisi' });
   }
 
-  db.run(
-    `INSERT INTO suppliers (supplier_name, supplier_code, phone, address, account_owner, bank_name, account_number, information, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      String(supplier_name).trim(),
-      supplier_code ? String(supplier_code).trim() : null,
-      phone ? String(phone).trim() : null,
-      address ? String(address).trim() : null,
-      account_owner ? String(account_owner).trim() : null,
-      bank_name ? String(bank_name).trim() : null,
-      account_number ? String(account_number).trim() : null,
-      information ? String(information).trim() : null,
-      req.user.id
-    ],
-    function(err) {
-      if (err) {
-        if (isDuplicateError(err)) {
-          return res.status(400).json({ error: 'Nama supplier atau kode supplier sudah ada' });
-        }
-        console.error('Error adding supplier:', err);
-        return res.status(500).json({ error: 'Error menambah supplier' });
-      }
-      res.json({ message: 'Supplier berhasil ditambahkan', id: this.lastID });
+  const newCode = supplier_code ? String(supplier_code).trim() : null;
+
+  checkSupplierCodeAvailable(newCode, null, (checkErr, taken) => {
+    if (checkErr) {
+      console.error('Error checking supplier code:', checkErr);
+      return res.status(500).json({ error: 'Error menambah supplier' });
     }
-  );
+    if (taken) {
+      return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+    }
+
+    db.run(
+      `INSERT INTO suppliers (supplier_name, supplier_code, phone, address, account_owner, bank_name, account_number, information, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        String(supplier_name).trim(),
+        newCode,
+        phone ? String(phone).trim() : null,
+        address ? String(address).trim() : null,
+        account_owner ? String(account_owner).trim() : null,
+        bank_name ? String(bank_name).trim() : null,
+        account_number ? String(account_number).trim() : null,
+        information ? String(information).trim() : null,
+        req.user.id
+      ],
+      function(err) {
+        if (err) {
+          if (isDuplicateError(err)) {
+            return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+          }
+          console.error('Error adding supplier:', err);
+          return res.status(500).json({ error: 'Error menambah supplier' });
+        }
+        res.json({ message: 'Supplier berhasil ditambahkan', id: this.lastID });
+      }
+    );
+  });
 });
+
+const rewriteStockItemCode = (oldItemCode, oldSupplierCode, newSupplierCode, arrivalDate) => {
+  const code = String(oldItemCode || '').trim();
+  const oldBase = String(oldSupplierCode || '').trim();
+  const newBase = String(newSupplierCode || '').trim();
+  if (!newBase) return code;
+
+  const upperCode = code.toUpperCase();
+  const upperOld = oldBase.toUpperCase();
+
+  if (oldBase && (upperCode === upperOld || upperCode.startsWith(`${upperOld}-`))) {
+    const suffix = code.slice(oldBase.length); // '' or '-DD...'
+    if (suffix) return `${newBase}${suffix}`;
+    const day = String(arrivalDate || '').slice(8, 10);
+    return day ? `${newBase}-${day}` : newBase;
+  }
+
+  // Kode lama tanpa prefix yang cocok: bangun ulang dari tanggal masuk
+  const day = String(arrivalDate || '').slice(8, 10);
+  return day ? `${newBase}-${day}` : newBase;
+};
+
+const rewriteOutgoingSupplierCodes = (value, oldSupplierCode, newSupplierCode) => {
+  const oldBase = String(oldSupplierCode || '').trim();
+  const newBase = String(newSupplierCode || '').trim();
+  if (!oldBase || !newBase || oldBase.toUpperCase() === newBase.toUpperCase()) {
+    return String(value || '');
+  }
+
+  return String(value || '')
+    .split(',')
+    .map((part) => {
+      const trimmed = part.trim();
+      if (!trimmed) return '';
+      const upper = trimmed.toUpperCase();
+      const upperOld = oldBase.toUpperCase();
+      if (upper === upperOld || upper.startsWith(`${upperOld}-`)) {
+        return `${newBase}${trimmed.slice(oldBase.length)}`;
+      }
+      return trimmed;
+    })
+    .filter(Boolean)
+    .join(',');
+};
 
 // Update supplier
 router.put('/suppliers/:id', (req, res) => {
@@ -611,35 +669,168 @@ router.put('/suppliers/:id', (req, res) => {
     return res.status(400).json({ error: 'Nama supplier wajib diisi' });
   }
 
-  db.run(
-    `UPDATE suppliers
-     SET supplier_name = ?, supplier_code = ?, phone = ?, address = ?, account_owner = ?, bank_name = ?, account_number = ?, information = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    [
-      String(supplier_name).trim(),
-      supplier_code ? String(supplier_code).trim() : null,
-      phone ? String(phone).trim() : null,
-      address ? String(address).trim() : null,
-      account_owner ? String(account_owner).trim() : null,
-      bank_name ? String(bank_name).trim() : null,
-      account_number ? String(account_number).trim() : null,
-      information ? String(information).trim() : null,
-      id
-    ],
-    function(err) {
-      if (err) {
-        if (isDuplicateError(err)) {
-          return res.status(400).json({ error: 'Nama supplier atau kode supplier sudah ada' });
-        }
-        console.error('Error updating supplier:', err);
-        return res.status(500).json({ error: 'Error mengupdate supplier' });
-      }
-      if (this.changes === 0) {
-        return res.status(404).json({ error: 'Supplier tidak ditemukan' });
-      }
-      res.json({ message: 'Supplier berhasil diupdate' });
+  const newName = String(supplier_name).trim();
+  const newCode = supplier_code ? String(supplier_code).trim() : null;
+
+  checkSupplierCodeAvailable(newCode, id, (checkErr, taken) => {
+    if (checkErr) {
+      console.error('Error checking supplier code:', checkErr);
+      return res.status(500).json({ error: 'Error mengupdate supplier' });
     }
-  );
+    if (taken) {
+      return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+    }
+
+  db.get('SELECT * FROM suppliers WHERE id = ?', [id], (findErr, oldSupplier) => {
+    if (findErr) {
+      console.error('Error fetching supplier before update:', findErr);
+      return res.status(500).json({ error: 'Error mengupdate supplier' });
+    }
+    if (!oldSupplier) {
+      return res.status(404).json({ error: 'Supplier tidak ditemukan' });
+    }
+
+    const oldName = String(oldSupplier.supplier_name || '').trim();
+    const oldCode = String(oldSupplier.supplier_code || '').trim();
+
+    db.run(
+      `UPDATE suppliers
+       SET supplier_name = ?, supplier_code = ?, phone = ?, address = ?, account_owner = ?, bank_name = ?, account_number = ?, information = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        newName,
+        newCode,
+        phone ? String(phone).trim() : null,
+        address ? String(address).trim() : null,
+        account_owner ? String(account_owner).trim() : null,
+        bank_name ? String(bank_name).trim() : null,
+        account_number ? String(account_number).trim() : null,
+        information ? String(information).trim() : null,
+        id
+      ],
+      function(err) {
+        if (err) {
+          if (isDuplicateError(err)) {
+            return res.status(400).json({ error: 'Kode supplier sudah digunakan' });
+          }
+          console.error('Error updating supplier:', err);
+          return res.status(500).json({ error: 'Error mengupdate supplier' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Supplier tidak ditemukan' });
+        }
+
+        const nameChanged = oldName.toUpperCase() !== newName.toUpperCase();
+        const codeChanged = oldCode.toUpperCase() !== String(newCode || '').toUpperCase();
+
+        // Selalu sinkronkan kode stok masuk ke kode supplier terbaru,
+        // supaya edit kode sebelumnya yang belum ikut ke Catat Barang Keluar ikut diperbaiki.
+        if (!newCode && !nameChanged) {
+          return res.json({ message: 'Supplier berhasil diupdate' });
+        }
+
+        db.all(
+          `SELECT id, code, arrival_date, supplier_name
+           FROM incoming_stock
+           WHERE TRIM(supplier_name) = TRIM(?)
+              OR LOWER(TRIM(supplier_name)) = LOWER(TRIM(?))
+              OR TRIM(supplier_name) = TRIM(?)
+              OR LOWER(TRIM(supplier_name)) = LOWER(TRIM(?))`,
+          [oldName, oldName, newName, newName],
+          (inErr, incomingRowsRaw) => {
+            if (inErr) {
+              console.error('Error cascading supplier to incoming_stock:', inErr);
+              return res.json({
+                message: 'Supplier berhasil diupdate, tetapi gagal memperbarui kode di stok masuk',
+              });
+            }
+
+            const incomingRows = (incomingRowsRaw || []).filter((row) => {
+              if (!oldCode) return true;
+              const codeBase = extractSupplierCodeFromItemCode(row.code);
+              return codeBase.toUpperCase() === oldCode.toUpperCase();
+            });
+
+            const updateIncomingNext = (index) => {
+              if (index >= (incomingRows || []).length) {
+                if (!codeChanged || !oldCode || !newCode) {
+                  return res.json({
+                    message: 'Supplier berhasil diupdate. Kode di Catat Barang Keluar ikut diperbarui.',
+                  });
+                }
+
+                db.all(
+                  `SELECT id, supplier_code FROM outgoing_stock
+                   WHERE supplier_code IS NOT NULL AND TRIM(supplier_code) <> ''`,
+                  [],
+                  (outErr, outgoingRows) => {
+                    if (outErr) {
+                      console.error('Error cascading supplier to outgoing_stock:', outErr);
+                      return res.json({
+                        message: 'Supplier berhasil diupdate (kode stok masuk sudah diperbarui)',
+                      });
+                    }
+
+                    const updateOutgoingNext = (outIndex) => {
+                      if (outIndex >= (outgoingRows || []).length) {
+                        return res.json({
+                          message: 'Supplier berhasil diupdate. Kode di Catat Barang Keluar ikut diperbarui.',
+                        });
+                      }
+
+                      const row = outgoingRows[outIndex];
+                      const nextCodes = rewriteOutgoingSupplierCodes(row.supplier_code, oldCode, newCode);
+                      if (nextCodes === String(row.supplier_code || '')) {
+                        return updateOutgoingNext(outIndex + 1);
+                      }
+
+                      db.run(
+                        'UPDATE outgoing_stock SET supplier_code = ? WHERE id = ?',
+                        [nextCodes, row.id],
+                        (updOutErr) => {
+                          if (updOutErr) {
+                            console.error('Error updating outgoing supplier_code:', updOutErr);
+                          }
+                          updateOutgoingNext(outIndex + 1);
+                        }
+                      );
+                    };
+
+                    updateOutgoingNext(0);
+                  }
+                );
+                return;
+              }
+
+              const row = incomingRows[index];
+              const nextCode = newCode
+                ? rewriteStockItemCode(row.code, oldCode || extractSupplierCodeFromItemCode(row.code), newCode, row.arrival_date)
+                : String(row.code || '');
+              const nextName = nameChanged ? newName : String(row.supplier_name || oldName);
+
+              if (nextCode === String(row.code || '') && nextName === String(row.supplier_name || '')) {
+                return updateIncomingNext(index + 1);
+              }
+
+              db.run(
+                'UPDATE incoming_stock SET code = ?, supplier_name = ? WHERE id = ?',
+                [nextCode, nextName, row.id],
+                (updErr) => {
+                  if (updErr) {
+                    console.error('Error updating incoming stock code:', updErr);
+                  }
+                  updateIncomingNext(index + 1);
+                }
+              );
+            };
+
+            updateIncomingNext(0);
+          }
+        );
+      }
+    );
+  });
+  });
 });
 
 // Delete supplier
@@ -1259,6 +1450,7 @@ router.get('/dashboard/total-weight', (req, res) => {
       db.all(
         `SELECT product_name as goods_name, SUM(weight) as total_quantity
          FROM outgoing_stock
+         WHERE COALESCE(bypass_warehouse, 0) = 0
          GROUP BY product_name`,
         [],
         (outgoingErr, outgoingRows) => {
@@ -1344,22 +1536,41 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
             total_amount: 0,
             is_barter: Boolean(row.barter_id),
             barter_id: row.barter_id || null,
+            has_regular: false,
+            has_factory_return: false,
           });
         }
         const group = supplierMap.get(supplier);
-        group.items.push(normalizeIncomingStockRow({
+        const normalized = normalizeIncomingStockRow({
           ...row,
-        }));
+        });
+        group.items.push(normalized);
         if (row.barter_id) {
           group.is_barter = true;
           group.barter_id = row.barter_id;
         }
+        const isFactory =
+          Boolean(normalized.is_return_goods) || normalized.return_type === 'factory';
+        const isSupplierReturn = normalized.return_type === 'supplier';
+        if (isFactory) group.has_factory_return = true;
+        else if (!isSupplierReturn) group.has_regular = true;
         group.total_bal += toNumber(row.jumlah_karung);
         group.total_kg += toNumber(row.weight);
         group.total_amount += toNumber(row.total_price);
       });
       
-      const suppliers = Array.from(supplierMap.values());
+      const suppliers = Array.from(supplierMap.values()).map((group) => ({
+        supplier_name: group.supplier_name,
+        code: group.code,
+        items: group.items,
+        total_bal: group.total_bal,
+        total_kg: group.total_kg,
+        total_amount: group.total_amount,
+        is_barter: group.is_barter,
+        barter_id: group.barter_id,
+        // Retur pabrik jika ada barang retur & tidak ada barang masuk biasa
+        is_factory_return: group.has_factory_return && !group.has_regular,
+      }));
       res.json({ data: suppliers });
     }
   );
@@ -1420,6 +1631,7 @@ const recalculateStock = (callback) => {
             weight,
             departure_date as arrival_date
            FROM outgoing_stock
+           WHERE COALESCE(bypass_warehouse, 0) = 0
            ORDER BY departure_date`,
           [],
           (outgoingErr, outgoingStocks) => {
@@ -1807,13 +2019,29 @@ router.post('/incoming-stock', (req, res) => {
         }
       }, returnTypeSafe);
 
+      const newIncomingId = this.lastID;
+      // Jurnal otomatis hanya untuk pembelian barang baru (bukan retur)
+      if (!isReturnFlag && returnTypeSafe == null && total_price > 0) {
+        accountingPost
+          .postPurchaseIncoming({
+            incomingId: newIncomingId,
+            productName: goods_name,
+            date: arrival_date,
+            quantityKg: weightNum,
+            totalPrice: total_price,
+            createdBy: req.user.id,
+            supplierName: supplier_name,
+          })
+          .catch((jErr) => console.error('Jurnal pembelian gagal:', jErr.message));
+      }
+
       reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
         if (dpErr) {
           console.error('Warning: Error reconciling supplier DP:', dpErr);
         }
         res.json({
           message: 'Data berhasil ditambahkan',
-          id: this.lastID
+          id: newIncomingId
         });
       });
     }
@@ -2012,6 +2240,24 @@ router.put('/incoming-stock/:id', (req, res) => {
         },
         oldData.return_type || null);
 
+        // Re-sync jurnal & valuasi persediaan: batalkan lama lalu posting ulang
+        accountingPost
+          .removePurchaseIncoming(id)
+          .then(() => {
+            if (!isReturnFlag && returnTypeSafe == null && total_price > 0) {
+              return accountingPost.postPurchaseIncoming({
+                incomingId: id,
+                productName: goods_name,
+                date: arrival_date,
+                quantityKg: weightNum,
+                totalPrice: total_price,
+                createdBy: req.user.id,
+                supplierName: supplier_name,
+              });
+            }
+          })
+          .catch((jErr) => console.error('Jurnal update pembelian gagal:', jErr.message));
+
         reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
           if (dpErr) {
             console.error('Warning: Error reconciling supplier DP:', dpErr);
@@ -2065,6 +2311,8 @@ router.delete('/incoming-stock/:id', (req, res) => {
           console.error('Warning: Error removing stock:', syncErr);
         }
       }, data.return_type || null);
+
+      accountingPost.removePurchaseIncoming(id).catch(() => {});
 
       reconcileSupplierDpRecords(data.supplier_name, (dpErr) => {
         if (dpErr) {
@@ -2139,6 +2387,7 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
               console.error(`Error deleting incoming stock ID ${item.id}:`, deleteErr);
             } else {
               console.log(`Deleted incoming stock ID ${item.id} for ${item.goods_name}`);
+              accountingPost.removePurchaseIncoming(item.id).catch(() => {});
             }
 
             processed++;
@@ -2456,7 +2705,8 @@ router.get('/rekap-stok', (req, res) => {
       db.all(
         `SELECT product_name, weight, departure_date
          FROM outgoing_stock
-         WHERE departure_date < ?`,
+         WHERE departure_date < ?
+           AND COALESCE(bypass_warehouse, 0) = 0`,
         [nextMonth],
         (outErr, outgoingRows) => {
           if (outErr) {
@@ -2477,6 +2727,390 @@ router.get('/rekap-stok', (req, res) => {
       );
     }
   );
+});
+
+// ---------------------------------------------------------------------------
+// Stok Gelondong (di jasa giling → setelah digiling masuk gudang)
+// ---------------------------------------------------------------------------
+const { ensureGelondongStockTable } = require('../utils/gelondongStock');
+
+router.get('/gelondong-stock', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const status = String(req.query.status || 'at_mill').trim().toLowerCase();
+    let where = 'WHERE 1=1';
+    const params = [];
+    if (status === 'at_mill' || status === 'milled') {
+      where += ' AND g.status = ?';
+      params.push(status);
+    }
+
+    db.all(
+      `SELECT g.*, u.username AS created_by_name
+       FROM gelondong_stock g
+       LEFT JOIN users u ON u.id = g.created_by
+       ${where}
+       ORDER BY g.arrival_date DESC, g.id DESC`,
+      params,
+      (err, rows) => {
+        if (err) {
+          console.error('Error fetching gelondong stock:', err);
+          return res.status(500).json({ error: 'Error mengambil stok gelondong' });
+        }
+
+        db.all(
+          `SELECT goods_name, COALESCE(SUM(weight), 0) AS total_weight, COALESCE(SUM(jumlah_karung), 0) AS total_karung
+           FROM gelondong_stock
+           WHERE status = 'at_mill'
+           GROUP BY goods_name
+           ORDER BY goods_name ASC`,
+          [],
+          (sumErr, summaryRows) => {
+            if (sumErr) {
+              console.error('Error summarizing gelondong stock:', sumErr);
+              return res.status(500).json({ error: 'Error mengambil ringkasan stok gelondong' });
+            }
+            res.json({
+              data: rows || [],
+              summary: summaryRows || [],
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.post('/gelondong-stock', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const {
+      jasa_giling_name,
+      supplier_gelas_name,
+      goods_name,
+      weight,
+      jumlah_karung,
+      arrival_date,
+      information,
+      buy_price_per_kg,
+      ongkos_giling_per_kg,
+    } = req.body || {};
+
+    if (isBlank(jasa_giling_name) || isBlank(goods_name) || isBlank(arrival_date)) {
+      return res.status(400).json({ error: 'Jasa giling, nama barang, dan tanggal wajib diisi' });
+    }
+
+    const weightNum = Math.max(0, parseFloat(weight) || 0);
+    const karungNum = Math.max(0, parseInt(jumlah_karung, 10) || 0);
+    if (weightNum <= 0 && karungNum <= 0) {
+      return res.status(400).json({ error: 'Isi berat (kg) atau jumlah karung' });
+    }
+
+    const buyPrice = Math.max(0, parseFloat(buy_price_per_kg) || 0);
+    const ongkosPrice = Math.max(0, parseFloat(ongkos_giling_per_kg) || 0);
+    // Total beli = kg masuk × harga beli. Ongkos giling difinalisasi saat digiling (berdasarkan kg hasil).
+    const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+
+    db.run(
+      `INSERT INTO gelondong_stock
+         (jasa_giling_name, supplier_gelas_name, goods_name, weight, jumlah_karung, arrival_date, information,
+          buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'at_mill', ?)`,
+      [
+        String(jasa_giling_name).trim(),
+        supplier_gelas_name ? String(supplier_gelas_name).trim() : null,
+        String(goods_name).trim(),
+        weightNum,
+        karungNum,
+        String(arrival_date).slice(0, 10),
+        information ? String(information).trim() : null,
+        buyPrice,
+        buyTotal,
+        ongkosPrice,
+        req.user.id,
+      ],
+      function (err) {
+        if (err) {
+          console.error('Error saving gelondong stock:', err);
+          return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
+        }
+        res.json({ message: 'Stok gelondong berhasil dicatat', id: this.lastID });
+      }
+    );
+  });
+});
+
+router.put('/gelondong-stock/:id/milled', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const { id } = req.params;
+    const {
+      milled_goods_name,
+      milled_code,
+      milled_date,
+      milled_weight,
+      ongkos_giling_per_kg,
+      information,
+    } = req.body || {};
+
+    if (isBlank(milled_goods_name) || isBlank(milled_date)) {
+      return res.status(400).json({
+        error: 'Nama barang hasil giling dan tanggal digiling wajib diisi',
+      });
+    }
+
+    db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
+      if (findErr) {
+        console.error('Error fetching gelondong row:', findErr);
+        return res.status(500).json({ error: 'Error mengambil data gelondong' });
+      }
+      if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
+      if (String(row.status) === 'milled') {
+        return res.status(400).json({ error: 'Barang ini sudah ditandai digiling' });
+      }
+
+      const inWeight = Math.max(0, Number(row.weight) || 0);
+      const outWeight = Math.max(0, parseFloat(milled_weight != null ? milled_weight : row.weight) || 0);
+      if (outWeight <= 0) {
+        return res.status(400).json({ error: 'Berat hasil giling harus lebih dari 0' });
+      }
+      if (outWeight > inWeight + 0.0001) {
+        return res.status(400).json({
+          error: `Berat hasil (${outWeight} kg) tidak boleh lebih besar dari berat masuk (${inWeight} kg)`,
+        });
+      }
+
+      // HPP = (total beli gelondong + ongkos giling atas kg hasil) / kg hasil
+      // Susut = selisih kg saja, tidak ada harga susut terpisah.
+      const buyTotal =
+        Math.round(
+          (Number(row.buy_total) > 0
+            ? Number(row.buy_total)
+            : inWeight * (Number(row.buy_price_per_kg) || 0)) * 1000
+        ) / 1000;
+      const ongkosRate =
+        ongkos_giling_per_kg != null && ongkos_giling_per_kg !== ''
+          ? Math.max(0, parseFloat(ongkos_giling_per_kg) || 0)
+          : Math.max(0, Number(row.ongkos_giling_per_kg) || 0);
+      const ongkosTotal = Math.round(outWeight * ongkosRate * 1000) / 1000;
+      const hppTotal = Math.round((buyTotal + ongkosTotal) * 1000) / 1000;
+      const hppPerKg = Math.round((hppTotal / outWeight) * 100) / 100; // 2 desimal (Rp)
+
+      const millDate = String(milled_date).slice(0, 10);
+      const milledGoods = String(milled_goods_name).trim();
+      const milledCode = 'DW';
+      const supplierName = String(row.jasa_giling_name || '').trim();
+      const susutKg = Math.round((inWeight - outWeight) * 1000) / 1000;
+      const infoText =
+        information != null && String(information).trim()
+          ? String(information).trim()
+          : `Hasil giling dari ${row.goods_name}` +
+            ` (masuk ${inWeight} kg → hasil ${outWeight} kg` +
+            (susutKg > 0 ? `, susut ${susutKg} kg` : '') +
+            `; beli Rp ${buyTotal.toLocaleString('id-ID')} + ongkos Rp ${ongkosTotal.toLocaleString('id-ID')}` +
+            ` = HPP Rp ${hppPerKg.toLocaleString('id-ID')}/kg)` +
+            `${row.information ? ` — ${row.information}` : ''}`;
+
+      // Masuk stok gudang via incoming_stock (akan dihitung ulang seperti stok biasa)
+      db.run(
+        `INSERT INTO incoming_stock
+           (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
+            is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
+            dp_awal, sisa_dp, potongan_persen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?, ?, 0, 0, 0)`,
+        [
+          supplierName,
+          milledGoods,
+          outWeight,
+          hppPerKg,
+          hppTotal,
+          milledCode,
+          millDate,
+          infoText,
+          Math.max(0, parseInt(row.jumlah_karung, 10) || 0),
+          req.user.id,
+          hppPerKg,
+        ],
+        function (insErr) {
+          if (insErr) {
+            console.error('Error inserting milled gelondong to incoming_stock:', insErr);
+            return res.status(500).json({ error: 'Gagal memasukkan hasil giling ke stok gudang' });
+          }
+
+          const incomingId = this.lastID;
+          syncIncomingStockToStock(
+            incomingId,
+            milledGoods,
+            outWeight,
+            millDate,
+            false,
+            req.user.id,
+            (syncErr) => {
+              if (syncErr) {
+                console.error('Warning: sync milled gelondong stock failed:', syncErr);
+              }
+
+              const nowIso = new Date().toISOString().slice(0, 19).replace('T', ' ');
+              db.run(
+                `UPDATE gelondong_stock
+                 SET status = 'milled',
+                     milled_at = ?,
+                     milled_date = ?,
+                     milled_goods_name = ?,
+                     milled_code = ?,
+                     milled_weight = ?,
+                     ongkos_giling_per_kg = ?,
+                     ongkos_giling_total = ?,
+                     incoming_stock_id = ?,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`,
+                [
+                  nowIso,
+                  millDate,
+                  milledGoods,
+                  milledCode,
+                  outWeight,
+                  ongkosRate,
+                  ongkosTotal,
+                  incomingId,
+                  id,
+                ],
+                (updErr) => {
+                  if (updErr) {
+                    console.error('Error marking gelondong milled:', updErr);
+                    return res.status(500).json({ error: 'Gagal menandai gelondong sudah digiling' });
+                  }
+                  res.json({
+                    message: 'Gelondong berhasil digiling dan masuk stok gudang',
+                    incoming_stock_id: incomingId,
+                    costing: {
+                      buy_total: buyTotal,
+                      ongkos_giling_total: ongkosTotal,
+                      hpp_total: hppTotal,
+                      hpp_per_kg: hppPerKg,
+                      milled_weight: outWeight,
+                      susut_kg: susutKg,
+                    },
+                  });
+                }
+              );
+            },
+            null
+          );
+        }
+      );
+    });
+  });
+});
+
+router.put('/gelondong-stock/:id/restore', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const { id } = req.params;
+    db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
+      if (findErr) {
+        return res.status(500).json({ error: 'Error mengambil data gelondong' });
+      }
+      if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
+      if (String(row.status) !== 'milled') {
+        return res.status(400).json({ error: 'Hanya data sudah digiling yang bisa dikembalikan' });
+      }
+
+      const finishRestore = () => {
+        db.run(
+          `UPDATE gelondong_stock
+           SET status = 'at_mill',
+               milled_at = NULL,
+               milled_date = NULL,
+               milled_goods_name = NULL,
+               milled_code = NULL,
+               milled_weight = NULL,
+               incoming_stock_id = NULL,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          [id],
+          (updErr) => {
+            if (updErr) {
+              return res.status(500).json({ error: 'Gagal mengembalikan status gelondong' });
+            }
+            res.json({ message: 'Gelondong dikembalikan ke daftar di jasa giling' });
+          }
+        );
+      };
+
+      if (!row.incoming_stock_id) {
+        return finishRestore();
+      }
+
+      db.get('SELECT * FROM incoming_stock WHERE id = ?', [row.incoming_stock_id], (inErr, incoming) => {
+        if (inErr) {
+          return res.status(500).json({ error: 'Error memeriksa stok gudang terkait' });
+        }
+        if (!incoming) {
+          return finishRestore();
+        }
+
+        removeStockFromIncomingStock(
+          incoming.goods_name,
+          Number(incoming.weight) || 0,
+          incoming.arrival_date,
+          false,
+          (rmErr) => {
+            if (rmErr) {
+              console.error('Warning: remove milled stock failed:', rmErr);
+            }
+            db.run('DELETE FROM incoming_stock WHERE id = ?', [row.incoming_stock_id], (delErr) => {
+              if (delErr) {
+                return res.status(500).json({ error: 'Gagal menghapus stok gudang hasil giling' });
+              }
+              finishRestore();
+            });
+          },
+          null
+        );
+      });
+    });
+  });
+});
+
+router.delete('/gelondong-stock/:id', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const { id } = req.params;
+    db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
+      if (findErr) {
+        return res.status(500).json({ error: 'Error mengambil data gelondong' });
+      }
+      if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
+      if (String(row.status) === 'milled') {
+        return res.status(400).json({
+          error: 'Data sudah digiling tidak bisa dihapus langsung. Kembalikan dulu ke jasa giling.',
+        });
+      }
+
+      db.run('DELETE FROM gelondong_stock WHERE id = ?', [id], function (delErr) {
+        if (delErr) {
+          return res.status(500).json({ error: 'Gagal menghapus data gelondong' });
+        }
+        res.json({ message: 'Data gelondong berhasil dihapus' });
+      });
+    });
+  });
 });
 
 // One-time migration: restore incoming weights mutated by legacy potong-stok

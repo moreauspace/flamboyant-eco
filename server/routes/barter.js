@@ -7,6 +7,7 @@ const {
   addStockQuantity,
   subtractStockQuantity,
 } = require('../utils/barterHelpers');
+const accountingPost = require('../utils/accountingPost');
 
 const router = express.Router();
 
@@ -366,6 +367,31 @@ router.post('/barter', (req, res) => {
                     return res.status(500).json({ error: 'Error menyimpan baris barter' });
                   }
 
+                  // Jurnal otomatis barter (penjualan, HPP, persediaan diterima, selisih)
+                  db.all(
+                    'SELECT id, direction, product_name, weight, line_total FROM barter_items WHERE barter_id = ?',
+                    [barterId],
+                    (biErr, biRows) => {
+                      if (!biErr && biRows) {
+                        accountingPost
+                          .postBarter({
+                            barter: {
+                              id: barterId,
+                              barter_code,
+                              customer_name,
+                              barter_date,
+                              total_nilai_keluar: totalOut,
+                              total_nilai_masuk: totalIn,
+                            },
+                            outItems: biRows.filter((r) => r.direction === 'out'),
+                            inItems: biRows.filter((r) => r.direction === 'in'),
+                            createdBy: userId,
+                          })
+                          .catch((jErr) => console.error('Jurnal barter gagal:', jErr.message));
+                      }
+                    }
+                  );
+
                   res.status(201).json({
                     message: 'Barter berhasil dicatat',
                     data: {
@@ -461,6 +487,13 @@ router.delete('/barter/:id', (req, res) => {
               });
 
               runSeries(rollbackTasks, () => {
+                accountingPost
+                  .removeBarter(
+                    id,
+                    (items || []).filter((it) => it.direction === 'out'),
+                    (items || []).filter((it) => it.direction === 'in')
+                  )
+                  .catch(() => {});
                 db.run('DELETE FROM outgoing_stock WHERE barter_id = ?', [id], () => {
                   db.run('DELETE FROM incoming_stock WHERE barter_id = ?', [id], () => {
                     db.run('DELETE FROM barter_items WHERE barter_id = ?', [id], () => {

@@ -63,6 +63,7 @@ interface SupplierGroup {
   total_amount: number;
   is_barter?: boolean;
   barter_id?: number | null;
+  is_factory_return?: boolean;
 }
 
 interface FormItem {
@@ -1594,12 +1595,19 @@ const IncomingStockCalendar: React.FC = () => {
             {suppliers.map((supplier, index) => (
               <div key={index} className="supplier-item">
                 <div
-                  className="supplier-name"
+                  className={`supplier-name${supplier.is_factory_return ? ' supplier-name-return' : ''}`}
                   onClick={() => handleSupplierClick(supplier.supplier_name)}
                   style={{ cursor: 'pointer' }}
                   title="Klik untuk lihat detail barang"
                 >
-                  {supplier.supplier_name}
+                  {supplier.is_factory_return ? (
+                    <>
+                      {supplier.supplier_name}{' '}
+                      <span className="return-label">(RETUR)</span>
+                    </>
+                  ) : (
+                    supplier.supplier_name
+                  )}
                   {supplier.is_barter && (
                     <span className="barter-badge" style={{ marginLeft: 8 }}>
                       Barter

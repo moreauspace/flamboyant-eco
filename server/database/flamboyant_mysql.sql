@@ -30,6 +30,7 @@ DROP TABLE IF EXISTS payment_accounts;
 DROP TABLE IF EXISTS supplier_dp;
 DROP TABLE IF EXISTS suppliers;
 DROP TABLE IF EXISTS factory_return_types;
+DROP TABLE IF EXISTS gelondong_stock;
 DROP TABLE IF EXISTS product_types;
 DROP TABLE IF EXISTS outgoing_stock;
 DROP TABLE IF EXISTS incoming_stock;
@@ -146,6 +147,8 @@ CREATE TABLE outgoing_stock (
   retur_amount DECIMAL(18,3) NOT NULL DEFAULT 0,
   rekap_notes TEXT,
   factory_return_taken_at DATETIME NULL COMMENT 'diisi saat retur dari Tanda Terima sudah diproses/diambil',
+  bypass_warehouse TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = kirim langsung dari retur, tidak potong stok gudang',
+  source_factory_return_id INT NULL COMMENT 'outgoing_stock.id sumber retur untuk kirim langsung',
   created_by INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   barter_id INT NULL,
@@ -220,6 +223,36 @@ CREATE TABLE factory_return_types (
     ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+CREATE TABLE gelondong_stock (
+  id INT NOT NULL AUTO_INCREMENT,
+  jasa_giling_name VARCHAR(255) NOT NULL,
+  goods_name VARCHAR(255) NOT NULL,
+  weight DECIMAL(18,3) NOT NULL DEFAULT 0,
+  jumlah_karung INT NOT NULL DEFAULT 0,
+  arrival_date DATE NOT NULL,
+  information TEXT NULL,
+  supplier_gelas_name VARCHAR(255) NULL,
+  buy_price_per_kg DECIMAL(18,3) NOT NULL DEFAULT 0,
+  buy_total DECIMAL(18,3) NOT NULL DEFAULT 0,
+  ongkos_giling_per_kg DECIMAL(18,3) NOT NULL DEFAULT 0,
+  ongkos_giling_total DECIMAL(18,3) NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL DEFAULT 'at_mill',
+  milled_at DATETIME NULL,
+  milled_date DATE NULL,
+  milled_goods_name VARCHAR(255) NULL,
+  milled_code VARCHAR(100) NULL,
+  milled_weight DECIMAL(18,3) NULL,
+  incoming_stock_id INT NULL,
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_gelondong_status (status),
+  KEY idx_gelondong_arrival (arrival_date),
+  CONSTRAINT fk_gelondong_created_by
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
 CREATE TABLE customers (
   id INT NOT NULL AUTO_INCREMENT,
   customer_name VARCHAR(255) NOT NULL,
@@ -278,7 +311,6 @@ CREATE TABLE suppliers (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_suppliers_supplier_name (supplier_name),
   UNIQUE KEY uq_suppliers_supplier_code (supplier_code),
   CONSTRAINT fk_suppliers_created_by
     FOREIGN KEY (created_by) REFERENCES users(id)
@@ -544,6 +576,94 @@ CREATE TABLE month_closures (
   UNIQUE KEY uq_month_closures_month_year (month, year),
   CONSTRAINT fk_month_closures_closed_by
     FOREIGN KEY (closed_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+-- =========================
+-- Akuntansi formal (double-entry)
+-- =========================
+
+CREATE TABLE chart_of_accounts (
+  id INT NOT NULL AUTO_INCREMENT,
+  code VARCHAR(20) NOT NULL,
+  name VARCHAR(191) NOT NULL,
+  type VARCHAR(20) NOT NULL,
+  subtype VARCHAR(40) NULL,
+  normal_balance VARCHAR(10) NOT NULL DEFAULT 'debit',
+  parent_code VARCHAR(20) NULL,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  is_system TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_coa_code (code)
+) ENGINE=InnoDB;
+
+CREATE TABLE journal_entries (
+  id INT NOT NULL AUTO_INCREMENT,
+  entry_no VARCHAR(30) NOT NULL,
+  entry_date DATE NOT NULL,
+  description TEXT,
+  entry_type VARCHAR(20) NOT NULL DEFAULT 'manual',
+  status VARCHAR(20) NOT NULL DEFAULT 'posted',
+  source_type VARCHAR(40) NULL,
+  source_key VARCHAR(191) NULL,
+  reversed_entry_id INT NULL,
+  plant_id INT NULL,
+  created_by INT NULL,
+  posted_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_journal_entry_no (entry_no),
+  UNIQUE KEY uq_journal_source (source_type, source_key),
+  KEY idx_journal_date (entry_date),
+  KEY idx_journal_source_type (source_type)
+) ENGINE=InnoDB;
+
+CREATE TABLE journal_lines (
+  id INT NOT NULL AUTO_INCREMENT,
+  entry_id INT NOT NULL,
+  account_id INT NOT NULL,
+  account_code VARCHAR(20) NOT NULL,
+  debit DECIMAL(20,3) NOT NULL DEFAULT 0,
+  credit DECIMAL(20,3) NOT NULL DEFAULT 0,
+  plant_id INT NULL,
+  memo TEXT,
+  PRIMARY KEY (id),
+  KEY idx_jl_entry (entry_id),
+  KEY idx_jl_account (account_id),
+  CONSTRAINT fk_jl_entry FOREIGN KEY (entry_id) REFERENCES journal_entries(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE accounting_settings (
+  setting_key VARCHAR(60) NOT NULL,
+  setting_value TEXT,
+  PRIMARY KEY (setting_key)
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_valuation (
+  id INT NOT NULL AUTO_INCREMENT,
+  product_name VARCHAR(191) NOT NULL,
+  quantity DECIMAL(20,3) NOT NULL DEFAULT 0,
+  total_value DECIMAL(20,3) NOT NULL DEFAULT 0,
+  avg_cost DECIMAL(20,6) NOT NULL DEFAULT 0,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_inv_product (product_name)
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_cost_movements (
+  id INT NOT NULL AUTO_INCREMENT,
+  product_name VARCHAR(191) NOT NULL,
+  direction VARCHAR(10) NOT NULL,
+  quantity DECIMAL(20,3) NOT NULL DEFAULT 0,
+  unit_cost DECIMAL(20,6) NOT NULL DEFAULT 0,
+  value DECIMAL(20,3) NOT NULL DEFAULT 0,
+  source_type VARCHAR(40) NULL,
+  source_key VARCHAR(191) NULL,
+  movement_date DATE NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_icm_product (product_name),
+  KEY idx_icm_source (source_type, source_key)
 ) ENGINE=InnoDB;
 
 -- =========================
