@@ -903,14 +903,12 @@ router.get('/stock-info-debug', (req, res) => {
 // Get stock information by supplier code (remaining = masuk − keluar)
 router.get('/stock-info-by-code/:supplierCode', (req, res) => {
   const { supplierCode } = req.params;
-  const decodedCode = decodeURIComponent(supplierCode);
+  const decodedCode = decodeURIComponent(supplierCode).trim();
+  if (!decodedCode) {
+    return res.status(400).json({ error: 'Kode supplier wajib diisi' });
+  }
 
   console.log('Fetching stock info by supplier code:', decodedCode);
-
-  const codeMatch = decodedCode.match(/([A-Z0-9]+)$/i);
-  const searchCode = codeMatch ? codeMatch[1] : decodedCode.trim();
-
-  console.log('Searching for code:', searchCode);
 
   db.all(
     `SELECT i.id,
@@ -924,19 +922,10 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
             i.is_return_goods,
             i.return_type
      FROM incoming_stock i
-     WHERE (UPPER(TRIM(i.code)) = UPPER(TRIM(?))
-            OR UPPER(i.code) LIKE UPPER(?)
-            OR UPPER(?) LIKE CONCAT('%', UPPER(i.code), '%'))
+     WHERE UPPER(TRIM(i.code)) = UPPER(TRIM(?))
        AND COALESCE(i.return_type, '') != 'supplier'
-     ORDER BY
-       CASE
-         WHEN UPPER(TRIM(i.code)) = UPPER(TRIM(?)) THEN 1
-         WHEN UPPER(i.code) LIKE UPPER(?) THEN 2
-         ELSE 3
-       END,
-       i.arrival_date DESC,
-       i.created_at DESC`,
-    [searchCode, `%${searchCode}%`, searchCode, searchCode, `%${searchCode}%`],
+     ORDER BY i.arrival_date DESC, i.created_at DESC`,
+    [decodedCode],
     (err, incomingRows) => {
       if (err) {
         console.error('Error fetching stock info by code:', err);

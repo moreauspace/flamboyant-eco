@@ -4,8 +4,10 @@ const { toNumber } = require('./numberFormat');
 const normalizeName = (value) => String(value || '').trim().toUpperCase();
 const normalizeCode = (value) => String(value || '').trim().toUpperCase();
 
-/** Strip trailing -DD day suffix so AGUS-22 matches AGUS / AGUS-15. */
+/** Strip trailing -DD day suffix (supplier prefix only, e.g. NG from NG-27). */
 const baseCode = (value) => normalizeCode(value).replace(/-\d{1,2}$/, '');
+
+const hasDaySuffix = (value) => /-\d{1,2}$/.test(normalizeCode(value));
 
 const parseSupplierCodes = (value) =>
   String(value || '')
@@ -13,7 +15,8 @@ const parseSupplierCodes = (value) =>
     .map((part) => normalizeCode(part))
     .filter(Boolean);
 
-const productCodeKey = (productName, code) => `${normalizeName(productName)}|${baseCode(code)}`;
+/** Group / bucket per exact nota code (NG-27 ≠ NG-20). */
+const productCodeKey = (productName, code) => `${normalizeName(productName)}|${normalizeCode(code)}`;
 
 /** Sellable warehouse lots for Catat Barang Keluar: barang baru + retur pabrik.
  *  Exclude only retur ke supplier (bukan stok jual). */
@@ -22,17 +25,30 @@ const isRegularIncomingLot = (row) => {
   return returnType !== 'supplier';
 };
 
+/**
+ * Match outgoing supplier code to incoming lot code.
+ * - NG-27 ↔ NG-27 exact
+ * - NG ↔ NG-27 (prefix tanpa hari)
+ * - NG-27 ≠ NG-20 (beda nota / beda hari)
+ */
 const codesMatch = (a, b) => {
   const left = normalizeCode(a);
   const right = normalizeCode(b);
   if (!left || !right) return false;
   if (left === right) return true;
+
   const leftBase = baseCode(left);
   const rightBase = baseCode(right);
-  return leftBase === rightBase || left.startsWith(`${rightBase}-`) || right.startsWith(`${leftBase}-`);
+  const leftHasDay = hasDaySuffix(left);
+  const rightHasDay = hasDaySuffix(right);
+
+  if (!leftHasDay && rightHasDay && left === rightBase) return true;
+  if (leftHasDay && !rightHasDay && right === leftBase) return true;
+
+  return false;
 };
 
-/** Aggregate outgoing sales per product+baseCode (multi-code rows split equally). */
+/** Aggregate outgoing sales per product+exact code (multi-code rows split equally). */
 const buildSoldByProductCode = (outgoingRows) => {
   const soldMap = new Map();
 
