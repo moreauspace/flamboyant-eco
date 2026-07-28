@@ -1160,6 +1160,80 @@ router.post('/adjust-stock', (req, res) => {
   );
 });
 
+/**
+ * Koreksi human error: barang keluar tanpa kode supplier.
+ * Menambah stok masuk (lot khusus), lalu dialokasikan ke nota keluar
+ * sehingga net stok gudang tetap (tambah lalu potong saat simpan).
+ */
+router.post('/uncoded-stock', (req, res) => {
+  const { product_name, weight, jumlah_karung, buy_price, arrival_date } = req.body || {};
+  const goodsName = String(product_name || '').trim();
+  const weightNum = Math.round((parseFloat(weight) || 0) * 1000) / 1000;
+  const karungNum = Math.max(0, parseInt(jumlah_karung, 10) || 0);
+  const priceNum = Math.max(0, parseFloat(buy_price) || 0);
+  const dateStr = String(arrival_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+
+  if (!goodsName) {
+    return res.status(400).json({ error: 'Nama produk wajib diisi' });
+  }
+  if (weightNum <= 0) {
+    return res.status(400).json({ error: 'Berat (kg) harus lebih dari 0' });
+  }
+  if (karungNum <= 0) {
+    return res.status(400).json({ error: 'Jumlah karung harus lebih dari 0' });
+  }
+
+  const stamp = Date.now().toString(36).toUpperCase();
+  const supplierCode = `TK-${stamp}`;
+  const totalPrice = Math.round(weightNum * priceNum * 1000) / 1000;
+  const infoText = 'Koreksi human error: barang tanpa kode supplier (tambah & potong net-nol)';
+
+  db.run(
+    `INSERT INTO incoming_stock
+       (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
+        is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
+        dp_awal, sisa_dp, potongan_persen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?, ?, 0, 0, 0)`,
+    [
+      'TANPA KODE',
+      goodsName,
+      weightNum,
+      priceNum,
+      totalPrice,
+      supplierCode,
+      dateStr,
+      infoText,
+      karungNum,
+      req.user.id,
+      priceNum,
+    ],
+    function (insErr) {
+      if (insErr) {
+        console.error('Error creating uncoded stock lot:', insErr);
+        return res.status(500).json({ error: 'Gagal membuat lot koreksi tanpa kode' });
+      }
+
+      const incomingId = this.lastID;
+      res.json({
+        message: 'Lot tanpa kode dibuat (akan dipotong saat dialokasikan ke nota)',
+        data: {
+          incoming_stock_id: incomingId,
+          supplier_code: supplierCode,
+          supplier_name: 'TANPA KODE',
+          goods_name: goodsName,
+          arrival_date: dateStr,
+          weight: weightNum,
+          jumlah_karung: karungNum,
+          original_weight: weightNum,
+          original_jumlah_karung: karungNum,
+          buy_price: priceNum,
+          is_uncoded_correction: true,
+        },
+      });
+    }
+  );
+});
+
 // =========================
 // Master Customers
 // =========================

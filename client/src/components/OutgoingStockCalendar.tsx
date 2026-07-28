@@ -452,6 +452,10 @@ const OutgoingStockCalendar: React.FC = () => {
     jumlah_karung: string;
   } | null>(null);
   const [addStockSaving, setAddStockSaving] = useState(false);
+  const [uncodedDraftByRow, setUncodedDraftByRow] = useState<{
+    [key: number]: { weight: string; karung: string };
+  }>({});
+  const [uncodedSavingRow, setUncodedSavingRow] = useState<number | null>(null);
   const [suratJalanData, setSuratJalanData] = useState({
     nama_sopir: '',
     jenis_kendaraan: '',
@@ -668,6 +672,76 @@ const OutgoingStockCalendar: React.FC = () => {
     setCustomerItems([]);
   };
 
+  const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
+  const getLotKey = (stock: any) => {
+    const supplierCode = String(stock?.supplier_code || '').trim();
+    const incomingId = Number(stock?.incoming_stock_id);
+    if (supplierCode && Number.isFinite(incomingId) && incomingId > 0) {
+      return `${supplierCode}@@${incomingId}`;
+    }
+    return supplierCode;
+  };
+  const findStockByKey = (options: any[] = [], key: string) => {
+    const supplierCode = getSupplierCodeFromKey(key);
+    return options.find((opt: any) => {
+      const optKey = getLotKey(opt);
+      return optKey === key || (supplierCode && String(opt?.supplier_code || '') === supplierCode);
+    });
+  };
+
+  const resolveSelectedCodesToLotKeys = (codes: string[], options: any[] = []) => {
+    return codes.map((code) => {
+      const plain = getSupplierCodeFromKey(code);
+      const exactLot = options.find((opt: any) => getLotKey(opt) === code);
+      if (exactLot) return getLotKey(exactLot);
+
+      const matches = options.filter(
+        (opt: any) => String(opt?.supplier_code || '').trim() === plain
+      );
+      if (matches.length === 1) return getLotKey(matches[0]);
+      return plain;
+    });
+  };
+
+  const loadStockOptionsForEditItems = async (
+    items: Array<{ product_name?: string; selected_supplier_codes?: string[]; supplier_code?: string }>
+  ) => {
+    const nextOptions: { [key: number]: any[] } = {};
+    const resolvedSelections: string[][] = [];
+
+    await Promise.all(
+      items.map(async (item, index) => {
+        const productName = String(item.product_name || '').trim();
+        if (!productName) {
+          nextOptions[index] = [];
+          resolvedSelections[index] = item.selected_supplier_codes || [];
+          return;
+        }
+
+        try {
+          const response = await axios.get(`/api/sales/stock-info/${encodeURIComponent(productName)}`);
+          const stockInfo = response.data.data || [];
+          nextOptions[index] = stockInfo;
+          const currentCodes =
+            (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+              ? item.selected_supplier_codes
+              : String(item.supplier_code || '')
+                  .split(',')
+                  .map((code) => code.trim())
+                  .filter(Boolean);
+          resolvedSelections[index] = resolveSelectedCodesToLotKeys(currentCodes, stockInfo);
+        } catch (error) {
+          console.error('Error loading stock options for edit row:', error);
+          nextOptions[index] = [];
+          resolvedSelections[index] = item.selected_supplier_codes || [];
+        }
+      })
+    );
+
+    setStockOptions(nextOptions);
+    return resolvedSelections;
+  };
+
   const populateFormFromCustomerItems = async (
     customerName: string,
     date: string,
@@ -696,6 +770,42 @@ const OutgoingStockCalendar: React.FC = () => {
       console.error('Error fetching customer DP for edit form:', error);
     }
 
+    const mappedItems = items.map((item) => {
+      const codes = String(item.supplier_code || '')
+        .split(',')
+        .map((code) => code.trim())
+        .filter(Boolean);
+      return {
+        id: item.id,
+        product_name: item.product_name,
+        supplier_code: codes.join(','),
+        selected_supplier_codes: codes,
+        code_allocations: {},
+        arrival_date: '',
+        weight: String(item.weight),
+        speleng: String(item.speleng ?? 0),
+        quantity: String(item.quantity),
+        jumlah_karung: String(item.quantity),
+        buy_price: String(item.buy_price),
+        sell_price: String(item.sell_price),
+        revenue_before_fee: String(item.revenue_before_fee),
+        revenue_after_fee: String(item.revenue_after_fee),
+        payment_status: item.payment_status,
+        information: item.information || '',
+        stock_cut: true,
+      };
+    });
+
+    const resolvedSelections = await loadStockOptionsForEditItems(mappedItems);
+    const itemsWithResolvedCodes = mappedItems.map((item, index) => {
+      const codes = resolvedSelections[index] || item.selected_supplier_codes || [];
+      return {
+        ...item,
+        selected_supplier_codes: codes,
+        supplier_code: codes.map(getSupplierCodeFromKey).join(','),
+      };
+    });
+
     setFormData({
       customer_name: customerName,
       customer_address: firstItem.customer_address || '',
@@ -704,31 +814,7 @@ const OutgoingStockCalendar: React.FC = () => {
       dp_awal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
       sisa_dp: formatIntegerRupiahInput(String(Math.round(sisaDpNum))),
       ongkos_kirim: formatIntegerRupiahInput(String(Math.round(ongkosKirimNum))),
-      items: items.map((item) => {
-        const codes = String(item.supplier_code || '')
-          .split(',')
-          .map((code) => code.trim())
-          .filter(Boolean);
-        return {
-          id: item.id,
-          product_name: item.product_name,
-          supplier_code: codes.join(','),
-          selected_supplier_codes: codes,
-          code_allocations: {},
-          arrival_date: '',
-          weight: String(item.weight),
-          speleng: String(item.speleng ?? 0),
-          quantity: String(item.quantity),
-          jumlah_karung: String(item.quantity),
-          buy_price: String(item.buy_price),
-          sell_price: String(item.sell_price),
-          revenue_before_fee: String(item.revenue_before_fee),
-          revenue_after_fee: String(item.revenue_after_fee),
-          payment_status: item.payment_status,
-          information: item.information || '',
-          stock_cut: true,
-        };
-      }),
+      items: itemsWithResolvedCodes,
     });
     setSuratJalanData({
       nama_sopir: firstItem.nama_sopir || '',
@@ -811,23 +897,6 @@ const OutgoingStockCalendar: React.FC = () => {
     if (openSupplierDropdown === index) {
       setOpenSupplierDropdown(null);
     }
-  };
-
-  const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
-  const getLotKey = (stock: any) => {
-    const supplierCode = String(stock?.supplier_code || '').trim();
-    const incomingId = Number(stock?.incoming_stock_id);
-    if (supplierCode && Number.isFinite(incomingId) && incomingId > 0) {
-      return `${supplierCode}@@${incomingId}`;
-    }
-    return supplierCode;
-  };
-  const findStockByKey = (options: any[] = [], key: string) => {
-    const supplierCode = getSupplierCodeFromKey(key);
-    return options.find((opt: any) => {
-      const optKey = getLotKey(opt);
-      return optKey === key || (supplierCode && String(opt?.supplier_code || '') === supplierCode);
-    });
   };
 
   const recalculateRowFromAllocations = (item: typeof formData.items[0], options: any[] = []) => {
@@ -1446,10 +1515,113 @@ const OutgoingStockCalendar: React.FC = () => {
 
   const handleSupplierCodeToggle = (index: number, supplierCode: string, checked: boolean) => {
     const currentCodes = formData.items[index].selected_supplier_codes || [];
-    const updatedCodes = checked
-      ? [...currentCodes, supplierCode]
-      : currentCodes.filter((code: string) => code !== supplierCode);
+    const plain = getSupplierCodeFromKey(supplierCode);
+    const withoutSameLot = currentCodes.filter(
+      (code) => code !== supplierCode && getSupplierCodeFromKey(code) !== plain
+    );
+    const updatedCodes = checked ? [...withoutSameLot, supplierCode] : withoutSameLot;
     applySelectedSupplierCodes(index, updatedCodes);
+  };
+
+  const handleApplyUncodedStock = async (rowIndex: number) => {
+    const item = formData.items[rowIndex];
+    if (!item?.product_name) {
+      setToast({ message: 'Pilih produk terlebih dahulu', type: 'error' });
+      return;
+    }
+    if (editingItem !== null) {
+      setToast({ message: 'Koreksi tanpa kode tidak tersedia saat edit item tunggal', type: 'error' });
+      return;
+    }
+
+    const draft = uncodedDraftByRow[rowIndex] || { weight: '', karung: '' };
+    const takeWeight = parseFloat(String(draft.weight).replace(',', '.'));
+    const takeKarung = parseInt(draft.karung, 10);
+
+    if (isNaN(takeWeight) || takeWeight <= 0) {
+      setToast({ message: 'Isi berat (kg) koreksi tanpa kode', type: 'error' });
+      return;
+    }
+    if (isNaN(takeKarung) || takeKarung <= 0) {
+      setToast({ message: 'Isi jumlah karung koreksi tanpa kode', type: 'error' });
+      return;
+    }
+
+    try {
+      setUncodedSavingRow(rowIndex);
+      const response = await axios.post('/api/sales/uncoded-stock', {
+        product_name: item.product_name,
+        weight: takeWeight,
+        jumlah_karung: takeKarung,
+        buy_price: 0,
+        arrival_date: formData.departure_date || getJakartaToday(),
+      });
+
+      const lot = response.data?.data;
+      if (!lot?.supplier_code) {
+        throw new Error('Respons lot tanpa kode tidak valid');
+      }
+
+      const lotKey = getLotKey(lot);
+      const options = [...(stockOptions[rowIndex] || [])];
+      const existingIdx = options.findIndex((opt: any) => getLotKey(opt) === lotKey);
+      const lotOption = {
+        incoming_stock_id: lot.incoming_stock_id,
+        supplier_code: lot.supplier_code,
+        supplier_name: lot.supplier_name || 'TANPA KODE',
+        goods_name: lot.goods_name || item.product_name,
+        arrival_date: lot.arrival_date || formData.departure_date || getJakartaToday(),
+        weight: 0, // langsung "dipotong" di UI (tambah lalu kurangi)
+        jumlah_karung: 0,
+        original_weight: Number(lot.original_weight ?? takeWeight),
+        original_jumlah_karung: Number(lot.original_jumlah_karung ?? takeKarung),
+        buy_price: Number(lot.buy_price) || 0,
+        is_uncoded_correction: true,
+      };
+      if (existingIdx >= 0) options[existingIdx] = lotOption;
+      else options.unshift(lotOption);
+
+      const currentCodes = item.selected_supplier_codes || [];
+      const nextCodes = currentCodes.includes(lotKey) ? currentCodes : [...currentCodes, lotKey];
+      const nextAllocations = {
+        ...(item.code_allocations || {}),
+        [lotKey]: {
+          take_weight: formatWeightDisplay(takeWeight),
+          take_karung: String(takeKarung),
+          buy_price: '0',
+          cut_done: true,
+        },
+      };
+
+      const newItems = [...formData.items];
+      newItems[rowIndex] = recalculateRowFromAllocations(
+        {
+          ...item,
+          selected_supplier_codes: nextCodes,
+          supplier_code: nextCodes.map(getSupplierCodeFromKey).join(','),
+          code_allocations: nextAllocations,
+        },
+        options
+      );
+
+      setStockOptions((prev) => ({ ...prev, [rowIndex]: options }));
+      setFormData({ ...formData, items: newItems });
+      setUncodedDraftByRow({
+        ...uncodedDraftByRow,
+        [rowIndex]: { weight: '', karung: '' },
+      });
+      setToast({
+        message: `Koreksi tanpa kode diterapkan: +${formatWeightDisplay(takeWeight)} kg / ${takeKarung} karung lalu dipotong (net stok 0)`,
+        type: 'success',
+      });
+    } catch (error: any) {
+      setToast({
+        message: error.response?.data?.error || 'Gagal menerapkan koreksi tanpa kode',
+        type: 'error',
+      });
+    } finally {
+      setUncodedSavingRow(null);
+    }
   };
 
   const handlePotongStokCode = async (rowIndex: number, supplierCode: string) => {
@@ -2470,21 +2642,49 @@ const OutgoingStockCalendar: React.FC = () => {
                           />
                         </td>
                         <td>
-                          {stockOptions[index] && stockOptions[index].length > 0 ? (
+                          {item.product_name ? (
                             <div className="multi-supplier-select">
                               <button
                                 type="button"
                                 className="multi-supplier-trigger"
-                                onClick={() => {
+                                onClick={async () => {
                                   const isOpen = openSupplierDropdown === index;
-                                  setOpenSupplierDropdown(isOpen ? null : index);
-                                  if (!isOpen) {
-                                    setSupplierSearchByRow({ ...supplierSearchByRow, [index]: '' });
+                                  if (isOpen) {
+                                    setOpenSupplierDropdown(null);
+                                    return;
                                   }
+
+                                  // Pastikan opsi stok tersedia saat edit / ganti produk
+                                  if (!stockOptions[index] || stockOptions[index].length === 0) {
+                                    try {
+                                      const response = await axios.get(
+                                        `/api/sales/stock-info/${encodeURIComponent(item.product_name)}`
+                                      );
+                                      const stockInfo = response.data.data || [];
+                                      setStockOptions((prev) => ({ ...prev, [index]: stockInfo }));
+                                      if (stockInfo.length === 0) {
+                                        setToast({
+                                          message: `Tidak ada sisa stok untuk ${item.product_name}`,
+                                          type: 'error',
+                                        });
+                                      }
+                                    } catch (error: any) {
+                                      setToast({
+                                        message: error.response?.data?.error || 'Gagal memuat kode stok',
+                                        type: 'error',
+                                      });
+                                      return;
+                                    }
+                                  }
+
+                                  setOpenSupplierDropdown(index);
+                                  setSupplierSearchByRow({ ...supplierSearchByRow, [index]: '' });
                                 }}
                               >
                                 {(item.selected_supplier_codes || []).length > 0
-                                  ? `${(item.selected_supplier_codes || []).length} kode dipilih`
+                                  ? (item.selected_supplier_codes || [])
+                                      .map(getSupplierCodeFromKey)
+                                      .join(', ')
                                   : 'Pilih Kode Supplier'}
                               </button>
                             </div>
@@ -2492,24 +2692,8 @@ const OutgoingStockCalendar: React.FC = () => {
                             <input
                               type="text"
                               value={item.supplier_code}
-                              onChange={(e) => {
-                                const code = e.target.value;
-                                handleItemChange(index, 'supplier_code', code);
-                                // If supplier code is entered manually, fetch stock info after a short delay
-                                if (code && code.trim() !== '') {
-                                  setTimeout(() => {
-                                    fetchStockInfoByCode(code, index);
-                                  }, 500);
-                                }
-                              }}
-                              onBlur={(e) => {
-                                // Also fetch when user leaves the field
-                                const code = e.target.value;
-                                if (code && code.trim() !== '') {
-                                  fetchStockInfoByCode(code, index);
-                                }
-                              }}
-                              placeholder="Kode Supplier"
+                              disabled
+                              placeholder="Pilih produk dulu"
                             />
                           )}
                         </td>
@@ -2600,16 +2784,27 @@ const OutgoingStockCalendar: React.FC = () => {
               const usedByOtherRows = formData.items
                 .filter((it, j) => j !== rowIndex && it.product_name === currentItem.product_name)
                 .flatMap((it) => it.selected_supplier_codes || []);
+              const isCodeSelected = (selected: string[], stock: any) => {
+                const lotKey = getLotKey(stock);
+                const plain = String(stock?.supplier_code || '').trim();
+                return selected.includes(lotKey) || (plain ? selected.includes(plain) : false);
+              };
+              const isCodeUsedElsewhere = (stock: any) => {
+                const lotKey = getLotKey(stock);
+                const plain = String(stock?.supplier_code || '').trim();
+                return usedByOtherRows.some(
+                  (code) => code === lotKey || getSupplierCodeFromKey(code) === plain
+                );
+              };
               const availableOptions = (stockOptions[rowIndex] || []).filter(
                 (opt: { supplier_code: string; goods_name?: string }) => {
-                  const lotKey = getLotKey(opt);
                   const product = String(currentItem.product_name || '').trim().toUpperCase();
                   const optName = String(opt.goods_name || '').trim().toUpperCase();
                   // Abaikan stok yang nama barangnya beda (jika API mengirim goods_name)
                   if (product && optName && optName !== product) return false;
                   return (
-                    (currentItem.selected_supplier_codes || []).includes(lotKey) ||
-                    !usedByOtherRows.includes(lotKey)
+                    isCodeSelected(currentItem.selected_supplier_codes || [], opt) ||
+                    !isCodeUsedElsewhere(opt)
                   );
                 }
               );
@@ -2662,8 +2857,9 @@ const OutgoingStockCalendar: React.FC = () => {
                             })
                             .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number; incoming_stock_id?: number }, stockIndex: number) => {
                               const lotKey = getLotKey(stock);
-                              const isSelected = (currentItem.selected_supplier_codes || []).includes(lotKey);
-                              const alloc = currentItem.code_allocations?.[lotKey];
+                              const isSelected = isCodeSelected(currentItem.selected_supplier_codes || [], stock);
+                              const alloc = currentItem.code_allocations?.[lotKey]
+                                || currentItem.code_allocations?.[stock.supplier_code];
                               return (
                                 <tr key={stockIndex} className={isSelected ? 'is-selected' : ''}>
                                   <td className="col-check">
@@ -2744,6 +2940,71 @@ const OutgoingStockCalendar: React.FC = () => {
                             })}
                         </tbody>
                       </table>
+                    </div>
+                    <div className="uncoded-stock-panel">
+                      <div className="uncoded-stock-panel-title">
+                        Koreksi tanpa kode (human error)
+                      </div>
+                      <p className="uncoded-stock-panel-hint">
+                        Isi kg &amp; karung yang tidak punya kode. Sistem menambah stok lalu
+                        memotongnya kembali (net stok gudang tetap 0), agar berat tetap masuk nota.
+                      </p>
+                      <div className="uncoded-stock-row">
+                        <div className="uncoded-stock-label">
+                          <strong>TANPA KODE</strong>
+                          <span>Koreksi / Human Error</span>
+                        </div>
+                        <label className="uncoded-stock-field">
+                          <span>Ambil (kg)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className="supplier-cut-input"
+                            value={(uncodedDraftByRow[rowIndex] || { weight: '' }).weight}
+                            onChange={(e) =>
+                              setUncodedDraftByRow({
+                                ...uncodedDraftByRow,
+                                [rowIndex]: {
+                                  weight: e.target.value,
+                                  karung: (uncodedDraftByRow[rowIndex] || { karung: '' }).karung,
+                                },
+                              })
+                            }
+                            placeholder="0"
+                            disabled={uncodedSavingRow === rowIndex || editingItem !== null}
+                          />
+                        </label>
+                        <label className="uncoded-stock-field">
+                          <span>Ambil Karung</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            className="supplier-cut-input"
+                            value={(uncodedDraftByRow[rowIndex] || { karung: '' }).karung}
+                            onChange={(e) =>
+                              setUncodedDraftByRow({
+                                ...uncodedDraftByRow,
+                                [rowIndex]: {
+                                  weight: (uncodedDraftByRow[rowIndex] || { weight: '' }).weight,
+                                  karung: e.target.value,
+                                },
+                              })
+                            }
+                            placeholder="0"
+                            disabled={uncodedSavingRow === rowIndex || editingItem !== null}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="btn-uncoded-apply"
+                          disabled={uncodedSavingRow === rowIndex || editingItem !== null}
+                          onClick={() => handleApplyUncodedStock(rowIndex)}
+                        >
+                          {uncodedSavingRow === rowIndex ? 'Menyimpan…' : 'Terapkan (+/−)'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
