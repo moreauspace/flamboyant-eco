@@ -45,6 +45,7 @@ const ensureGelondongStockTable = (callback) => {
         milled_goods_name VARCHAR(255) NULL,
         milled_code VARCHAR(100) NULL,
         milled_weight DECIMAL(18,3) NULL,
+        departure_date DATE NULL,
         incoming_stock_id INT NULL,
         created_by INT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -74,6 +75,7 @@ const ensureGelondongStockTable = (callback) => {
         milled_goods_name TEXT,
         milled_code TEXT,
         milled_weight REAL,
+        departure_date TEXT,
         incoming_stock_id INTEGER,
         created_by INTEGER,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -94,6 +96,7 @@ const ensureGelondongStockTable = (callback) => {
           'ALTER TABLE gelondong_stock ADD COLUMN buy_total DECIMAL(18,3) NOT NULL DEFAULT 0',
           'ALTER TABLE gelondong_stock ADD COLUMN ongkos_giling_per_kg DECIMAL(18,3) NOT NULL DEFAULT 0',
           'ALTER TABLE gelondong_stock ADD COLUMN ongkos_giling_total DECIMAL(18,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN departure_date DATE NULL',
         ]
       : [
           'ALTER TABLE gelondong_stock ADD COLUMN supplier_gelas_name TEXT',
@@ -101,6 +104,7 @@ const ensureGelondongStockTable = (callback) => {
           'ALTER TABLE gelondong_stock ADD COLUMN buy_total REAL NOT NULL DEFAULT 0',
           'ALTER TABLE gelondong_stock ADD COLUMN ongkos_giling_per_kg REAL NOT NULL DEFAULT 0',
           'ALTER TABLE gelondong_stock ADD COLUMN ongkos_giling_total REAL NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN departure_date TEXT',
         ];
 
     let alterIndex = 0;

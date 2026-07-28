@@ -81,6 +81,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               </li>
               <li>
                 <Link
+                  to={`${basePath}/stok-gelondong`}
+                  className={isActive(`${basePath}/stok-gelondong`) ? 'active' : ''}
+                >
+                  ⚙️ Stok Gelondong
+                </Link>
+              </li>
+              <li>
+                <Link
                   to={`${basePath}/dp-supplier`}
                   className={isActive(`${basePath}/dp-supplier`) ? 'active' : ''}
                 >
@@ -125,14 +133,6 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   className={isActive(`${basePath}/stok-retur-supplier`) ? 'active' : ''}
                 >
                   📦 Stok Retur Supplier
-                </Link>
-              </li>
-              <li>
-                <Link
-                  to={`${basePath}/stok-gelondong`}
-                  className={isActive(`${basePath}/stok-gelondong`) ? 'active' : ''}
-                >
-                  ⚙️ Stok Gelondong
                 </Link>
               </li>
             </>

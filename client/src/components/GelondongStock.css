@@ -395,3 +395,30 @@
     flex: 1;
   }
 }
+
+.gelondong-mutasi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.gelondong-mutasi-actions .btn-primary,
+.gelondong-mutasi-actions .btn-secondary,
+.gelondong-mutasi-actions .btn-delete {
+  padding: 6px 10px;
+  font-size: 12px;
+  box-shadow: none;
+  transform: none;
+}
+
+.gelondong-mutasi-actions .btn-primary:hover,
+.gelondong-mutasi-actions .btn-secondary:hover {
+  transform: none;
+}
+
+.type-badge.milled {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+

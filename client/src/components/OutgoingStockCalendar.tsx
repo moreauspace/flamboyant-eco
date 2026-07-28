@@ -813,11 +813,6 @@ const OutgoingStockCalendar: React.FC = () => {
     }
   };
 
-  const roundUpToNearestHundred = (value: number) => {
-    if (value <= 0) return 0;
-    return Math.ceil(value / 100) * 100;
-  };
-
   const recalculateRowFromAllocations = (item: typeof formData.items[0], options: any[] = []) => {
     const codes = item.selected_supplier_codes || [];
     let totalWeight = 0;
@@ -849,7 +844,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     const sellPrice = parseFloat(item.sell_price) || 0;
     const avgBuyPrice = totalWeight > 0 && totalPrice > 0
-      ? roundUpToNearestHundred(totalPrice / totalWeight)
+      ? totalPrice / totalWeight
       : 0;
     const revenue = totalWeight * sellPrice;
 

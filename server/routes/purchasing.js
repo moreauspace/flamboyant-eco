@@ -2762,12 +2762,30 @@ router.get('/gelondong-stock', (req, res) => {
       return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
     }
 
-    const status = String(req.query.status || 'at_mill').trim().toLowerCase();
+    const status = String(req.query.status || 'all').trim().toLowerCase();
+    const startDate = String(req.query.startDate || '').trim().slice(0, 10);
+    const endDate = String(req.query.endDate || '').trim().slice(0, 10);
     let where = 'WHERE 1=1';
     const params = [];
+
     if (status === 'at_mill' || status === 'milled') {
       where += ' AND g.status = ?';
       params.push(status);
+    } else if (status === 'masuk') {
+      // Belum dikirim ke jasa giling
+      where += ` AND g.status = 'at_mill' AND TRIM(COALESCE(g.jasa_giling_name, '')) = ''`;
+    } else if (status === 'keluar') {
+      // Sudah ke jasa, belum digiling
+      where += ` AND g.status = 'at_mill' AND TRIM(COALESCE(g.jasa_giling_name, '')) <> ''`;
+    }
+
+    if (startDate) {
+      where += ' AND COALESCE(g.departure_date, g.arrival_date) >= ?';
+      params.push(startDate);
+    }
+    if (endDate) {
+      where += ' AND COALESCE(g.departure_date, g.arrival_date) <= ?';
+      params.push(endDate);
     }
 
     db.all(
@@ -2775,7 +2793,7 @@ router.get('/gelondong-stock', (req, res) => {
        FROM gelondong_stock g
        LEFT JOIN users u ON u.id = g.created_by
        ${where}
-       ORDER BY g.arrival_date DESC, g.id DESC`,
+       ORDER BY COALESCE(g.departure_date, g.arrival_date) DESC, g.id DESC`,
       params,
       (err, rows) => {
         if (err) {
@@ -2806,6 +2824,7 @@ router.get('/gelondong-stock', (req, res) => {
   });
 });
 
+/** Barang Masuk: dari supplier gelas (belum wajib isi jasa giling). */
 router.post('/gelondong-stock', (req, res) => {
   ensureGelondongStockTable((readyErr) => {
     if (readyErr) {
@@ -2824,20 +2843,20 @@ router.post('/gelondong-stock', (req, res) => {
       ongkos_giling_per_kg,
     } = req.body || {};
 
-    if (isBlank(jasa_giling_name) || isBlank(goods_name) || isBlank(arrival_date)) {
-      return res.status(400).json({ error: 'Jasa giling, nama barang, dan tanggal wajib diisi' });
+    if (isBlank(supplier_gelas_name) || isBlank(goods_name) || isBlank(arrival_date)) {
+      return res.status(400).json({ error: 'Supplier, jenis barang, dan tanggal masuk wajib diisi' });
     }
 
     const weightNum = Math.max(0, parseFloat(weight) || 0);
     const karungNum = Math.max(0, parseInt(jumlah_karung, 10) || 0);
     if (weightNum <= 0 && karungNum <= 0) {
-      return res.status(400).json({ error: 'Isi berat (kg) atau jumlah karung' });
+      return res.status(400).json({ error: 'Isi tonase (kg) atau jumlah karung' });
     }
 
     const buyPrice = Math.max(0, parseFloat(buy_price_per_kg) || 0);
     const ongkosPrice = Math.max(0, parseFloat(ongkos_giling_per_kg) || 0);
-    // Total beli = kg masuk × harga beli. Ongkos giling difinalisasi saat digiling (berdasarkan kg hasil).
     const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+    const jasaName = isBlank(jasa_giling_name) ? '' : String(jasa_giling_name).trim();
 
     db.run(
       `INSERT INTO gelondong_stock
@@ -2845,8 +2864,8 @@ router.post('/gelondong-stock', (req, res) => {
           buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'at_mill', ?)`,
       [
-        String(jasa_giling_name).trim(),
-        supplier_gelas_name ? String(supplier_gelas_name).trim() : null,
+        jasaName,
+        String(supplier_gelas_name).trim(),
         String(goods_name).trim(),
         weightNum,
         karungNum,
@@ -2862,9 +2881,105 @@ router.post('/gelondong-stock', (req, res) => {
           console.error('Error saving gelondong stock:', err);
           return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
         }
-        res.json({ message: 'Stok gelondong berhasil dicatat', id: this.lastID });
+        const newId = this.lastID;
+        db.get('SELECT * FROM gelondong_stock WHERE id = ?', [newId], (getErr, row) => {
+          if (getErr) {
+            return res.json({ message: 'Barang masuk berhasil dicatat', id: newId });
+          }
+          res.json({ message: 'Barang masuk berhasil dicatat', id: newId, data: row });
+        });
       }
     );
+  });
+});
+
+/** Barang Keluar: kirim ke jasa giling (isi jasa, tanggal keluar, ongkos). */
+router.put('/gelondong-stock/:id/keluar', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const { id } = req.params;
+    const {
+      jasa_giling_name,
+      goods_name,
+      weight,
+      jumlah_karung,
+      departure_date,
+      ongkos_giling_per_kg,
+      information,
+    } = req.body || {};
+
+    if (isBlank(jasa_giling_name) || isBlank(departure_date)) {
+      return res.status(400).json({ error: 'Jasa giling dan tanggal keluar wajib diisi' });
+    }
+
+    db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
+      if (findErr) {
+        console.error('Error fetching gelondong row:', findErr);
+        return res.status(500).json({ error: 'Error mengambil data gelondong' });
+      }
+      if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
+      if (String(row.status) === 'milled') {
+        return res.status(400).json({ error: 'Barang sudah digiling, tidak bisa diubah keluar' });
+      }
+
+      const weightNum =
+        weight != null && weight !== ''
+          ? Math.max(0, parseFloat(weight) || 0)
+          : Math.max(0, Number(row.weight) || 0);
+      const karungNum =
+        jumlah_karung != null && jumlah_karung !== ''
+          ? Math.max(0, parseInt(jumlah_karung, 10) || 0)
+          : Math.max(0, parseInt(row.jumlah_karung, 10) || 0);
+      if (weightNum <= 0 && karungNum <= 0) {
+        return res.status(400).json({ error: 'Isi tonase (kg) atau jumlah karung' });
+      }
+
+      const ongkosRate = Math.max(0, parseFloat(ongkos_giling_per_kg) || 0);
+      const goods = isBlank(goods_name) ? String(row.goods_name || '').trim() : String(goods_name).trim();
+      const depDate = String(departure_date).slice(0, 10);
+      const info =
+        information != null && String(information).trim()
+          ? String(information).trim()
+          : row.information || null;
+
+      db.run(
+        `UPDATE gelondong_stock
+         SET jasa_giling_name = ?,
+             goods_name = ?,
+             weight = ?,
+             jumlah_karung = ?,
+             departure_date = ?,
+             ongkos_giling_per_kg = ?,
+             information = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [
+          String(jasa_giling_name).trim(),
+          goods,
+          weightNum,
+          karungNum,
+          depDate,
+          ongkosRate,
+          info,
+          id,
+        ],
+        (updErr) => {
+          if (updErr) {
+            console.error('Error updating gelondong keluar:', updErr);
+            return res.status(500).json({ error: 'Gagal mencatat barang keluar' });
+          }
+          db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (getErr, updated) => {
+            if (getErr) {
+              return res.json({ message: 'Barang keluar berhasil dicatat', id: Number(id) });
+            }
+            res.json({ message: 'Barang keluar berhasil dicatat', id: Number(id), data: updated });
+          });
+        }
+      );
+    });
   });
 });
 
@@ -2898,6 +3013,11 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
       if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
       if (String(row.status) === 'milled') {
         return res.status(400).json({ error: 'Barang ini sudah ditandai digiling' });
+      }
+      if (!String(row.jasa_giling_name || '').trim()) {
+        return res.status(400).json({
+          error: 'Catat barang keluar ke jasa giling dulu sebelum menandai sudah digiling',
+        });
       }
 
       const inWeight = Math.max(0, Number(row.weight) || 0);
