@@ -813,6 +813,23 @@ const OutgoingStockCalendar: React.FC = () => {
     }
   };
 
+  const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
+  const getLotKey = (stock: any) => {
+    const supplierCode = String(stock?.supplier_code || '').trim();
+    const incomingId = Number(stock?.incoming_stock_id);
+    if (supplierCode && Number.isFinite(incomingId) && incomingId > 0) {
+      return `${supplierCode}@@${incomingId}`;
+    }
+    return supplierCode;
+  };
+  const findStockByKey = (options: any[] = [], key: string) => {
+    const supplierCode = getSupplierCodeFromKey(key);
+    return options.find((opt: any) => {
+      const optKey = getLotKey(opt);
+      return optKey === key || (supplierCode && String(opt?.supplier_code || '') === supplierCode);
+    });
+  };
+
   const recalculateRowFromAllocations = (item: typeof formData.items[0], options: any[] = []) => {
     const codes = item.selected_supplier_codes || [];
     let totalWeight = 0;
@@ -832,7 +849,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
       const weight = parseFloat(alloc.take_weight) || 0;
       const karung = parseInt(alloc.take_karung, 10) || 0;
-      const stock = options.find((opt: any) => opt.supplier_code === code);
+      const stock = findStockByKey(options, code);
       const buyPrice = parseFloat(alloc.buy_price) || parseFloat(stock?.buy_price) || 0;
 
       totalWeight += weight;
@@ -874,7 +891,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     selectedCodes.forEach((code) => {
       if (!newAllocations[code]) {
-        const stock = options.find((opt: any) => opt.supplier_code === code);
+        const stock = findStockByKey(options, code);
         newAllocations[code] = {
           take_weight: stock?.weight != null ? formatWeightDisplay(stock.weight) : '',
           take_karung: stock?.jumlah_karung > 0 ? String(stock.jumlah_karung) : '',
@@ -887,10 +904,10 @@ const OutgoingStockCalendar: React.FC = () => {
     newItems[index] = recalculateRowFromAllocations({
       ...currentItem,
       selected_supplier_codes: selectedCodes,
-      supplier_code: selectedCodes.join(','),
+      supplier_code: selectedCodes.map(getSupplierCodeFromKey).join(','),
       code_allocations: newAllocations,
       arrival_date: selectedCodes.length === 1
-        ? (options.find((opt: any) => opt.supplier_code === selectedCodes[0])?.arrival_date || '')
+        ? (findStockByKey(options, selectedCodes[0])?.arrival_date || '')
         : ''
     }, options);
 
@@ -1293,9 +1310,7 @@ const OutgoingStockCalendar: React.FC = () => {
   };
 
   const getStockRowLimits = (rowIndex: number, supplierCode: string) => {
-    const stock = (stockOptions[rowIndex] || []).find(
-      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
-    );
+    const stock = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
     const maxKarung = parseInt(stock?.jumlah_karung, 10) || 0;
     return {
       maxWeight: parseFloat(stock?.weight) || 0,
@@ -1310,9 +1325,7 @@ const OutgoingStockCalendar: React.FC = () => {
     const nextKarung = Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
     const newOptions = { ...stockOptions };
     const options = [...(newOptions[rowIndex] || [])];
-    const optionIndex = options.findIndex(
-      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
-    );
+    const optionIndex = options.findIndex((opt: any) => getLotKey(opt) === supplierCode);
 
     if (optionIndex === -1) return;
 
@@ -1325,9 +1338,7 @@ const OutgoingStockCalendar: React.FC = () => {
   };
 
   const openAddStockModal = (rowIndex: number, supplierCode: string) => {
-    const stock = (stockOptions[rowIndex] || []).find(
-      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
-    );
+    const stock = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
     if (!stock) {
       setToast({ message: 'Data stok tidak ditemukan', type: 'error' });
       return;
@@ -1371,7 +1382,6 @@ const OutgoingStockCalendar: React.FC = () => {
       });
 
       const saved = response.data?.data || {};
-      const productName = formData.items[addStockModal.rowIndex]?.product_name;
       const updatedWeight = Number(saved.weight ?? nextWeight);
       const updatedKarung = Number(saved.jumlah_karung ?? nextKarung);
 
@@ -1380,11 +1390,7 @@ const OutgoingStockCalendar: React.FC = () => {
         Object.keys(next).forEach((key) => {
           const idx = Number(key);
           next[idx] = (prev[idx] || []).map((opt: any) => {
-            const sameLot =
-              Number(opt.incoming_stock_id) === addStockModal.incomingStockId ||
-              (opt.supplier_code === addStockModal.supplierCode &&
-                String(formData.items[idx]?.product_name || '').trim().toUpperCase() ===
-                  String(productName || '').trim().toUpperCase());
+            const sameLot = Number(opt.incoming_stock_id) === addStockModal.incomingStockId;
             if (!sameLot) return opt;
             return {
               ...opt,
@@ -1486,9 +1492,10 @@ const OutgoingStockCalendar: React.FC = () => {
     }
 
     try {
+      const supplierCodeForApi = getSupplierCodeFromKey(supplierCode);
       await axios.post('/api/sales/potong-stok', {
         product_name: item.product_name,
-        supplier_codes: [supplierCode],
+        supplier_codes: [supplierCodeForApi],
         weight: cutWeight,
         quantity: cutKarung,
         departure_date: formData.departure_date || getJakartaToday()
@@ -1496,11 +1503,9 @@ const OutgoingStockCalendar: React.FC = () => {
 
       // Jangan andalkan refetch server untuk sisa: potong tidak mengubah incoming_stock.
       // Kurangi sisa di UI lokal sampai nota tersimpan (baru masuk outgoing_stock).
-      const stock = (stockOptions[rowIndex] || []).find(
-        (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
-      );
+      const stock = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
       const updatedStockInfo = (stockOptions[rowIndex] || []).map((opt: any) => {
-        if (opt.supplier_code !== supplierCode) return opt;
+        if (getLotKey(opt) !== supplierCode) return opt;
         return {
           ...opt,
           weight: Math.max(0, (Number(opt.weight) || 0) - cutWeight),
@@ -1529,7 +1534,7 @@ const OutgoingStockCalendar: React.FC = () => {
         newItems.forEach((row, idx) => {
           if (idx !== rowIndex && row.product_name === item.product_name) {
             next[idx] = (prev[idx] || []).map((opt: any) => {
-              if (opt.supplier_code !== supplierCode) return opt;
+              if (getLotKey(opt) !== supplierCode) return opt;
               return {
                 ...opt,
                 weight: Math.max(0, (Number(opt.weight) || 0) - cutWeight),
@@ -1570,9 +1575,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     const { maxWeight, maxKarung, hasKarungStock } = getStockRowLimits(rowIndex, supplierCode);
     const clampedValue = clampTakeValue(field, value, maxWeight, maxKarung);
-    const stock = (stockOptions[rowIndex] || []).find(
-      (opt: { supplier_code: string }) => opt.supplier_code === supplierCode
-    );
+    const stock = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
 
     if (clampedValue !== value && value !== '') {
       const label = field === 'take_weight'
@@ -1641,7 +1644,7 @@ const OutgoingStockCalendar: React.FC = () => {
           plat_nomor: suratJalanData.plat_nomor || '',
           product_name: firstItem.product_name,
           supplier_code: (firstItem.selected_supplier_codes && firstItem.selected_supplier_codes.length > 0)
-            ? firstItem.selected_supplier_codes.join(',')
+            ? firstItem.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
             : (firstItem.supplier_code || ''),
           weight: parseFloat(firstItem.weight) || 0,
           speleng: parseFloat(firstItem.speleng) || 0,
@@ -1705,7 +1708,7 @@ const OutgoingStockCalendar: React.FC = () => {
             plat_nomor: suratJalanData.plat_nomor || '',
             product_name: item.product_name,
             supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
-              ? item.selected_supplier_codes.join(',')
+              ? item.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
               : (item.supplier_code || ''),
             weight: parseFloat(item.weight) || 0,
             speleng: parseFloat(item.speleng) || 0,
@@ -1799,7 +1802,7 @@ const OutgoingStockCalendar: React.FC = () => {
         plat_nomor: suratJalanData.plat_nomor || '',
         product_name: item.product_name,
         supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
-          ? item.selected_supplier_codes.join(',')
+          ? item.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
           : (item.supplier_code || ''),
         weight: parseFloat(item.weight) || 0,
         speleng: parseFloat(item.speleng) || 0,
@@ -2599,13 +2602,14 @@ const OutgoingStockCalendar: React.FC = () => {
                 .flatMap((it) => it.selected_supplier_codes || []);
               const availableOptions = (stockOptions[rowIndex] || []).filter(
                 (opt: { supplier_code: string; goods_name?: string }) => {
+                  const lotKey = getLotKey(opt);
                   const product = String(currentItem.product_name || '').trim().toUpperCase();
                   const optName = String(opt.goods_name || '').trim().toUpperCase();
                   // Abaikan stok yang nama barangnya beda (jika API mengirim goods_name)
                   if (product && optName && optName !== product) return false;
                   return (
-                    (currentItem.selected_supplier_codes || []).includes(opt.supplier_code) ||
-                    !usedByOtherRows.includes(opt.supplier_code)
+                    (currentItem.selected_supplier_codes || []).includes(lotKey) ||
+                    !usedByOtherRows.includes(lotKey)
                   );
                 }
               );
@@ -2657,15 +2661,16 @@ const OutgoingStockCalendar: React.FC = () => {
                               );
                             })
                             .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number; incoming_stock_id?: number }, stockIndex: number) => {
-                              const isSelected = (currentItem.selected_supplier_codes || []).includes(stock.supplier_code);
-                              const alloc = currentItem.code_allocations?.[stock.supplier_code];
+                              const lotKey = getLotKey(stock);
+                              const isSelected = (currentItem.selected_supplier_codes || []).includes(lotKey);
+                              const alloc = currentItem.code_allocations?.[lotKey];
                               return (
                                 <tr key={stockIndex} className={isSelected ? 'is-selected' : ''}>
                                   <td className="col-check">
                                     <input
                                       type="checkbox"
                                       checked={isSelected}
-                                      onChange={(e) => handleSupplierCodeToggle(rowIndex, stock.supplier_code, e.target.checked)}
+                                      onChange={(e) => handleSupplierCodeToggle(rowIndex, lotKey, e.target.checked)}
                                     />
                                   </td>
                                   <td className="col-code" title={stock.supplier_code}>{stock.supplier_code}</td>
@@ -2680,7 +2685,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                       className="supplier-cut-input"
                                       min="0"
                                       value={stock.jumlah_karung ?? 0}
-                                      onChange={(e) => handleStockKarungChange(rowIndex, stock.supplier_code, e.target.value)}
+                                      onChange={(e) => handleStockKarungChange(rowIndex, lotKey, e.target.value)}
                                       title="Stok karung dapat disesuaikan manual"
                                     />
                                   </td>
@@ -2693,7 +2698,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                       step="0.01"
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_weight ?? '') : ''}
-                                      onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_weight', e.target.value)}
+                                      onChange={(e) => handleCodeAllocationChange(rowIndex, lotKey, 'take_weight', e.target.value)}
                                       placeholder="0"
                                       title={`Maks ${formatWeightDisplay(stock.weight)} kg`}
                                     />
@@ -2706,7 +2711,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                       max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_karung ?? '') : ''}
-                                      onChange={(e) => handleCodeAllocationChange(rowIndex, stock.supplier_code, 'take_karung', e.target.value)}
+                                      onChange={(e) => handleCodeAllocationChange(rowIndex, lotKey, 'take_karung', e.target.value)}
                                       placeholder="0"
                                       title={Number(stock.jumlah_karung) > 0
                                         ? `Maks ${stock.jumlah_karung} karung`
@@ -2719,7 +2724,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                         type="button"
                                         className={`btn-potong-stok btn-potong-stok-sm${alloc?.cut_done ? ' is-cut' : ''}`}
                                         disabled={!isSelected || alloc?.cut_done || editingItem !== null}
-                                        onClick={() => handlePotongStokCode(rowIndex, stock.supplier_code)}
+                                        onClick={() => handlePotongStokCode(rowIndex, lotKey)}
                                       >
                                         {alloc?.cut_done ? 'Sudah' : 'Potong'}
                                       </button>
@@ -2727,7 +2732,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                         type="button"
                                         className="btn-tambah-stok btn-tambah-stok-sm"
                                         disabled={!stock.incoming_stock_id}
-                                        onClick={() => openAddStockModal(rowIndex, stock.supplier_code)}
+                                        onClick={() => openAddStockModal(rowIndex, lotKey)}
                                         title="Darurat: sesuaikan stok tersedia"
                                       >
                                         Tambah Stok
