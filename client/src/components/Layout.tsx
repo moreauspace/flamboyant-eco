@@ -74,9 +74,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               <li>
                 <Link 
                   to={`${basePath}`} 
-                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/jadwal-pengambilan') && !location.pathname.includes('/product-types') && !location.pathname.includes('/retur-pabrik') && !location.pathname.includes('/stok-retur-supplier') && !location.pathname.includes('/stok-gelondong') ? 'active' : ''}
+                  className={isActive(`${basePath}`) && !location.pathname.includes('/dashboard') && !location.pathname.includes('/stock') && !location.pathname.includes('/suppliers') && !location.pathname.includes('/dp-supplier') && !location.pathname.includes('/jadwal-pengambilan') && !location.pathname.includes('/product-types') && !location.pathname.includes('/retur-pabrik') && !location.pathname.includes('/stok-retur-supplier') && !location.pathname.includes('/stok-gelondong') && !location.pathname.includes('/mix-stok') ? 'active' : ''}
                 >
                   📥 Stok Masuk
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/mix-stok`}
+                  className={isActive(`${basePath}/mix-stok`) ? 'active' : ''}
+                >
+                  🧪 Mix Stok
                 </Link>
               </li>
               <li>

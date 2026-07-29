@@ -1648,19 +1648,28 @@ const IncomingStockCalendar: React.FC = () => {
                   style={{ cursor: 'pointer' }}
                   title="Klik untuk lihat detail barang"
                 >
-                  {supplier.is_factory_return ? (
-                    <>
-                      {supplier.supplier_name}{' '}
-                      <span className="return-label">(RETUR)</span>
-                    </>
-                  ) : (
-                    supplier.supplier_name
-                  )}
-                  {supplier.is_barter && (
-                    <span className="barter-badge" style={{ marginLeft: 8 }}>
-                      Barter
-                    </span>
-                  )}
+                  {(() => {
+                    const master = findSupplierMaster(supplier.supplier_name, supplier.code);
+                    const address =
+                      String(master?.address || '').trim() ||
+                      getSupplierAddress(supplier.supplier_name, supplier.code);
+                    const displayName = address
+                      ? `${supplier.supplier_name} — ${address}`
+                      : supplier.supplier_name;
+                    return (
+                      <>
+                        {displayName}
+                        {supplier.is_factory_return && (
+                          <span className="return-label"> (RETUR)</span>
+                        )}
+                        {supplier.is_barter && (
+                          <span className="barter-badge" style={{ marginLeft: 8 }}>
+                            Barter
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button

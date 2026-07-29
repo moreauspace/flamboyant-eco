@@ -9,7 +9,7 @@ const { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatS
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
-const { restoreIncomingWeightsFromOutgoing } = require('../utils/stockAvailability');
+const { restoreIncomingWeightsFromOutgoing, fetchLotsWithRemainingForProduct } = require('../utils/stockAvailability');
 const { runIncomingWeightRestoreMigration, clearMigration, MIGRATION_ID } = require('../utils/incomingWeightRestoreMigration');
 const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
@@ -3253,6 +3253,263 @@ router.delete('/gelondong-stock/:id', (req, res) => {
       });
     });
   });
+});
+
+// ---------------------------------------------------------------------------
+// Mix Stok: keluarkan lot tertentu → campur → masuk stok utama LAM-jenis-tanggal
+// ---------------------------------------------------------------------------
+const buildMixCode = (goodsName, dateStr) => {
+  const goods = String(goodsName || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  const parts = String(dateStr || '').slice(0, 10).split('-');
+  const ddmmyyyy =
+    parts.length === 3 ? `${parts[2]}${parts[1]}${parts[0]}` : String(dateStr || '').replace(/-/g, '');
+  return `LAM-${goods}-${ddmmyyyy}`;
+};
+
+const ensureUniqueMixCode = (baseCode, callback) => {
+  const tryCode = (code, suffix) => {
+    const candidate = suffix <= 1 ? code : `${code}-${suffix}`;
+    db.get(
+      `SELECT id FROM incoming_stock WHERE UPPER(TRIM(code)) = UPPER(TRIM(?)) LIMIT 1`,
+      [candidate],
+      (err, row) => {
+        if (err) return callback(err);
+        if (!row) return callback(null, candidate);
+        tryCode(code, suffix + 1);
+      }
+    );
+  };
+  tryCode(baseCode, 1);
+};
+
+router.get('/mix-stock/lots', (req, res) => {
+  const productName = String(req.query.product || req.query.product_name || '').trim();
+  if (!productName) {
+    return res.status(400).json({ error: 'Nama produk wajib diisi' });
+  }
+
+  fetchLotsWithRemainingForProduct(productName, [], (err, forCut) => {
+    if (err) {
+      console.error('Error fetching mix stock lots:', err);
+      return res.status(500).json({ error: err.message || 'Gagal mengambil lot stok' });
+    }
+
+    const data = (forCut || []).map((lot) => ({
+      incoming_stock_id: lot.id,
+      supplier_code: lot.code || '',
+      supplier_name: lot.supplier_name || '',
+      goods_name: lot.goods_name || productName,
+      arrival_date: lot.arrival_date || '',
+      weight: toNumber(lot.remaining_weight ?? lot.weight),
+      jumlah_karung: toNumber(lot.remaining_karung ?? lot.jumlah_karung),
+      buy_price: toNumber(lot.price_per_kg),
+    }));
+
+    res.json({ data });
+  });
+});
+
+router.post('/mix-stock', (req, res) => {
+  const {
+    mix_date,
+    result_goods_name,
+    sources,
+    information,
+  } = req.body || {};
+
+  const mixDate = String(mix_date || '').slice(0, 10);
+  const resultGoods = String(result_goods_name || '').trim().toUpperCase();
+  const sourceList = Array.isArray(sources) ? sources : [];
+
+  if (!mixDate) {
+    return res.status(400).json({ error: 'Tanggal mix wajib diisi' });
+  }
+  if (!resultGoods) {
+    return res.status(400).json({ error: 'Jenis barang hasil mix wajib dipilih' });
+  }
+  if (sourceList.length === 0) {
+    return res.status(400).json({ error: 'Pilih minimal 1 lot sumber untuk di-mix' });
+  }
+
+  const normalizedSources = [];
+  for (const raw of sourceList) {
+    const productName = String(raw.product_name || raw.goods_name || '').trim();
+    const supplierCode = String(raw.supplier_code || '').trim();
+    const weightNum = Math.round((parseFloat(raw.weight) || 0) * 1000) / 1000;
+    const karungNum = Math.max(0, parseInt(raw.jumlah_karung, 10) || 0);
+    const buyPrice = Math.max(0, parseFloat(raw.buy_price) || 0);
+    if (!productName || !supplierCode) {
+      return res.status(400).json({ error: 'Setiap sumber wajib punya produk dan kode' });
+    }
+    if (weightNum <= 0) {
+      return res.status(400).json({ error: `Berat ambil untuk ${supplierCode} harus > 0` });
+    }
+    if (karungNum <= 0) {
+      return res.status(400).json({ error: `Karung ambil untuk ${supplierCode} harus > 0` });
+    }
+    normalizedSources.push({
+      product_name: productName,
+      supplier_code: supplierCode,
+      weight: weightNum,
+      jumlah_karung: karungNum,
+      buy_price: buyPrice,
+    });
+  }
+
+  // Validasi sisa stok per sumber
+  const validateNext = (index) => {
+    if (index >= normalizedSources.length) {
+      return createMix();
+    }
+    const src = normalizedSources[index];
+    fetchLotsWithRemainingForProduct(src.product_name, [src.supplier_code], (err, forCut) => {
+      if (err) {
+        return res.status(500).json({ error: err.message || 'Gagal validasi stok sumber' });
+      }
+      const availableWeight = (forCut || []).reduce((sum, lot) => sum + toNumber(lot.weight), 0);
+      const availableKarung = (forCut || []).reduce((sum, lot) => sum + toNumber(lot.jumlah_karung), 0);
+      if (src.weight > availableWeight + 0.0001) {
+        return res.status(400).json({
+          error: `Stok ${src.product_name} / ${src.supplier_code} tidak cukup (tersedia ${availableWeight} kg)`,
+        });
+      }
+      if (src.jumlah_karung > availableKarung) {
+        return res.status(400).json({
+          error: `Karung ${src.product_name} / ${src.supplier_code} tidak cukup (tersedia ${availableKarung})`,
+        });
+      }
+      if ((forCut || []).length > 0 && src.buy_price <= 0) {
+        src.buy_price = toNumber(forCut[0].price_per_kg);
+      }
+      validateNext(index + 1);
+    });
+  };
+
+  const createMix = () => {
+    const totalWeight = normalizedSources.reduce((sum, s) => sum + s.weight, 0);
+    const totalKarung = normalizedSources.reduce((sum, s) => sum + s.jumlah_karung, 0);
+    const totalValue = normalizedSources.reduce((sum, s) => sum + s.weight * s.buy_price, 0);
+    const avgBuy =
+      totalWeight > 0 ? Math.round((totalValue / totalWeight) * 100) / 100 : 0;
+    const baseCode = buildMixCode(resultGoods, mixDate);
+
+    ensureUniqueMixCode(baseCode, (codeErr, mixCode) => {
+      if (codeErr) {
+        console.error('Error ensuring mix code:', codeErr);
+        return res.status(500).json({ error: 'Gagal membuat kode mix' });
+      }
+
+      const infoText =
+        String(information || '').trim() ||
+        `Hasil mix dari: ${normalizedSources
+          .map((s) => `${s.product_name}/${s.supplier_code} ${s.weight}kg`)
+          .join('; ')}`;
+
+      const insertOutgoingNext = (index, outgoingIds) => {
+        if (index >= normalizedSources.length) {
+          return insertIncoming(outgoingIds);
+        }
+        const src = normalizedSources[index];
+        db.run(
+          `INSERT INTO outgoing_stock
+             (customer_name, customer_address, departure_date, account_name, product_name, supplier_code,
+              nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity,
+              buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+              information, created_by, dp_awal, sisa_dp, ongkos)
+           VALUES (?, '', ?, 'MIX STOK', ?, ?, '', '', '', ?, 0, ?, ?, 0, 0, 0, 'paid', ?, ?, 0, 0, 0)`,
+          [
+            'MIX STOK',
+            mixDate,
+            src.product_name,
+            src.supplier_code,
+            src.weight,
+            src.jumlah_karung,
+            src.buy_price,
+            `Mix → ${mixCode}`,
+            req.user.id,
+          ],
+          function (outErr) {
+            if (outErr) {
+              console.error('Error inserting mix outgoing:', outErr);
+              return res.status(500).json({ error: 'Gagal mencatat pengeluaran sumber mix' });
+            }
+            insertOutgoingNext(index + 1, [...outgoingIds, this.lastID]);
+          }
+        );
+      };
+
+      const insertIncoming = (outgoingIds) => {
+        const totalPrice = Math.round(totalWeight * avgBuy * 1000) / 1000;
+        db.run(
+          `INSERT INTO incoming_stock
+             (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
+              is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
+              dp_awal, sisa_dp, potongan_persen)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?, ?, 0, 0, 0)`,
+          [
+            'MIX STOK',
+            resultGoods,
+            totalWeight,
+            avgBuy,
+            totalPrice,
+            mixCode,
+            mixDate,
+            infoText,
+            totalKarung,
+            req.user.id,
+            avgBuy,
+          ],
+          function (inErr) {
+            if (inErr) {
+              console.error('Error inserting mix incoming:', inErr);
+              return res.status(500).json({ error: 'Gagal memasukkan hasil mix ke stok utama' });
+            }
+
+            const incomingId = this.lastID;
+            syncIncomingStockToStock(
+              incomingId,
+              resultGoods,
+              totalWeight,
+              mixDate,
+              false,
+              req.user.id,
+              (syncErr) => {
+                if (syncErr) {
+                  console.error('Warning: sync mix stock failed:', syncErr);
+                }
+                recalculateStock((recalcErr) => {
+                  if (recalcErr) {
+                    console.error('Warning: recalculate after mix failed:', recalcErr);
+                  }
+                  res.json({
+                    message: 'Mix stok berhasil',
+                    data: {
+                      incoming_stock_id: incomingId,
+                      outgoing_ids: outgoingIds,
+                      code: mixCode,
+                      goods_name: resultGoods,
+                      weight: totalWeight,
+                      jumlah_karung: totalKarung,
+                      buy_price_per_kg: avgBuy,
+                      mix_date: mixDate,
+                    },
+                  });
+                });
+              },
+              null
+            );
+          }
+        );
+      };
+
+      insertOutgoingNext(0, []);
+    });
+  };
+
+  validateNext(0);
 });
 
 // One-time migration: restore incoming weights mutated by legacy potong-stok

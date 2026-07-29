@@ -1,0 +1,113 @@
+.mix-flow-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.mix-flow-step {
+  background: #111827;
+  color: #fff;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mix-flow-step-mix {
+  background: #0f766e;
+  border-color: #14b8a6;
+  letter-spacing: 0.08em;
+}
+
+.mix-flow-arrow {
+  color: #6b7280;
+  font-weight: 700;
+}
+
+.mix-panel {
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  padding: 20px;
+  margin-bottom: 16px;
+}
+
+.mix-panel h3 {
+  margin: 0 0 14px;
+  font-size: 18px;
+  color: #111827;
+}
+
+.mix-panel-center {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mix-badge {
+  background: #0f766e;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 12px 28px;
+  border-radius: 10px;
+  border: 2px solid #99f6e4;
+}
+
+.mix-subtitle {
+  margin: 18px 0 10px;
+  font-size: 14px;
+  color: #374151;
+}
+
+.mix-lots-table {
+  margin-top: 8px;
+}
+
+.mix-totals {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 8px;
+  color: #115e59;
+  font-size: 14px;
+}
+
+.mix-code-preview {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #f8fafc !important;
+}
+
+.mix-alert {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.mix-alert-success {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+}
+
+.mix-alert-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.mix-panel input[type='number'] {
+  width: 100%;
+  max-width: 120px;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+}
