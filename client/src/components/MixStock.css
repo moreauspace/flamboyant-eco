@@ -85,6 +85,12 @@
   background: #f8fafc !important;
 }
 
+.mix-price-preview {
+  font-weight: 700;
+  color: #0f766e;
+  background: #f0fdfa !important;
+}
+
 .mix-alert {
   margin-bottom: 16px;
   padding: 12px 14px;

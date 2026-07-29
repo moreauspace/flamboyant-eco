@@ -52,9 +52,9 @@ const buildMixCodePreview = (goodsName: string, dateStr: string) => {
     .replace(/\s+/g, ' ');
   if (!goods || !dateStr) return 'LAM-…-…';
   const parts = String(dateStr).slice(0, 10).split('-');
-  const ddmmyyyy =
-    parts.length === 3 ? `${parts[2]}${parts[1]}${parts[0]}` : String(dateStr).replace(/-/g, '');
-  return `LAM-${goods}-${ddmmyyyy}`;
+  const day =
+    parts.length === 3 ? `${parts[2]}` : String(dateStr || '').replace(/-/g, '').slice(-2);
+  return `LAM-${goods}-${day}`;
 };
 
 const MixStock: React.FC = () => {
@@ -169,17 +169,24 @@ const MixStock: React.FC = () => {
   const totals = useMemo(() => {
     let weight = 0;
     let karung = 0;
-    let value = 0;
+    let totalPrice = 0;
     sources.forEach((s) => {
       const w = parseFloat(s.take_weight) || 0;
       const k = parseInt(s.take_karung, 10) || 0;
+      const buyPrice = Number(s.buy_price) || 0;
       weight += w;
       karung += k;
-      value += w * (s.buy_price || 0);
+      if (w > 0 && buyPrice > 0) {
+        totalPrice += w * buyPrice;
+      }
     });
-    const avg = weight > 0 ? Math.round((value / weight) * 100) / 100 : 0;
+    // Sama seperti H.Beli di Catat Barang Keluar: rata-rata tertimbang
+    const avg = weight > 0 && totalPrice > 0 ? totalPrice / weight : 0;
     return { weight, karung, avg };
   }, [sources]);
+
+  const avgPriceLabel =
+    totals.avg > 0 ? `Rp ${totals.avg.toLocaleString('id-ID')}` : '-';
 
   const mixCodePreview = buildMixCodePreview(resultGoods, mixDate);
 
@@ -415,8 +422,8 @@ const MixStock: React.FC = () => {
             {sources.length > 0 && (
               <div className="mix-totals">
                 Total ambil: <strong>{formatNumber(totals.weight)} kg</strong> ·{' '}
-                <strong>{totals.karung} karung</strong> · HPP rata-rata{' '}
-                <strong>Rp {totals.avg.toLocaleString('id-ID')}/kg</strong>
+                <strong>{totals.karung} karung</strong> · H.Beli (average){' '}
+                <strong>{avgPriceLabel}/kg</strong>
               </div>
             )}
           </div>
@@ -454,6 +461,18 @@ const MixStock: React.FC = () => {
                 <label>Kode hasil (otomatis)</label>
                 <input type="text" value={mixCodePreview} readOnly className="mix-code-preview" />
               </div>
+              <div className="form-group">
+                <label>Harga (average)</label>
+                <input
+                  type="text"
+                  value={totals.avg > 0 ? `${avgPriceLabel}/kg` : '-'}
+                  readOnly
+                  className="mix-price-preview"
+                  title="Rata-rata tertimbang seperti H.Beli di Catat Barang Keluar"
+                />
+              </div>
+            </div>
+            <div className="form-row">
               <div className="form-group">
                 <label>Keterangan</label>
                 <input

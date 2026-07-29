@@ -3264,9 +3264,9 @@ const buildMixCode = (goodsName, dateStr) => {
     .toUpperCase()
     .replace(/\s+/g, ' ');
   const parts = String(dateStr || '').slice(0, 10).split('-');
-  const ddmmyyyy =
-    parts.length === 3 ? `${parts[2]}${parts[1]}${parts[0]}` : String(dateStr || '').replace(/-/g, '');
-  return `LAM-${goods}-${ddmmyyyy}`;
+  const day =
+    parts.length === 3 ? `${parts[2]}` : String(dateStr || '').replace(/-/g, '').slice(-2);
+  return `LAM-${goods}-${day}`;
 };
 
 const ensureUniqueMixCode = (baseCode, callback) => {
@@ -3391,9 +3391,13 @@ router.post('/mix-stock', (req, res) => {
   const createMix = () => {
     const totalWeight = normalizedSources.reduce((sum, s) => sum + s.weight, 0);
     const totalKarung = normalizedSources.reduce((sum, s) => sum + s.jumlah_karung, 0);
-    const totalValue = normalizedSources.reduce((sum, s) => sum + s.weight * s.buy_price, 0);
+    const totalValue = normalizedSources.reduce((sum, s) => {
+      if (s.weight > 0 && s.buy_price > 0) return sum + s.weight * s.buy_price;
+      return sum;
+    }, 0);
+    // Rata-rata tertimbang sama seperti H.Beli di Catat Barang Keluar
     const avgBuy =
-      totalWeight > 0 ? Math.round((totalValue / totalWeight) * 100) / 100 : 0;
+      totalWeight > 0 && totalValue > 0 ? totalValue / totalWeight : 0;
     const baseCode = buildMixCode(resultGoods, mixDate);
 
     ensureUniqueMixCode(baseCode, (codeErr, mixCode) => {
