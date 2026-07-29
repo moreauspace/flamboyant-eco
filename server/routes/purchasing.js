@@ -2772,11 +2772,7 @@ router.get('/gelondong-stock', (req, res) => {
       where += ' AND g.status = ?';
       params.push(status);
     } else if (status === 'masuk') {
-      // Belum dikirim ke jasa giling
-      where += ` AND g.status = 'at_mill' AND TRIM(COALESCE(g.jasa_giling_name, '')) = ''`;
-    } else if (status === 'keluar') {
-      // Sudah ke jasa, belum digiling
-      where += ` AND g.status = 'at_mill' AND TRIM(COALESCE(g.jasa_giling_name, '')) <> ''`;
+      where += ` AND g.status = 'at_mill'`;
     }
 
     if (startDate) {
@@ -2831,65 +2827,61 @@ router.post('/gelondong-stock', (req, res) => {
       return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
     }
 
-    const {
-      jasa_giling_name,
-      supplier_gelas_name,
-      goods_name,
-      weight,
-      jumlah_karung,
-      arrival_date,
-      information,
-      buy_price_per_kg,
-      ongkos_giling_per_kg,
-    } = req.body || {};
+    const { supplier_gelas_name, arrival_date, items } = req.body || {};
 
-    if (isBlank(supplier_gelas_name) || isBlank(goods_name) || isBlank(arrival_date)) {
-      return res.status(400).json({ error: 'Supplier, jenis barang, dan tanggal masuk wajib diisi' });
+    if (isBlank(supplier_gelas_name) || isBlank(arrival_date)) {
+      return res.status(400).json({ error: 'Supplier dan tanggal masuk wajib diisi' });
     }
 
-    const weightNum = Math.max(0, parseFloat(weight) || 0);
-    const karungNum = Math.max(0, parseInt(jumlah_karung, 10) || 0);
-    if (weightNum <= 0 && karungNum <= 0) {
-      return res.status(400).json({ error: 'Isi tonase (kg) atau jumlah karung' });
+    // Support both single-item (legacy) and multi-item format
+    const rawItems = Array.isArray(items)
+      ? items
+      : [{ goods_name: req.body.goods_name, weight: req.body.weight, jumlah_karung: req.body.jumlah_karung, buy_price_per_kg: req.body.buy_price_per_kg }];
+
+    if (rawItems.length === 0) {
+      return res.status(400).json({ error: 'Minimal 1 item barang' });
     }
 
-    const buyPrice = Math.max(0, parseFloat(buy_price_per_kg) || 0);
-    const ongkosPrice = Math.max(0, parseFloat(ongkos_giling_per_kg) || 0);
-    const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
-    const jasaName = isBlank(jasa_giling_name) ? '' : String(jasa_giling_name).trim();
+    const supplierStr = String(supplier_gelas_name).trim();
+    const dateStr = String(arrival_date).slice(0, 10);
+    const userId = req.user.id;
+    const savedRows = [];
 
-    db.run(
-      `INSERT INTO gelondong_stock
-         (jasa_giling_name, supplier_gelas_name, goods_name, weight, jumlah_karung, arrival_date, information,
-          buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'at_mill', ?)`,
-      [
-        jasaName,
-        String(supplier_gelas_name).trim(),
-        String(goods_name).trim(),
-        weightNum,
-        karungNum,
-        String(arrival_date).slice(0, 10),
-        information ? String(information).trim() : null,
-        buyPrice,
-        buyTotal,
-        ongkosPrice,
-        req.user.id,
-      ],
-      function (err) {
-        if (err) {
-          console.error('Error saving gelondong stock:', err);
-          return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
-        }
-        const newId = this.lastID;
-        db.get('SELECT * FROM gelondong_stock WHERE id = ?', [newId], (getErr, row) => {
-          if (getErr) {
-            return res.json({ message: 'Barang masuk berhasil dicatat', id: newId });
-          }
-          res.json({ message: 'Barang masuk berhasil dicatat', id: newId, data: row });
-        });
+    const insertNext = (index) => {
+      if (index >= rawItems.length) {
+        return res.json({ message: `${savedRows.length} item berhasil dicatat`, data: savedRows });
       }
-    );
+      const raw = rawItems[index];
+      const goodsName = String(raw.goods_name || '').trim();
+      const weightNum = Math.max(0, parseFloat(raw.weight) || 0);
+      const karungNum = Math.max(0, parseInt(raw.jumlah_karung, 10) || 0);
+      const buyPrice = Math.max(0, parseFloat(raw.buy_price_per_kg) || 0);
+      if (!goodsName || weightNum <= 0) {
+        return res.status(400).json({ error: `Item #${index + 1}: jenis barang dan tonase wajib diisi` });
+      }
+      const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+
+      db.run(
+        `INSERT INTO gelondong_stock
+           (jasa_giling_name, supplier_gelas_name, goods_name, weight, jumlah_karung, arrival_date, information,
+            buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by)
+         VALUES ('', ?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, 'at_mill', ?)`,
+        [supplierStr, goodsName, weightNum, karungNum, dateStr, buyPrice, buyTotal, userId],
+        function (err) {
+          if (err) {
+            console.error('Error saving gelondong stock item:', err);
+            return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
+          }
+          const newId = this.lastID;
+          db.get('SELECT * FROM gelondong_stock WHERE id = ?', [newId], (getErr, row) => {
+            savedRows.push(row || { id: newId });
+            insertNext(index + 1);
+          });
+        }
+      );
+    };
+
+    insertNext(0);
   });
 });
 
@@ -2904,8 +2896,8 @@ router.put('/gelondong-stock/:id/keluar', (req, res) => {
     const {
       jasa_giling_name,
       goods_name,
-      weight,
-      jumlah_karung,
+      departure_weight,
+      departure_karung,
       departure_date,
       ongkos_giling_per_kg,
       information,
@@ -2925,18 +2917,12 @@ router.put('/gelondong-stock/:id/keluar', (req, res) => {
         return res.status(400).json({ error: 'Barang sudah digiling, tidak bisa diubah keluar' });
       }
 
-      const weightNum =
-        weight != null && weight !== ''
-          ? Math.max(0, parseFloat(weight) || 0)
-          : Math.max(0, Number(row.weight) || 0);
-      const karungNum =
-        jumlah_karung != null && jumlah_karung !== ''
-          ? Math.max(0, parseInt(jumlah_karung, 10) || 0)
-          : Math.max(0, parseInt(row.jumlah_karung, 10) || 0);
-      if (weightNum <= 0 && karungNum <= 0) {
-        return res.status(400).json({ error: 'Isi tonase (kg) atau jumlah karung' });
-      }
-
+      const depWeight = departure_weight != null && departure_weight !== ''
+        ? Math.max(0, parseFloat(departure_weight) || 0)
+        : Math.max(0, Number(row.weight) || 0);
+      const depKarung = departure_karung != null && departure_karung !== ''
+        ? Math.max(0, parseInt(departure_karung, 10) || 0)
+        : Math.max(0, parseInt(row.jumlah_karung, 10) || 0);
       const ongkosRate = Math.max(0, parseFloat(ongkos_giling_per_kg) || 0);
       const goods = isBlank(goods_name) ? String(row.goods_name || '').trim() : String(goods_name).trim();
       const depDate = String(departure_date).slice(0, 10);
@@ -2949,9 +2935,9 @@ router.put('/gelondong-stock/:id/keluar', (req, res) => {
         `UPDATE gelondong_stock
          SET jasa_giling_name = ?,
              goods_name = ?,
-             weight = ?,
-             jumlah_karung = ?,
              departure_date = ?,
+             departure_weight = ?,
+             departure_karung = ?,
              ongkos_giling_per_kg = ?,
              information = ?,
              updated_at = CURRENT_TIMESTAMP
@@ -2959,9 +2945,9 @@ router.put('/gelondong-stock/:id/keluar', (req, res) => {
         [
           String(jasa_giling_name).trim(),
           goods,
-          weightNum,
-          karungNum,
           depDate,
+          depWeight,
+          depKarung,
           ongkosRate,
           info,
           id,
@@ -2991,6 +2977,7 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
 
     const { id } = req.params;
     const {
+      jasa_giling_name,
       milled_goods_name,
       milled_code,
       milled_date,
@@ -3004,6 +2991,9 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
         error: 'Nama barang hasil giling dan tanggal digiling wajib diisi',
       });
     }
+    if (isBlank(jasa_giling_name)) {
+      return res.status(400).json({ error: 'Nama jasa giling wajib diisi' });
+    }
 
     db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
       if (findErr) {
@@ -3014,14 +3004,9 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
       if (String(row.status) === 'milled') {
         return res.status(400).json({ error: 'Barang ini sudah ditandai digiling' });
       }
-      if (!String(row.jasa_giling_name || '').trim()) {
-        return res.status(400).json({
-          error: 'Catat barang keluar ke jasa giling dulu sebelum menandai sudah digiling',
-        });
-      }
 
       const inWeight = Math.max(0, Number(row.weight) || 0);
-      const outWeight = Math.max(0, parseFloat(milled_weight != null ? milled_weight : row.weight) || 0);
+      const outWeight = Math.max(0, parseFloat(milled_weight != null ? milled_weight : inWeight) || 0);
       if (outWeight <= 0) {
         return res.status(400).json({ error: 'Berat hasil giling harus lebih dari 0' });
       }
@@ -3105,6 +3090,7 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
               db.run(
                 `UPDATE gelondong_stock
                  SET status = 'milled',
+                     jasa_giling_name = ?,
                      milled_at = ?,
                      milled_date = ?,
                      milled_goods_name = ?,
@@ -3116,6 +3102,7 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
                      updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?`,
                 [
+                  String(jasa_giling_name).trim(),
                   nowIso,
                   millDate,
                   milledGoods,
@@ -3318,11 +3305,13 @@ router.post('/mix-stock', (req, res) => {
     result_goods_name,
     sources,
     information,
+    ongkos_mix_per_kg,
   } = req.body || {};
 
   const mixDate = String(mix_date || '').slice(0, 10);
   const resultGoods = String(result_goods_name || '').trim().toUpperCase();
   const sourceList = Array.isArray(sources) ? sources : [];
+  const ongkosMixPerKg = Math.max(0, parseFloat(ongkos_mix_per_kg) || 0);
 
   if (!mixDate) {
     return res.status(400).json({ error: 'Tanggal mix wajib diisi' });
@@ -3397,7 +3386,7 @@ router.post('/mix-stock', (req, res) => {
     }, 0);
     // Rata-rata tertimbang sama seperti H.Beli di Catat Barang Keluar
     const avgBuy =
-      totalWeight > 0 && totalValue > 0 ? totalValue / totalWeight : 0;
+      (totalWeight > 0 && totalValue > 0 ? totalValue / totalWeight : 0) + ongkosMixPerKg;
     const baseCode = buildMixCode(resultGoods, mixDate);
 
     ensureUniqueMixCode(baseCode, (codeErr, mixCode) => {

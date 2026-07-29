@@ -91,6 +91,13 @@
   background: #f0fdfa !important;
 }
 
+.field-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: #6b7280;
+}
+
 .mix-alert {
   margin-bottom: 16px;
   padding: 12px 14px;

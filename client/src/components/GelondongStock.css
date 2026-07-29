@@ -422,3 +422,59 @@
   color: #3730a3;
 }
 
+.readonly-field {
+  background: #f3f4f6 !important;
+  color: #6b7280;
+  cursor: default;
+}
+
+.acct-modal-wide {
+  max-width: 720px !important;
+}
+
+.masuk-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+
+.masuk-items-table th,
+.masuk-items-table td {
+  padding: 4px 6px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.masuk-items-table thead th {
+  text-align: left;
+  font-weight: 600;
+  border-bottom: 2px solid #e5e7eb;
+  padding-bottom: 6px;
+}
+
+.masuk-items-table tbody td {
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.masuk-items-table input,
+.masuk-items-table select {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.masuk-item-total {
+  font-weight: 600;
+  white-space: nowrap;
+  color: #374151;
+}
+
+.masuk-items-table tfoot td {
+  padding-top: 8px;
+}
+
+.btn-sm {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+}
+

@@ -29,6 +29,8 @@ interface GelondongItem {
   milled_goods_name?: string | null;
   milled_code?: string | null;
   milled_weight?: number | null;
+  departure_weight?: number | null;
+  departure_karung?: number | null;
   created_by_name?: string;
 }
 
@@ -38,7 +40,7 @@ interface SummaryRow {
   total_karung: number;
 }
 
-type FilterStatus = 'all' | 'masuk' | 'keluar' | 'milled';
+type FilterStatus = 'all' | 'masuk' | 'milled';
 
 const getApiErrorMessage = (error: any, fallback: string) => {
   const status = error?.response?.status;
@@ -71,35 +73,30 @@ const formatNumber = (value: number) =>
 const formatRp = (value: number) =>
   `Rp ${Math.round(Number(value) || 0).toLocaleString('id-ID')}`;
 
-const hasKeluar = (item: GelondongItem) =>
-  Boolean(String(item.jasa_giling_name || '').trim());
-
-const getPhase = (item: GelondongItem): 'masuk' | 'keluar' | 'milled' => {
+const getPhase = (item: GelondongItem): 'masuk' | 'milled' => {
   if (String(item.status) === 'milled') return 'milled';
-  if (hasKeluar(item)) return 'keluar';
   return 'masuk';
 };
 
-const emptyMasukForm = {
-  arrival_date: today(),
-  supplier_gelas_name: '',
+interface MasukItem {
+  key: string;
+  goods_name: string;
+  weight: string;
+  jumlah_karung: string;
+  buy_price_per_kg: string;
+}
+
+let masukItemKey = 0;
+const newMasukItem = (): MasukItem => ({
+  key: String(++masukItemKey),
   goods_name: '',
   weight: '',
   jumlah_karung: '',
   buy_price_per_kg: '',
-};
-
-const emptyKeluarForm = {
-  stock_id: '',
-  departure_date: today(),
-  jasa_giling_name: '',
-  goods_name: '',
-  weight: '',
-  jumlah_karung: '',
-  ongkos_giling_per_kg: '',
-};
+});
 
 const emptyMillForm = {
+  jasa_giling_name: '',
   milled_goods_name: '',
   milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
   milled_date: today(),
@@ -111,7 +108,6 @@ const emptyMillForm = {
 const GelondongStock: React.FC = () => {
   const [items, setItems] = useState<GelondongItem[]>([]);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
-  const [availableForKeluar, setAvailableForKeluar] = useState<GelondongItem[]>([]);
   const [productTypes, setProductTypes] = useState<{ name: string; latest_price?: number | null }[]>([]);
   const [suppliers, setSuppliers] = useState<
     { id?: number; supplier_name: string; supplier_code?: string | null }[]
@@ -120,10 +116,10 @@ const GelondongStock: React.FC = () => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [filters, setFilters] = useState({ status: 'all' as FilterStatus, startDate: '', endDate: '' });
   const [showMasuk, setShowMasuk] = useState(false);
-  const [showKeluar, setShowKeluar] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [masukForm, setMasukForm] = useState(emptyMasukForm);
-  const [keluarForm, setKeluarForm] = useState(emptyKeluarForm);
+  const [masukDate, setMasukDate] = useState(today());
+  const [masukSupplier, setMasukSupplier] = useState('');
+  const [masukItems, setMasukItems] = useState<MasukItem[]>([newMasukItem()]);
   const [millItem, setMillItem] = useState<GelondongItem | null>(null);
   const [millForm, setMillForm] = useState(emptyMillForm);
 
@@ -191,17 +187,6 @@ const GelondongStock: React.FC = () => {
     }
   }, [filters]);
 
-  const fetchAvailableForKeluar = useCallback(async () => {
-    try {
-      const response = await axios.get('/api/purchasing/gelondong-stock', {
-        params: { status: 'masuk' },
-      });
-      setAvailableForKeluar(response.data.data || []);
-    } catch {
-      setAvailableForKeluar([]);
-    }
-  }, []);
-
   useEffect(() => {
     fetchItems();
   }, [fetchItems]);
@@ -218,60 +203,56 @@ const GelondongStock: React.FC = () => {
   }, []);
 
   const openMasukModal = () => {
-    setMasukForm({ ...emptyMasukForm, arrival_date: today() });
-    setShowKeluar(false);
+    setMasukDate(today());
+    setMasukSupplier('');
+    setMasukItems([newMasukItem()]);
     setShowMasuk(true);
   };
 
-  const openKeluarModal = async (prefill?: GelondongItem) => {
-    await fetchAvailableForKeluar();
-    if (prefill) {
-      setKeluarForm({
-        stock_id: String(prefill.id),
-        departure_date: today(),
-        jasa_giling_name: '',
-        goods_name: prefill.goods_name || '',
-        weight: String(prefill.weight || ''),
-        jumlah_karung: String(prefill.jumlah_karung || ''),
-        ongkos_giling_per_kg: String(prefill.ongkos_giling_per_kg || ''),
-      });
-    } else {
-      setKeluarForm({ ...emptyKeluarForm, departure_date: today() });
-    }
-    setShowMasuk(false);
-    setShowKeluar(true);
+  const updateMasukItem = (key: string, field: keyof MasukItem, value: string) => {
+    setMasukItems((prev) => prev.map((item) => item.key === key ? { ...item, [field]: value } : item));
   };
 
-  const printNotaSupplier = async (item: GelondongItem) => {
-    const supplierName = String(item.supplier_gelas_name || '').trim();
+  const removeMasukItem = (key: string) => {
+    setMasukItems((prev) => prev.length > 1 ? prev.filter((item) => item.key !== key) : prev);
+  };
+
+  const printNotaSupplier = async (itemOrItems: GelondongItem | GelondongItem[]) => {
+    const list = Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems];
+    if (list.length === 0) return;
+    const first = list[0];
+    const supplierName = String(first.supplier_gelas_name || '').trim();
     if (!supplierName) {
       alert('Supplier kosong, tidak bisa cetak nota.');
       return;
     }
-    const weight = Number(item.weight) || 0;
-    const price = Number(item.buy_price_per_kg) || 0;
-    const total = Number(item.buy_total) || weight * price;
+    const notaItems = list.map((item) => {
+      const w = Number(item.weight) || 0;
+      const p = Number(item.buy_price_per_kg) || 0;
+      return {
+        goods_name: item.goods_name,
+        bal: Number(item.jumlah_karung) || 0,
+        kg: w,
+        price: p,
+        total: Number(item.buy_total) || w * p,
+        information: item.information || '',
+      };
+    });
+    const totalBal = notaItems.reduce((s, i) => s + i.bal, 0);
+    const totalKg = notaItems.reduce((s, i) => s + i.kg, 0);
+    const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
     const html = buildNotaSupplierGelasHtml({
       supplier_name: supplierName,
-      date: item.arrival_date,
+      date: first.arrival_date,
       notaOrder: 1,
-      items: [
-        {
-          goods_name: item.goods_name,
-          bal: Number(item.jumlah_karung) || 0,
-          kg: weight,
-          price,
-          total,
-          information: item.information || '',
-        },
-      ],
-      total_bal: Number(item.jumlah_karung) || 0,
-      total_kg: weight,
-      total_amount: total,
+      items: notaItems,
+      total_bal: totalBal,
+      total_kg: totalKg,
+      total_amount: totalAmount,
     });
     await exportHtmlAsImage(
       html,
-      `nota-supplier-gelas-${item.arrival_date}-${supplierName}`,
+      `nota-supplier-gelas-${first.arrival_date}-${supplierName}`,
       { download: false }
     );
   };
@@ -279,73 +260,77 @@ const GelondongStock: React.FC = () => {
   const printNotaJasa = async (item: GelondongItem) => {
     const jasaName = String(item.jasa_giling_name || '').trim();
     if (!jasaName) {
-      alert('Jasa giling belum diisi. Catat barang keluar dulu.');
+      alert('Jasa giling belum diisi.');
       return;
     }
-    const weight =
-      item.status === 'milled' && Number(item.milled_weight) > 0
-        ? Number(item.milled_weight)
-        : Number(item.weight) || 0;
+    const milledWeight = Number(item.milled_weight) || 0;
+    const milledKarung = Number(item.jumlah_karung) || 0;
     const price = Number(item.ongkos_giling_per_kg) || 0;
     const total =
-      item.status === 'milled' && Number(item.ongkos_giling_total) > 0
+      Number(item.ongkos_giling_total) > 0
         ? Number(item.ongkos_giling_total)
-        : weight * price;
+        : milledWeight * price;
     const html = buildNotaJasaGilingHtml({
       jasa_giling_name: jasaName,
-      date: item.departure_date || item.milled_date || item.arrival_date,
+      date: item.milled_date || item.arrival_date,
       notaOrder: 1,
       supplier_gelas_name: item.supplier_gelas_name || '',
       items: [
         {
           goods_name: item.goods_name,
-          bal: Number(item.jumlah_karung) || 0,
-          kg: weight,
+          bal: milledKarung,
+          kg: milledWeight,
           price,
           total,
           information: item.information || '',
         },
       ],
-      total_bal: Number(item.jumlah_karung) || 0,
-      total_kg: weight,
+      total_bal: milledKarung,
+      total_kg: milledWeight,
       total_amount: total,
       milled_goods_name: item.milled_goods_name || '',
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-      milled_weight: Number(item.milled_weight) || 0,
+      milled_weight: milledWeight,
     });
     await exportHtmlAsImage(
       html,
-      `nota-jasa-giling-${item.departure_date || item.arrival_date}-${jasaName}`,
+      `nota-jasa-giling-${item.milled_date || item.arrival_date}-${jasaName}`,
       { download: false }
     );
   };
 
   const handleSaveMasuk = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (
-      !masukForm.supplier_gelas_name.trim() ||
-      !masukForm.goods_name.trim() ||
-      !masukForm.arrival_date
-    ) {
-      alert('Tanggal masuk, supplier, dan jenis barang wajib diisi');
+    if (!masukSupplier.trim() || !masukDate) {
+      alert('Tanggal masuk dan supplier wajib diisi');
       return;
+    }
+    for (const item of masukItems) {
+      if (!item.goods_name.trim() || !(parseFloat(item.weight) > 0)) {
+        alert('Setiap item harus punya jenis barang dan tonase > 0');
+        return;
+      }
     }
     try {
       setSaving(true);
       const response = await axios.post('/api/purchasing/gelondong-stock', {
-        supplier_gelas_name: masukForm.supplier_gelas_name.trim(),
-        goods_name: masukForm.goods_name.trim(),
-        weight: parseFloat(masukForm.weight) || 0,
-        jumlah_karung: parseInt(masukForm.jumlah_karung, 10) || 0,
-        arrival_date: masukForm.arrival_date,
-        buy_price_per_kg: parseFloat(masukForm.buy_price_per_kg) || 0,
+        supplier_gelas_name: masukSupplier.trim(),
+        arrival_date: masukDate,
+        items: masukItems.map((item) => ({
+          goods_name: item.goods_name.trim(),
+          weight: parseFloat(item.weight) || 0,
+          jumlah_karung: parseInt(item.jumlah_karung, 10) || 0,
+          buy_price_per_kg: parseFloat(item.buy_price_per_kg) || 0,
+        })),
       });
       setShowMasuk(false);
-      setMasukForm({ ...emptyMasukForm, arrival_date: today() });
+      setMasukDate(today());
+      setMasukSupplier('');
+      setMasukItems([newMasukItem()]);
       await fetchItems();
-      const saved = response.data.data as GelondongItem | undefined;
-      if (saved) {
-        await printNotaSupplier(saved);
+      const savedItems = response.data.data as GelondongItem[] | undefined;
+      if (savedItems && savedItems.length > 0) {
+        await printNotaSupplier(savedItems);
       }
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal mencatat barang masuk'));
@@ -354,43 +339,10 @@ const GelondongStock: React.FC = () => {
     }
   };
 
-  const handleSaveKeluar = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!keluarForm.stock_id) {
-      alert('Pilih barang masuk yang akan dikirim ke jasa giling');
-      return;
-    }
-    if (!keluarForm.jasa_giling_name.trim() || !keluarForm.departure_date) {
-      alert('Tanggal keluar dan jasa giling wajib diisi');
-      return;
-    }
-    try {
-      setSaving(true);
-      const response = await axios.put(`/api/purchasing/gelondong-stock/${keluarForm.stock_id}/keluar`, {
-        jasa_giling_name: keluarForm.jasa_giling_name.trim(),
-        goods_name: keluarForm.goods_name.trim(),
-        weight: parseFloat(keluarForm.weight) || 0,
-        jumlah_karung: parseInt(keluarForm.jumlah_karung, 10) || 0,
-        departure_date: keluarForm.departure_date,
-        ongkos_giling_per_kg: parseFloat(keluarForm.ongkos_giling_per_kg) || 0,
-      });
-      setShowKeluar(false);
-      setKeluarForm({ ...emptyKeluarForm, departure_date: today() });
-      await fetchItems();
-      const saved = response.data.data as GelondongItem | undefined;
-      if (saved) {
-        await printNotaJasa(saved);
-      }
-    } catch (error: any) {
-      alert(getApiErrorMessage(error, 'Gagal mencatat barang keluar'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const openMillModal = (item: GelondongItem) => {
     setMillItem(item);
     setMillForm({
+      jasa_giling_name: String(item.jasa_giling_name || ''),
       milled_goods_name: '',
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
       milled_date: today(),
@@ -407,9 +359,14 @@ const GelondongStock: React.FC = () => {
       alert('Nama barang hasil giling wajib diisi');
       return;
     }
+    if (!millForm.jasa_giling_name.trim()) {
+      alert('Nama jasa giling wajib diisi');
+      return;
+    }
     try {
       setBusyId(millItem.id);
       await axios.put(`/api/purchasing/gelondong-stock/${millItem.id}/milled`, {
+        jasa_giling_name: millForm.jasa_giling_name.trim(),
         milled_goods_name: millForm.milled_goods_name.trim(),
         milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
         milled_date: millForm.milled_date,
@@ -458,24 +415,6 @@ const GelondongStock: React.FC = () => {
     }
   };
 
-  const onSelectKeluarStock = (stockId: string) => {
-    const stock = availableForKeluar.find((s) => String(s.id) === String(stockId));
-    setKeluarForm({
-      ...keluarForm,
-      stock_id: stockId,
-      goods_name: stock?.goods_name || '',
-      weight: stock ? String(stock.weight || '') : '',
-      jumlah_karung: stock ? String(stock.jumlah_karung || '') : '',
-      ongkos_giling_per_kg: stock ? String(stock.ongkos_giling_per_kg || '') : keluarForm.ongkos_giling_per_kg,
-    });
-  };
-
-  const previewMasukTotal =
-    (parseFloat(masukForm.weight) || 0) * (parseFloat(masukForm.buy_price_per_kg) || 0);
-
-  const previewKeluarTotal =
-    (parseFloat(keluarForm.weight) || 0) * (parseFloat(keluarForm.ongkos_giling_per_kg) || 0);
-
   const millCostPreview = (() => {
     if (!millItem) {
       return { susut: 0, buyTotal: 0, ongkosTotal: 0, hppTotal: 0, hppPerKg: 0, outWeight: 0 };
@@ -507,14 +446,10 @@ const GelondongStock: React.FC = () => {
           <div>
             <h2>Stok Gelondong</h2>
             <p className="section-desc">
-              Mutasi masuk dari supplier &amp; keluar ke jasa giling · Setiap transaksi otomatis membuat nota ·
-              Setelah digiling masuk stok gudang
+              Catat gelondong masuk dari supplier · Setelah digiling, hasil masuk stok gudang (susut hangus) · Nota otomatis
             </p>
           </div>
           <div className="section-actions">
-            <button type="button" className="btn-secondary" onClick={() => openKeluarModal()}>
-              + Barang Keluar
-            </button>
             <button type="button" className="btn-primary" onClick={openMasukModal}>
               + Barang Masuk
             </button>
@@ -543,8 +478,7 @@ const GelondongStock: React.FC = () => {
               onChange={(e) => setFilters({ ...filters, status: e.target.value as FilterStatus })}
             >
               <option value="all">Semua</option>
-              <option value="masuk">Masuk (belum keluar)</option>
-              <option value="keluar">Keluar (di jasa giling)</option>
+              <option value="masuk">Masuk (belum digiling)</option>
               <option value="milled">Sudah digiling</option>
             </select>
           </div>
@@ -568,7 +502,7 @@ const GelondongStock: React.FC = () => {
 
         {showMasuk && (
           <div className="acct-modal-overlay" onClick={() => setShowMasuk(false)}>
-            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="acct-modal acct-modal-wide" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>Barang Masuk</h3>
                 <button type="button" className="acct-modal-close" onClick={() => setShowMasuk(false)} aria-label="Tutup">
@@ -576,7 +510,7 @@ const GelondongStock: React.FC = () => {
                 </button>
               </div>
               <p className="acct-modal-hint">
-                Catat gelondong dari supplier. Setelah disimpan, nota supplier otomatis dibuat.
+                Catat gelondong dari supplier. Bisa lebih dari 1 jenis barang. Nota otomatis dibuat.
               </p>
               <form onSubmit={handleSaveMasuk}>
                 <div className="form-row">
@@ -584,8 +518,8 @@ const GelondongStock: React.FC = () => {
                     <label>Tanggal Masuk *</label>
                     <input
                       type="date"
-                      value={masukForm.arrival_date}
-                      onChange={(e) => setMasukForm({ ...masukForm, arrival_date: e.target.value })}
+                      value={masukDate}
+                      onChange={(e) => setMasukDate(e.target.value)}
                       required
                     />
                   </div>
@@ -595,18 +529,14 @@ const GelondongStock: React.FC = () => {
                       value={
                         (() => {
                           const match = suppliers.find(
-                            (s) =>
-                              String(s.supplier_name || '').trim() === masukForm.supplier_gelas_name.trim()
+                            (s) => String(s.supplier_name || '').trim() === masukSupplier.trim()
                           );
                           return match ? String(match.id || match.supplier_name) : '';
                         })()
                       }
                       onChange={(value) => {
                         const selected = suppliers.find((s) => String(s.id) === String(value));
-                        setMasukForm({
-                          ...masukForm,
-                          supplier_gelas_name: selected?.supplier_name || value,
-                        });
+                        setMasukSupplier(selected?.supplier_name || value);
                       }}
                       options={supplierOptions}
                       placeholder="Pilih supplier"
@@ -615,187 +545,74 @@ const GelondongStock: React.FC = () => {
                     />
                   </div>
                 </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Jenis Barang *</label>
-                    <SearchableSelect
-                      value={masukForm.goods_name}
-                      onChange={(value) => {
-                        const latest = getLatestPriceForGoods(value);
-                        setMasukForm({
-                          ...masukForm,
-                          goods_name: value,
-                          buy_price_per_kg:
-                            latest != null ? String(latest) : masukForm.buy_price_per_kg,
-                        });
-                      }}
-                      options={gelondongOptions.map((name) => ({ value: name, label: name }))}
-                      placeholder="Pilih jenis gelondong"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Harga / kg *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={masukForm.buy_price_per_kg}
-                      onChange={(e) => setMasukForm({ ...masukForm, buy_price_per_kg: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                    <small className="field-hint">Total: {formatRp(previewMasukTotal)}</small>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Tonase (kg) *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={masukForm.weight}
-                      onChange={(e) => setMasukForm({ ...masukForm, weight: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Jumlah Karung *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={masukForm.jumlah_karung}
-                      onChange={(e) => setMasukForm({ ...masukForm, jumlah_karung: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                  </div>
-                </div>
+
+                <table className="masuk-items-table">
+                  <thead>
+                    <tr>
+                      <th>Jenis Barang *</th>
+                      <th style={{ width: 100 }}>Tonase (kg) *</th>
+                      <th style={{ width: 80 }}>Karung *</th>
+                      <th style={{ width: 110 }}>Harga/kg *</th>
+                      <th style={{ width: 120 }}>Total</th>
+                      <th style={{ width: 40 }}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {masukItems.map((mi) => {
+                      const w = parseFloat(mi.weight) || 0;
+                      const p = parseFloat(mi.buy_price_per_kg) || 0;
+                      return (
+                        <tr key={mi.key}>
+                          <td>
+                            <SearchableSelect
+                              value={mi.goods_name}
+                              onChange={(value) => {
+                                const latest = getLatestPriceForGoods(value);
+                                updateMasukItem(mi.key, 'goods_name', value);
+                                if (latest != null) updateMasukItem(mi.key, 'buy_price_per_kg', String(latest));
+                              }}
+                              options={gelondongOptions.map((name) => ({ value: name, label: name }))}
+                              placeholder="Pilih"
+                            />
+                          </td>
+                          <td>
+                            <input type="number" min="0" step="0.001" value={mi.weight}
+                              onChange={(e) => updateMasukItem(mi.key, 'weight', e.target.value)} placeholder="0" required />
+                          </td>
+                          <td>
+                            <input type="number" min="0" step="1" value={mi.jumlah_karung}
+                              onChange={(e) => updateMasukItem(mi.key, 'jumlah_karung', e.target.value)} placeholder="0" required />
+                          </td>
+                          <td>
+                            <input type="number" min="0" step="1" value={mi.buy_price_per_kg}
+                              onChange={(e) => updateMasukItem(mi.key, 'buy_price_per_kg', e.target.value)} placeholder="0" required />
+                          </td>
+                          <td className="masuk-item-total">{formatRp(w * p)}</td>
+                          <td>
+                            {masukItems.length > 1 && (
+                              <button type="button" className="btn-delete btn-sm" onClick={() => removeMasukItem(mi.key)}>×</button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={6}>
+                        <button type="button" className="btn-secondary btn-sm" onClick={() => setMasukItems([...masukItems, newMasukItem()])}>
+                          + Tambah Item
+                        </button>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+
                 <div className="form-actions">
                   <button type="submit" className="btn-primary" disabled={saving}>
                     {saving ? 'Menyimpan…' : 'Simpan & Buat Nota'}
                   </button>
                   <button type="button" className="btn-secondary" onClick={() => setShowMasuk(false)}>
-                    Batal
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {showKeluar && (
-          <div className="acct-modal-overlay" onClick={() => setShowKeluar(false)}>
-            <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="acct-modal-header">
-                <h3>Barang Keluar</h3>
-                <button type="button" className="acct-modal-close" onClick={() => setShowKeluar(false)} aria-label="Tutup">
-                  ×
-                </button>
-              </div>
-              <p className="acct-modal-hint">
-                Kirim gelondong ke jasa giling. Setelah disimpan, nota jasa giling otomatis dibuat.
-              </p>
-              <form onSubmit={handleSaveKeluar}>
-                <div className="form-group">
-                  <label>Pilih Barang Masuk *</label>
-                  <select
-                    value={keluarForm.stock_id}
-                    onChange={(e) => onSelectKeluarStock(e.target.value)}
-                    required
-                  >
-                    <option value="">Pilih stok masuk</option>
-                    {availableForKeluar.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        #{s.id} · {formatDateId(s.arrival_date)} · {s.supplier_gelas_name || '-'} ·{' '}
-                        {s.goods_name} · {formatNumber(Number(s.weight))} kg
-                      </option>
-                    ))}
-                  </select>
-                  {availableForKeluar.length === 0 && (
-                    <small className="field-hint">Tidak ada stok masuk yang belum keluar. Catat barang masuk dulu.</small>
-                  )}
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Tanggal Keluar *</label>
-                    <input
-                      type="date"
-                      value={keluarForm.departure_date}
-                      onChange={(e) => setKeluarForm({ ...keluarForm, departure_date: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Jasa Giling *</label>
-                    <input
-                      type="text"
-                      value={keluarForm.jasa_giling_name}
-                      onChange={(e) =>
-                        setKeluarForm({ ...keluarForm, jasa_giling_name: e.target.value.toUpperCase() })
-                      }
-                      placeholder="Nama jasa giling"
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Jenis Barang *</label>
-                    <SearchableSelect
-                      value={keluarForm.goods_name}
-                      onChange={(value) => setKeluarForm({ ...keluarForm, goods_name: value })}
-                      options={gelondongOptions.map((name) => ({ value: name, label: name }))}
-                      placeholder="Jenis gelondong"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Harga / kg (ongkos) *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={keluarForm.ongkos_giling_per_kg}
-                      onChange={(e) => setKeluarForm({ ...keluarForm, ongkos_giling_per_kg: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                    <small className="field-hint">Total: {formatRp(previewKeluarTotal)}</small>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Tonase (kg) *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.001"
-                      value={keluarForm.weight}
-                      onChange={(e) => setKeluarForm({ ...keluarForm, weight: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Jumlah Karung *</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={keluarForm.jumlah_karung}
-                      onChange={(e) => setKeluarForm({ ...keluarForm, jumlah_karung: e.target.value })}
-                      placeholder="0"
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="form-actions">
-                  <button type="submit" className="btn-primary" disabled={saving || availableForKeluar.length === 0}>
-                    {saving ? 'Menyimpan…' : 'Simpan & Buat Nota'}
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setShowKeluar(false)}>
                     Batal
                   </button>
                 </div>
@@ -835,31 +652,22 @@ const GelondongStock: React.FC = () => {
               ) : (
                 items.map((item) => {
                   const phase = getPhase(item);
-                  const dateShown =
-                    phase === 'milled'
-                      ? item.milled_date || item.departure_date || item.arrival_date
-                      : phase === 'keluar'
-                        ? item.departure_date || item.arrival_date
-                        : item.arrival_date;
-                  const party =
-                    phase === 'masuk'
-                      ? item.supplier_gelas_name || '-'
-                      : item.jasa_giling_name || item.supplier_gelas_name || '-';
-                  const price =
-                    phase === 'masuk'
-                      ? Number(item.buy_price_per_kg) || 0
-                      : Number(item.ongkos_giling_per_kg) || 0;
+                  const dateShown = phase === 'milled'
+                    ? item.milled_date || item.arrival_date
+                    : item.arrival_date;
+                  const party = phase === 'masuk'
+                    ? item.supplier_gelas_name || '-'
+                    : `${item.supplier_gelas_name || '-'} → ${item.jasa_giling_name || '-'}`;
+                  const price = phase === 'masuk'
+                    ? Number(item.buy_price_per_kg) || 0
+                    : Number(item.ongkos_giling_per_kg) || 0;
 
                   return (
                     <tr key={item.id}>
                       <td>{formatDateId(dateShown)}</td>
                       <td>
-                        <span
-                          className={`type-badge ${
-                            phase === 'masuk' ? 'income' : phase === 'keluar' ? 'outcome' : 'milled'
-                          }`}
-                        >
-                          {phase === 'masuk' ? 'Masuk' : phase === 'keluar' ? 'Keluar' : 'Digiling'}
+                        <span className={`type-badge ${phase === 'masuk' ? 'income' : 'milled'}`}>
+                          {phase === 'masuk' ? 'Masuk' : 'Digiling'}
                         </span>
                       </td>
                       <td>{party}</td>
@@ -872,7 +680,9 @@ const GelondongStock: React.FC = () => {
                         )}
                       </td>
                       <td className={phase === 'masuk' ? 'amount-income' : 'amount-outcome'}>
-                        {phase === 'masuk' ? '+' : '-'} {formatNumber(Number(item.weight))} kg
+                        {phase === 'masuk' ? '+' : '-'} {formatNumber(Number(
+                          phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
+                        ))} kg
                       </td>
                       <td>{formatNumber(Number(item.jumlah_karung))}</td>
                       <td>{formatRp(price)}/kg</td>
@@ -887,14 +697,14 @@ const GelondongStock: React.FC = () => {
                           >
                             Nota Masuk
                           </button>
-                          {hasKeluar(item) && (
+                          {phase === 'milled' && (
                             <button
                               type="button"
                               className="btn-secondary"
                               onClick={() => printNotaJasa(item)}
                               title="Cetak Nota Jasa Giling"
                             >
-                              Nota Keluar
+                              Nota Giling
                             </button>
                           )}
                           {phase === 'masuk' && (
@@ -902,9 +712,10 @@ const GelondongStock: React.FC = () => {
                               <button
                                 type="button"
                                 className="btn-primary"
-                                onClick={() => openKeluarModal(item)}
+                                onClick={() => openMillModal(item)}
+                                disabled={busyId === item.id}
                               >
-                                Keluar
+                                Sudah Digiling
                               </button>
                               <button
                                 type="button"
@@ -915,16 +726,6 @@ const GelondongStock: React.FC = () => {
                                 Hapus
                               </button>
                             </>
-                          )}
-                          {phase === 'keluar' && (
-                            <button
-                              type="button"
-                              className="btn-primary"
-                              onClick={() => openMillModal(item)}
-                              disabled={busyId === item.id}
-                            >
-                              Sudah Digiling
-                            </button>
                           )}
                           {phase === 'milled' && (
                             <button
@@ -970,6 +771,16 @@ const GelondongStock: React.FC = () => {
             <form onSubmit={handleMill}>
               <div className="form-row">
                 <div className="form-group">
+                  <label>Jasa Giling *</label>
+                  <input
+                    type="text"
+                    value={millForm.jasa_giling_name}
+                    onChange={(e) => setMillForm({ ...millForm, jasa_giling_name: e.target.value.toUpperCase() })}
+                    placeholder="Nama jasa giling"
+                    required
+                  />
+                </div>
+                <div className="form-group">
                   <label>Nama Barang Hasil Giling *</label>
                   <SearchableSelect
                     value={millForm.milled_goods_name}
@@ -978,6 +789,8 @@ const GelondongStock: React.FC = () => {
                     placeholder="Contoh: GELAS A / TUTUP"
                   />
                 </div>
+              </div>
+              <div className="form-row">
                 <div className="form-group">
                   <label>Kode Gudang</label>
                   <input type="text" value={GELONDONG_MILLED_WAREHOUSE_CODE} readOnly />
