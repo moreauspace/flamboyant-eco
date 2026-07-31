@@ -478,6 +478,10 @@
 .outgoing-form-table .multi-supplier-trigger {
   padding: 4px 3px;
   font-size: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  max-width: 100%;
 }
 
 .btn-row-delete {

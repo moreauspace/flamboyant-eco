@@ -673,6 +673,22 @@ const OutgoingStockCalendar: React.FC = () => {
   };
 
   const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
+
+  /** Potong teks kode agar muat di slot; jika kepanjangan tambahkan "....." di akhir. */
+  const truncateSupplierCodeSlot = (value: string, maxLen = 28) => {
+    const text = String(value || '').trim();
+    if (!text || text.length <= maxLen) return text;
+    const suffix = '.....';
+    const keep = Math.max(0, maxLen - suffix.length);
+    return `${text.slice(0, keep)}${suffix}`;
+  };
+
+  /** Gabung kode untuk disimpan (batas VARCHAR(100)). */
+  const joinSupplierCodesForSave = (codes: string[]) => {
+    const joined = codes.map(getSupplierCodeFromKey).filter(Boolean).join(',');
+    return truncateSupplierCodeSlot(joined, 100);
+  };
+
   const getLotKey = (stock: any) => {
     const supplierCode = String(stock?.supplier_code || '').trim();
     const incomingId = Number(stock?.incoming_stock_id);
@@ -1816,8 +1832,8 @@ const OutgoingStockCalendar: React.FC = () => {
           plat_nomor: suratJalanData.plat_nomor || '',
           product_name: firstItem.product_name,
           supplier_code: (firstItem.selected_supplier_codes && firstItem.selected_supplier_codes.length > 0)
-            ? firstItem.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
-            : (firstItem.supplier_code || ''),
+            ? joinSupplierCodesForSave(firstItem.selected_supplier_codes)
+            : truncateSupplierCodeSlot(firstItem.supplier_code || '', 100),
           weight: parseFloat(firstItem.weight) || 0,
           speleng: parseFloat(firstItem.speleng) || 0,
           quantity: parseFloat(firstItem.quantity) || 0,
@@ -1880,8 +1896,8 @@ const OutgoingStockCalendar: React.FC = () => {
             plat_nomor: suratJalanData.plat_nomor || '',
             product_name: item.product_name,
             supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
-              ? item.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
-              : (item.supplier_code || ''),
+              ? joinSupplierCodesForSave(item.selected_supplier_codes)
+              : truncateSupplierCodeSlot(item.supplier_code || '', 100),
             weight: parseFloat(item.weight) || 0,
             speleng: parseFloat(item.speleng) || 0,
             quantity: parseFloat(item.quantity) || 0,
@@ -1974,8 +1990,8 @@ const OutgoingStockCalendar: React.FC = () => {
         plat_nomor: suratJalanData.plat_nomor || '',
         product_name: item.product_name,
         supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
-          ? item.selected_supplier_codes.map(getSupplierCodeFromKey).join(',')
-          : (item.supplier_code || ''),
+          ? joinSupplierCodesForSave(item.selected_supplier_codes)
+          : truncateSupplierCodeSlot(item.supplier_code || '', 100),
         weight: parseFloat(item.weight) || 0,
         speleng: parseFloat(item.speleng) || 0,
         quantity: parseFloat(item.quantity) || 0,
@@ -2026,7 +2042,13 @@ const OutgoingStockCalendar: React.FC = () => {
       }
     } catch (error: any) {
       console.error('Error saving stock:', error);
-      setToast({ message: error.response?.data?.error || 'Error menyimpan data', type: 'error' });
+      setToast({
+        message:
+          error.response?.data?.details
+            ? `${error.response?.data?.error || 'Error menyimpan data'}: ${error.response.data.details}`
+            : error.response?.data?.error || 'Error menyimpan data',
+        type: 'error',
+      });
     }
   };
 
@@ -2647,6 +2669,13 @@ const OutgoingStockCalendar: React.FC = () => {
                               <button
                                 type="button"
                                 className="multi-supplier-trigger"
+                                title={
+                                  (item.selected_supplier_codes || []).length > 0
+                                    ? (item.selected_supplier_codes || [])
+                                        .map(getSupplierCodeFromKey)
+                                        .join(', ')
+                                    : 'Pilih Kode Supplier'
+                                }
                                 onClick={async () => {
                                   const isOpen = openSupplierDropdown === index;
                                   if (isOpen) {
@@ -2682,9 +2711,12 @@ const OutgoingStockCalendar: React.FC = () => {
                                 }}
                               >
                                 {(item.selected_supplier_codes || []).length > 0
-                                  ? (item.selected_supplier_codes || [])
-                                      .map(getSupplierCodeFromKey)
-                                      .join(', ')
+                                  ? truncateSupplierCodeSlot(
+                                      (item.selected_supplier_codes || [])
+                                        .map(getSupplierCodeFromKey)
+                                        .join(', '),
+                                      28
+                                    )
                                   : 'Pilih Kode Supplier'}
                               </button>
                             </div>

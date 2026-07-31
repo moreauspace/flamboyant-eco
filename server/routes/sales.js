@@ -1,6 +1,14 @@
 const express = require('express');
 const isBlankValue = (value) => value === undefined || value === null || value === '';
 
+/** Potong supplier_code agar muat VARCHAR(100); jika kepanjangan tambah "....." */
+const truncateSupplierCode = (value, maxLen = 100) => {
+  const text = String(value || '').trim();
+  if (!text || text.length <= maxLen) return text || null;
+  const suffix = '.....';
+  return `${text.slice(0, Math.max(0, maxLen - suffix.length))}${suffix}`;
+};
+
 const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
@@ -273,6 +281,7 @@ router.post('/outgoing-stock', (req, res) => {
     ? parseFloat(ongkos)
     : 0;
   const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
+  const supplierCodeSafe = truncateSupplierCode(supplier_code);
 
   db.run(
     `INSERT INTO outgoing_stock 
@@ -280,13 +289,22 @@ router.post('/outgoing-stock', (req, res) => {
       buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos) 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+      customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
       buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
       information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe
     ],
     function(err) {
       if (err) {
-        return res.status(500).json({ error: 'Error menyimpan data' });
+        console.error('Error saving outgoing stock:', err.message, err);
+        const isDataTooLong =
+          /data too long|ER_DATA_TOO_LONG/i.test(String(err.message || '')) ||
+          err.code === 'ER_DATA_TOO_LONG';
+        return res.status(500).json({
+          error: isDataTooLong
+            ? 'Kode supplier terlalu panjang'
+            : 'Error menyimpan data',
+          details: err.message,
+        });
       }
 
       const newOutgoingId = this.lastID;
@@ -398,6 +416,10 @@ router.put('/outgoing-stock/:id', (req, res) => {
       const finalDpAwal = dpAwalProvided ? dpAwalSafe : (Number(oldData.dp_awal) || 0);
       const finalSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
       const finalOngkos = ongkosProvided ? ongkosSafe : (Number(oldData.ongkos) || 0);
+      const supplierCodeSafe =
+        supplier_code !== undefined && supplier_code !== null
+          ? truncateSupplierCode(supplier_code)
+          : null;
 
       // Restore old stock first
       restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
@@ -413,14 +435,23 @@ router.put('/outgoing-stock/:id', (req, res) => {
                revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?
            WHERE id = ?`,
           [
-            customer_name, customer_address || '', departure_date, account_name, product_name, supplier_code || null, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+            customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
             buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
             information || '', finalDpAwal, finalSisaDp, finalOngkos, id
           ],
-          function(updateErr) {
-            if (updateErr) {
-              return res.status(500).json({ error: 'Error mengupdate data' });
-            }
+            function(updateErr) {
+              if (updateErr) {
+                console.error('Error updating outgoing stock:', updateErr.message, updateErr);
+                const isDataTooLong =
+                  /data too long|ER_DATA_TOO_LONG/i.test(String(updateErr.message || '')) ||
+                  updateErr.code === 'ER_DATA_TOO_LONG';
+                return res.status(500).json({
+                  error: isDataTooLong
+                    ? 'Kode supplier terlalu panjang untuk disimpan. Silakan refresh halaman lalu coba lagi.'
+                    : 'Error mengupdate data',
+                  details: updateErr.message,
+                });
+              }
             if (this.changes === 0) {
               return res.status(404).json({ error: 'Data tidak ditemukan' });
             }
