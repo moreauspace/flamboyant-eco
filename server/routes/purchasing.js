@@ -3505,6 +3505,456 @@ router.post('/mix-stock', (req, res) => {
   validateNext(0);
 });
 
+const {
+  ensureJadwalTables,
+  loadAllJadwalData,
+  mapDriver,
+  mapFactory,
+  mapSchedule,
+} = require('../utils/jadwalPengambilan');
+
+const newJadwalId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** Ambil semua data jadwal pengambilan (driver, pabrik, jadwal) dari DB. */
+router.get('/jadwal-pengambilan', (req, res) => {
+  loadAllJadwalData((err, data) => {
+    if (err) {
+      console.error('Error loading jadwal pengambilan:', err);
+      return res.status(500).json({ error: 'Gagal mengambil data jadwal pengambilan' });
+    }
+    res.json({ data });
+  });
+});
+
+/**
+ * Import / migrasi bulk: ganti seluruh data jadwal di DB.
+ * Dipakai saat migrasi dari localStorage atau restore cadangan.
+ */
+router.put('/jadwal-pengambilan', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    }
+
+    const body = req.body || {};
+    const drivers = Array.isArray(body.drivers) ? body.drivers : [];
+    const factories = Array.isArray(body.factories) ? body.factories : [];
+    const schedules = Array.isArray(body.schedules) ? body.schedules : [];
+
+    const clearAndInsert = () => {
+      db.run('DELETE FROM jadwal_schedules', [], (sDelErr) => {
+        if (sDelErr) {
+          console.error('Error clearing jadwal_schedules:', sDelErr);
+          return res.status(500).json({ error: 'Gagal menyimpan jadwal' });
+        }
+        db.run('DELETE FROM jadwal_drivers', [], (dDelErr) => {
+          if (dDelErr) {
+            console.error('Error clearing jadwal_drivers:', dDelErr);
+            return res.status(500).json({ error: 'Gagal menyimpan jadwal' });
+          }
+          db.run('DELETE FROM jadwal_factories', [], (fDelErr) => {
+            if (fDelErr) {
+              console.error('Error clearing jadwal_factories:', fDelErr);
+              return res.status(500).json({ error: 'Gagal menyimpan jadwal' });
+            }
+
+            const insertDrivers = (index, done) => {
+              if (index >= drivers.length) return done();
+              const d = drivers[index];
+              const id = String(d.id || newJadwalId());
+              const createdAt = d.createdAt || new Date().toISOString();
+              db.run(
+                `INSERT INTO jadwal_drivers (id, name, phone, vehicle, plate_number, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [
+                  id,
+                  String(d.name || '').trim(),
+                  String(d.phone || '').trim(),
+                  String(d.vehicle || '').trim(),
+                  String(d.plateNumber || '').trim(),
+                  createdAt,
+                ],
+                (err) => {
+                  if (err) return done(err);
+                  insertDrivers(index + 1, done);
+                }
+              );
+            };
+
+            const insertFactories = (index, done) => {
+              if (index >= factories.length) return done();
+              const f = factories[index];
+              const id = String(f.id || newJadwalId());
+              const createdAt = f.createdAt || new Date().toISOString();
+              db.run(
+                `INSERT INTO jadwal_factories (id, name, address, phone, contact_person, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [
+                  id,
+                  String(f.name || '').trim(),
+                  String(f.address || '').trim(),
+                  String(f.phone || '').trim(),
+                  String(f.contactPerson || '').trim(),
+                  createdAt,
+                ],
+                (err) => {
+                  if (err) return done(err);
+                  insertFactories(index + 1, done);
+                }
+              );
+            };
+
+            const insertSchedules = (index, done) => {
+              if (index >= schedules.length) return done();
+              const s = schedules[index];
+              const id = String(s.id || newJadwalId());
+              const createdAt = s.createdAt || new Date().toISOString();
+              db.run(
+                `INSERT INTO jadwal_schedules
+                   (id, date, supplier_id, driver_id, factory_id, time, notes, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                  id,
+                  String(s.date || '').slice(0, 10),
+                  String(s.supplierId || ''),
+                  String(s.driverId || ''),
+                  String(s.factoryId || ''),
+                  String(s.time || ''),
+                  String(s.notes || ''),
+                  createdAt,
+                ],
+                (err) => {
+                  if (err) return done(err);
+                  insertSchedules(index + 1, done);
+                }
+              );
+            };
+
+            insertDrivers(0, (dErr) => {
+              if (dErr) {
+                console.error('Error inserting jadwal drivers:', dErr);
+                return res.status(500).json({ error: 'Gagal menyimpan driver' });
+              }
+              insertFactories(0, (fErr) => {
+                if (fErr) {
+                  console.error('Error inserting jadwal factories:', fErr);
+                  return res.status(500).json({ error: 'Gagal menyimpan pabrik' });
+                }
+                insertSchedules(0, (sErr) => {
+                  if (sErr) {
+                    console.error('Error inserting jadwal schedules:', sErr);
+                    return res.status(500).json({ error: 'Gagal menyimpan jadwal' });
+                  }
+                  loadAllJadwalData((loadErr, data) => {
+                    if (loadErr) {
+                      return res.json({ message: 'Jadwal berhasil disimpan' });
+                    }
+                    res.json({ message: 'Jadwal berhasil disimpan', data });
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    };
+
+    clearAndInsert();
+  });
+});
+
+router.post('/jadwal-pengambilan/drivers', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { name, phone, vehicle, plateNumber } = req.body || {};
+    if (!String(name || '').trim()) {
+      return res.status(400).json({ error: 'Nama driver wajib diisi' });
+    }
+    const id = newJadwalId();
+    const createdAt = new Date().toISOString();
+    db.run(
+      `INSERT INTO jadwal_drivers (id, name, phone, vehicle, plate_number, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        String(name).trim(),
+        String(phone || '').trim(),
+        String(vehicle || '').trim(),
+        String(plateNumber || '').trim(),
+        createdAt,
+      ],
+      (err) => {
+        if (err) {
+          console.error('Error creating jadwal driver:', err);
+          return res.status(500).json({ error: 'Gagal menambah driver' });
+        }
+        db.get('SELECT * FROM jadwal_drivers WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) {
+            return res.json({
+              data: { id, name: String(name).trim(), phone: '', vehicle: '', plateNumber: '', createdAt },
+            });
+          }
+          res.json({ data: mapDriver(row) });
+        });
+      }
+    );
+  });
+});
+
+router.put('/jadwal-pengambilan/drivers/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    const { name, phone, vehicle, plateNumber } = req.body || {};
+    if (!String(name || '').trim()) {
+      return res.status(400).json({ error: 'Nama driver wajib diisi' });
+    }
+    db.run(
+      `UPDATE jadwal_drivers
+       SET name = ?, phone = ?, vehicle = ?, plate_number = ?
+       WHERE id = ?`,
+      [
+        String(name).trim(),
+        String(phone || '').trim(),
+        String(vehicle || '').trim(),
+        String(plateNumber || '').trim(),
+        id,
+      ],
+      function (err) {
+        if (err) {
+          console.error('Error updating jadwal driver:', err);
+          return res.status(500).json({ error: 'Gagal mengubah driver' });
+        }
+        if (!this.changes) return res.status(404).json({ error: 'Driver tidak ditemukan' });
+        db.get('SELECT * FROM jadwal_drivers WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) return res.json({ message: 'Driver diperbarui' });
+          res.json({ data: mapDriver(row) });
+        });
+      }
+    );
+  });
+});
+
+router.delete('/jadwal-pengambilan/drivers/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    db.run('DELETE FROM jadwal_schedules WHERE driver_id = ?', [id], (sErr) => {
+      if (sErr) {
+        console.error('Error deleting schedules for driver:', sErr);
+        return res.status(500).json({ error: 'Gagal menghapus jadwal terkait driver' });
+      }
+      db.run('DELETE FROM jadwal_drivers WHERE id = ?', [id], function (err) {
+        if (err) {
+          console.error('Error deleting jadwal driver:', err);
+          return res.status(500).json({ error: 'Gagal menghapus driver' });
+        }
+        res.json({ message: 'Driver dihapus', deleted: this.changes || 0 });
+      });
+    });
+  });
+});
+
+router.post('/jadwal-pengambilan/factories', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { name, address, phone, contactPerson } = req.body || {};
+    if (!String(name || '').trim()) {
+      return res.status(400).json({ error: 'Nama pabrik wajib diisi' });
+    }
+    const id = newJadwalId();
+    const createdAt = new Date().toISOString();
+    db.run(
+      `INSERT INTO jadwal_factories (id, name, address, phone, contact_person, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        String(name).trim(),
+        String(address || '').trim(),
+        String(phone || '').trim(),
+        String(contactPerson || '').trim(),
+        createdAt,
+      ],
+      (err) => {
+        if (err) {
+          console.error('Error creating jadwal factory:', err);
+          return res.status(500).json({ error: 'Gagal menambah pabrik' });
+        }
+        db.get('SELECT * FROM jadwal_factories WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) {
+            return res.json({
+              data: {
+                id,
+                name: String(name).trim(),
+                address: '',
+                phone: '',
+                contactPerson: '',
+                createdAt,
+              },
+            });
+          }
+          res.json({ data: mapFactory(row) });
+        });
+      }
+    );
+  });
+});
+
+router.put('/jadwal-pengambilan/factories/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    const { name, address, phone, contactPerson } = req.body || {};
+    if (!String(name || '').trim()) {
+      return res.status(400).json({ error: 'Nama pabrik wajib diisi' });
+    }
+    db.run(
+      `UPDATE jadwal_factories
+       SET name = ?, address = ?, phone = ?, contact_person = ?
+       WHERE id = ?`,
+      [
+        String(name).trim(),
+        String(address || '').trim(),
+        String(phone || '').trim(),
+        String(contactPerson || '').trim(),
+        id,
+      ],
+      function (err) {
+        if (err) {
+          console.error('Error updating jadwal factory:', err);
+          return res.status(500).json({ error: 'Gagal mengubah pabrik' });
+        }
+        if (!this.changes) return res.status(404).json({ error: 'Pabrik tidak ditemukan' });
+        db.get('SELECT * FROM jadwal_factories WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) return res.json({ message: 'Pabrik diperbarui' });
+          res.json({ data: mapFactory(row) });
+        });
+      }
+    );
+  });
+});
+
+router.delete('/jadwal-pengambilan/factories/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    db.run('DELETE FROM jadwal_schedules WHERE factory_id = ?', [id], (sErr) => {
+      if (sErr) {
+        console.error('Error deleting schedules for factory:', sErr);
+        return res.status(500).json({ error: 'Gagal menghapus jadwal terkait pabrik' });
+      }
+      db.run('DELETE FROM jadwal_factories WHERE id = ?', [id], function (err) {
+        if (err) {
+          console.error('Error deleting jadwal factory:', err);
+          return res.status(500).json({ error: 'Gagal menghapus pabrik' });
+        }
+        res.json({ message: 'Pabrik dihapus', deleted: this.changes || 0 });
+      });
+    });
+  });
+});
+
+router.post('/jadwal-pengambilan/schedules', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { date, supplierId, driverId, factoryId, time, notes } = req.body || {};
+    if (!String(date || '').trim() || !String(supplierId || '').trim() || !String(driverId || '').trim()) {
+      return res.status(400).json({ error: 'Tanggal, supplier, dan driver wajib diisi' });
+    }
+    const id = newJadwalId();
+    const createdAt = new Date().toISOString();
+    db.run(
+      `INSERT INTO jadwal_schedules
+         (id, date, supplier_id, driver_id, factory_id, time, notes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        String(date).slice(0, 10),
+        String(supplierId),
+        String(driverId),
+        String(factoryId || ''),
+        String(time || ''),
+        String(notes || ''),
+        createdAt,
+      ],
+      (err) => {
+        if (err) {
+          console.error('Error creating jadwal schedule:', err);
+          return res.status(500).json({ error: 'Gagal menambah jadwal' });
+        }
+        db.get('SELECT * FROM jadwal_schedules WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) {
+            return res.json({
+              data: {
+                id,
+                date: String(date).slice(0, 10),
+                supplierId: String(supplierId),
+                driverId: String(driverId),
+                factoryId: String(factoryId || ''),
+                time: String(time || ''),
+                notes: String(notes || ''),
+                createdAt,
+              },
+            });
+          }
+          res.json({ data: mapSchedule(row) });
+        });
+      }
+    );
+  });
+});
+
+router.put('/jadwal-pengambilan/schedules/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    const { date, supplierId, driverId, factoryId, time, notes } = req.body || {};
+    if (!String(date || '').trim() || !String(supplierId || '').trim() || !String(driverId || '').trim()) {
+      return res.status(400).json({ error: 'Tanggal, supplier, dan driver wajib diisi' });
+    }
+    db.run(
+      `UPDATE jadwal_schedules
+       SET date = ?, supplier_id = ?, driver_id = ?, factory_id = ?, time = ?, notes = ?
+       WHERE id = ?`,
+      [
+        String(date).slice(0, 10),
+        String(supplierId),
+        String(driverId),
+        String(factoryId || ''),
+        String(time || ''),
+        String(notes || ''),
+        id,
+      ],
+      function (err) {
+        if (err) {
+          console.error('Error updating jadwal schedule:', err);
+          return res.status(500).json({ error: 'Gagal mengubah jadwal' });
+        }
+        if (!this.changes) return res.status(404).json({ error: 'Jadwal tidak ditemukan' });
+        db.get('SELECT * FROM jadwal_schedules WHERE id = ?', [id], (getErr, row) => {
+          if (getErr || !row) return res.json({ message: 'Jadwal diperbarui' });
+          res.json({ data: mapSchedule(row) });
+        });
+      }
+    );
+  });
+});
+
+router.delete('/jadwal-pengambilan/schedules/:id', (req, res) => {
+  ensureJadwalTables((readyErr) => {
+    if (readyErr) return res.status(500).json({ error: 'Tabel jadwal belum siap' });
+    const { id } = req.params;
+    db.run('DELETE FROM jadwal_schedules WHERE id = ?', [id], function (err) {
+      if (err) {
+        console.error('Error deleting jadwal schedule:', err);
+        return res.status(500).json({ error: 'Gagal menghapus jadwal' });
+      }
+      res.json({ message: 'Jadwal dihapus', deleted: this.changes || 0 });
+    });
+  });
+});
+
 // One-time migration: restore incoming weights mutated by legacy potong-stok
 runIncomingWeightRestoreMigration(
   restoreIncomingWeightsFromOutgoing,

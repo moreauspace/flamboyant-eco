@@ -27,24 +27,41 @@ export function normalizeData(raw: Partial<JadwalLocalData> & { suppliers?: unkn
   };
 }
 
-export function loadData(): JadwalLocalData {
+/** Cadangan lokal saja — sumber utama sekarang di database server. */
+export function loadLocalBackup(): JadwalLocalData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const empty = normalizeData({});
-      saveData(empty);
-      return empty;
-    }
+    if (!raw) return normalizeData({});
     return normalizeData(JSON.parse(raw) as Partial<JadwalLocalData>);
   } catch {
-    const empty = normalizeData({});
-    saveData(empty);
-    return empty;
+    return normalizeData({});
   }
 }
 
+export function saveLocalBackup(data: JadwalLocalData): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore quota / private mode failures
+  }
+}
+
+export function clearLocalBackup(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/** @deprecated gunakan loadLocalBackup — tetap diekspor untuk kompatibilitas */
+export function loadData(): JadwalLocalData {
+  return loadLocalBackup();
+}
+
+/** @deprecated gunakan saveLocalBackup */
 export function saveData(data: JadwalLocalData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  saveLocalBackup(data);
 }
 
 export function isValidLocalData(value: unknown): value is JadwalLocalData {

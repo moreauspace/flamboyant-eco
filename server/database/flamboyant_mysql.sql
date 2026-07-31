@@ -253,6 +253,40 @@ CREATE TABLE gelondong_stock (
     FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+CREATE TABLE jadwal_drivers (
+  id VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  phone VARCHAR(100) NULL,
+  vehicle VARCHAR(255) NULL,
+  plate_number VARCHAR(100) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB;
+
+CREATE TABLE jadwal_factories (
+  id VARCHAR(64) NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  address TEXT NULL,
+  phone VARCHAR(100) NULL,
+  contact_person VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB;
+
+CREATE TABLE jadwal_schedules (
+  id VARCHAR(64) NOT NULL,
+  date DATE NOT NULL,
+  supplier_id VARCHAR(64) NOT NULL,
+  driver_id VARCHAR(64) NOT NULL,
+  factory_id VARCHAR(64) NULL,
+  time VARCHAR(20) NULL,
+  notes TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_jadwal_schedules_date (date),
+  KEY idx_jadwal_schedules_driver (driver_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE customers (
   id INT NOT NULL AUTO_INCREMENT,
   customer_name VARCHAR(255) NOT NULL,

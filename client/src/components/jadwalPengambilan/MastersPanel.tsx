@@ -10,12 +10,12 @@ interface MastersPanelProps {
   drivers: Driver[];
   factories: Factory[];
   schedules: Schedule[];
-  onAddDriver: (data: Omit<Driver, 'id' | 'createdAt'>) => void;
-  onUpdateDriver: (id: string, data: Omit<Driver, 'id' | 'createdAt'>) => void;
-  onDeleteDriver: (id: string) => void;
-  onAddFactory: (data: Omit<Factory, 'id' | 'createdAt'>) => void;
-  onUpdateFactory: (id: string, data: Omit<Factory, 'id' | 'createdAt'>) => void;
-  onDeleteFactory: (id: string) => void;
+  onAddDriver: (data: Omit<Driver, 'id' | 'createdAt'>) => void | Promise<unknown>;
+  onUpdateDriver: (id: string, data: Omit<Driver, 'id' | 'createdAt'>) => void | Promise<unknown>;
+  onDeleteDriver: (id: string) => void | Promise<unknown>;
+  onAddFactory: (data: Omit<Factory, 'id' | 'createdAt'>) => void | Promise<unknown>;
+  onUpdateFactory: (id: string, data: Omit<Factory, 'id' | 'createdAt'>) => void | Promise<unknown>;
+  onDeleteFactory: (id: string) => void | Promise<unknown>;
 }
 
 type DriverForm = Omit<Driver, 'id' | 'createdAt'>;
@@ -171,12 +171,16 @@ const MastersPanel: React.FC<MastersPanelProps> = ({
           <Modal title={editingDriver ? 'Edit sopir' : 'Tambah sopir'} onClose={() => setFormOpen(false)}>
             <form
               className="jp-form-stack"
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (!driverForm.name.trim()) return;
-                if (editingDriver) onUpdateDriver(editingDriver.id, driverForm);
-                else onAddDriver(driverForm);
-                setFormOpen(false);
+                try {
+                  if (editingDriver) await onUpdateDriver(editingDriver.id, driverForm);
+                  else await onAddDriver(driverForm);
+                  setFormOpen(false);
+                } catch (err: any) {
+                  alert(err?.response?.data?.error || 'Gagal menyimpan driver');
+                }
               }}
             >
               <div className="jp-field">
@@ -232,9 +236,13 @@ const MastersPanel: React.FC<MastersPanelProps> = ({
               <button
                 type="button"
                 className="jp-btn jp-btn-danger"
-                onClick={() => {
-                  onDeleteDriver(deletingDriver.id);
-                  setDeletingDriver(null);
+                onClick={async () => {
+                  try {
+                    await onDeleteDriver(deletingDriver.id);
+                    setDeletingDriver(null);
+                  } catch (err: any) {
+                    alert(err?.response?.data?.error || 'Gagal menghapus driver');
+                  }
                 }}
               >
                 Hapus
@@ -326,12 +334,16 @@ const MastersPanel: React.FC<MastersPanelProps> = ({
         >
           <form
             className="jp-form-stack"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!factoryForm.name.trim()) return;
-              if (editingFactory) onUpdateFactory(editingFactory.id, factoryForm);
-              else onAddFactory(factoryForm);
-              setFormOpen(false);
+              try {
+                if (editingFactory) await onUpdateFactory(editingFactory.id, factoryForm);
+                else await onAddFactory(factoryForm);
+                setFormOpen(false);
+              } catch (err: any) {
+                alert(err?.response?.data?.error || 'Gagal menyimpan pabrik');
+              }
             }}
           >
             <div className="jp-field">
@@ -387,9 +399,13 @@ const MastersPanel: React.FC<MastersPanelProps> = ({
             <button
               type="button"
               className="jp-btn jp-btn-danger"
-              onClick={() => {
-                onDeleteFactory(deletingFactory.id);
-                setDeletingFactory(null);
+              onClick={async () => {
+                try {
+                  await onDeleteFactory(deletingFactory.id);
+                  setDeletingFactory(null);
+                } catch (err: any) {
+                  alert(err?.response?.data?.error || 'Gagal menghapus pabrik');
+                }
               }}
             >
               Hapus

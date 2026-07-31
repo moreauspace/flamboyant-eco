@@ -52,6 +52,8 @@ function writeDismissed(map: Record<string, string[]>) {
 const JadwalPengambilan: React.FC = () => {
   const {
     data,
+    loading,
+    error,
     addDriver,
     updateDriver,
     deleteDriver,
@@ -200,6 +202,12 @@ const JadwalPengambilan: React.FC = () => {
       </div>
 
       <div className="jp-main">
+        {loading && (
+          <div className="jp-loading-banner">Memuat jadwal dari server…</div>
+        )}
+        {error && !loading && (
+          <div className="jp-error-banner">{error}</div>
+        )}
         {(grouped['H-1'].length > 0 || grouped['H-2'].length > 0) && (
           <section className="jp-reminder-section">
             <div className="jp-reminder-section-head">
@@ -531,10 +539,14 @@ const JadwalPengambilan: React.FC = () => {
             setScheduleForm({ open: false, editing: null });
             setView(section);
           }}
-          onSubmit={(payload) => {
-            if (scheduleForm.editing) updateSchedule(scheduleForm.editing.id, payload);
-            else addSchedule(payload);
-            setScheduleForm({ open: false, editing: null });
+          onSubmit={async (payload) => {
+            try {
+              if (scheduleForm.editing) await updateSchedule(scheduleForm.editing.id, payload);
+              else await addSchedule(payload);
+              setScheduleForm({ open: false, editing: null });
+            } catch (err: any) {
+              alert(err?.response?.data?.error || 'Gagal menyimpan jadwal');
+            }
           }}
         />
       )}
@@ -553,9 +565,13 @@ const JadwalPengambilan: React.FC = () => {
             <button
               type="button"
               className="jp-btn jp-btn-danger"
-              onClick={() => {
-                deleteSchedule(deletingSchedule.id);
-                setDeletingSchedule(null);
+              onClick={async () => {
+                try {
+                  await deleteSchedule(deletingSchedule.id);
+                  setDeletingSchedule(null);
+                } catch (err: any) {
+                  alert(err?.response?.data?.error || 'Gagal menghapus jadwal');
+                }
               }}
             >
               Hapus
@@ -633,7 +649,7 @@ function ScheduleFormModal({
   factories: ReturnType<typeof useJadwalData>['data']['factories'];
   schedules: Schedule[];
   initial?: Schedule | null;
-  onSubmit: (data: Omit<Schedule, 'id' | 'createdAt'>) => void;
+  onSubmit: (data: Omit<Schedule, 'id' | 'createdAt'>) => void | Promise<unknown>;
   onClose: () => void;
   onOpenMaster: (section: 'drivers' | 'factories') => void;
 }) {
@@ -643,6 +659,7 @@ function ScheduleFormModal({
   const [time, setTime] = useState(initial?.time ?? '08:00');
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const availability = useMemo(
     () => getDriverAvailabilityForDate(drivers, schedules, suppliers, date),
@@ -697,13 +714,21 @@ function ScheduleFormModal({
       ) : (
         <form
           className="jp-form-stack"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             if (!supplierId || !driverId) {
               setError('Pilih supplier dan sopir terlebih dahulu.');
               return;
             }
-            onSubmit({ date, supplierId, driverId, factoryId, time, notes });
+            try {
+              setSaving(true);
+              setError('');
+              await onSubmit({ date, supplierId, driverId, factoryId, time, notes });
+            } catch (err: any) {
+              setError(err?.response?.data?.error || 'Gagal menyimpan jadwal');
+            } finally {
+              setSaving(false);
+            }
           }}
         >
           <div className="jp-field">
@@ -787,8 +812,8 @@ function ScheduleFormModal({
             <button type="button" className="jp-btn jp-btn-ghost" onClick={onClose}>
               Batal
             </button>
-            <button type="submit" className="jp-btn jp-btn-primary">
-              {initial ? 'Simpan' : 'Tambah'}
+            <button type="submit" className="jp-btn jp-btn-primary" disabled={saving}>
+              {saving ? 'Menyimpan…' : initial ? 'Simpan' : 'Tambah'}
             </button>
           </div>
         </form>
