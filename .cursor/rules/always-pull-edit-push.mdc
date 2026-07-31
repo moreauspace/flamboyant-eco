@@ -1,0 +1,16 @@
+---
+description: Always pull, commit local edits, and push to git after each user task
+alwaysApply: true
+---
+
+# Git workflow after every task
+
+For every user request that results in code or config changes in this repo:
+
+1. **Pull first** — run `git pull` before editing (or at the start of the task).
+2. **Edit locally** — make all requested changes in the working tree.
+3. **Push when done** — after finishing the task, stage relevant files, create a commit, and `git push` to the remote **without waiting for the user to ask**.
+
+Follow the existing commit safety rules (no force push to main, no secrets, PowerShell-compatible commit messages, verify status after push).
+
+If there is nothing to commit, skip commit/push. If pull has conflicts, resolve or report them before continuing.

@@ -20,6 +20,20 @@ export type SuratJalanPrintParams = {
   copiesPerPage?: 1 | 2 | 3;
 };
 
+/**
+ * Nama customer di surat jalan bisa disederhanakan.
+ * Contoh: NASO SUPER / NASO 1 / NASO 2 / NASO KALIMANTAN 2 → "NASO"
+ */
+export const formatCustomerNameForSuratJalan = (name: string): string => {
+  const raw = String(name || '').trim();
+  if (!raw) return raw;
+  const upper = raw.toUpperCase().replace(/\s+/g, ' ');
+  if (upper === 'NASO' || upper.startsWith('NASO ')) {
+    return 'NASO';
+  }
+  return raw;
+};
+
 const getTonase = (weight?: number | string, speleng?: number | string) =>
   (parseFloat(String(weight ?? 0)) || 0) + (parseFloat(String(speleng ?? 0)) || 0);
 
@@ -73,6 +87,8 @@ const buildCopyHtml = (params: SuratJalanPrintParams & { origin: string }) => {
     origin,
   } = params;
 
+  const displayCustomerName = formatCustomerNameForSuratJalan(customerName);
+
   const rowsHtml = items
     .map(
       (item, idx) => `
@@ -98,7 +114,7 @@ const buildCopyHtml = (params: SuratJalanPrintParams & { origin: string }) => {
         <div class="right-info">
           <div class="meta-line">${tanggalDisplay}</div>
           <div class="meta-line">Kepada Yth.</div>
-          <div class="meta-line customer-name">${customerName}</div>
+          <div class="meta-line customer-name">${displayCustomerName}</div>
           <div class="meta-line address">${customerAddress || '-'}</div>
         </div>
       </div>
