@@ -1665,6 +1665,24 @@ router.delete('/mutations/:id', (req, res) => {
   });
 });
 
+router.put('/mutations/:id', (req, res) => {
+  const { id } = req.params;
+  const description = req.body.description != null ? String(req.body.description) : null;
+  if (description == null) {
+    return res.status(400).json({ error: 'Keterangan diperlukan' });
+  }
+
+  db.run(
+    'UPDATE money_mutations SET description = ? WHERE id = ?',
+    [description, id],
+    function (err) {
+      if (err) return res.status(500).json({ error: 'Error mengupdate keterangan' });
+      if (this.changes === 0) return res.status(404).json({ error: 'Mutasi tidak ditemukan' });
+      res.json({ message: 'Keterangan berhasil diupdate', description });
+    }
+  );
+});
+
 // --- Laporan Keuangan (dari mutasi — tanpa rekap manual) ---
 
 router.get('/laporan/summary', (req, res) => {

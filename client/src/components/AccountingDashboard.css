@@ -420,6 +420,26 @@ tbody tr:hover {
   background: #45a049;
 }
 
+.mutasi-edit-input {
+  width: 100%;
+  min-width: 180px;
+  padding: 6px 8px;
+  border: 1px solid #93c5fd;
+  border-radius: 5px;
+  font-size: 13px;
+}
+
+.mutasi-aksi {
+  white-space: nowrap;
+}
+
+.mutasi-aksi .btn-primary,
+.mutasi-aksi .btn-secondary {
+  padding: 6px 10px;
+  margin-right: 5px;
+  font-size: 12px;
+}
+
 .btn-delete {
   padding: 6px 12px;
   background: #f44336;

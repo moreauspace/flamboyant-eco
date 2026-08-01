@@ -67,6 +67,9 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
     date: new Date().toISOString().slice(0, 10),
     description: '',
   });
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editDescription, setEditDescription] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     axios.get('/api/accounting/money-accounts').then((r) => setAccounts(r.data.data || [])).catch(() => {});
@@ -172,6 +175,33 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
       fetchMutations();
     } catch (err: any) {
       alert(err.response?.data?.error || 'Tidak bisa dihapus');
+    }
+  };
+
+  const startEditDescription = (m: Mutation) => {
+    setEditingId(m.id);
+    setEditDescription(m.description || '');
+  };
+
+  const cancelEditDescription = () => {
+    setEditingId(null);
+    setEditDescription('');
+  };
+
+  const saveEditDescription = async (id: number) => {
+    setSavingEdit(true);
+    try {
+      await axios.put(`/api/accounting/mutations/${id}`, {
+        description: editDescription,
+      });
+      setMutations((prev) =>
+        prev.map((row) => (row.id === id ? { ...row, description: editDescription } : row))
+      );
+      cancelEditDescription();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Gagal menyimpan keterangan');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -434,11 +464,57 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
                     <td className={m.direction === 'in' ? 'amount-income' : 'amount-outcome'}>
                       {m.direction === 'in' ? '+' : '-'} {formatCurrency(m.amount)}
                     </td>
-                    <td>{m.description || '-'}</td>
-                    <td><small>{SOURCE_LABEL[m.source_type] || m.source_type}</small></td>
                     <td>
-                      {(m.source_type === 'manual' || m.source_type === 'transfer') && (
-                        <button className="btn-delete" onClick={() => handleDelete(m.id)}>Hapus</button>
+                      {editingId === m.id ? (
+                        <input
+                          className="mutasi-edit-input"
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              saveEditDescription(m.id);
+                            }
+                            if (e.key === 'Escape') cancelEditDescription();
+                          }}
+                          autoFocus
+                        />
+                      ) : (
+                        m.description || '-'
+                      )}
+                    </td>
+                    <td><small>{SOURCE_LABEL[m.source_type] || m.source_type}</small></td>
+                    <td className="mutasi-aksi">
+                      {editingId === m.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            disabled={savingEdit}
+                            onClick={() => saveEditDescription(m.id)}
+                          >
+                            Simpan
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={savingEdit}
+                            onClick={cancelEditDescription}
+                          >
+                            Batal
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="btn-edit" onClick={() => startEditDescription(m)}>
+                            Edit
+                          </button>
+                          {(m.source_type === 'manual' || m.source_type === 'transfer') && (
+                            <button type="button" className="btn-delete" onClick={() => handleDelete(m.id)}>
+                              Hapus
+                            </button>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
