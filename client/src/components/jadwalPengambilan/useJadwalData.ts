@@ -46,9 +46,25 @@ export function useJadwalData() {
         if (!hasAnyData(serverData)) {
           const local = loadLocalBackup();
           if (hasAnyData(local)) {
-            const migrateRes = await axios.put('/api/purchasing/jadwal-pengambilan', local);
-            serverData = (migrateRes.data.data || local) as JadwalLocalData;
-            clearLocalBackup();
+            try {
+              const migrateRes = await axios.put('/api/purchasing/jadwal-pengambilan', local);
+              serverData = (migrateRes.data.data || local) as JadwalLocalData;
+              clearLocalBackup();
+            } catch (migrateErr: any) {
+              // Tetap tampilkan data lokal, tapi jangan anggap migrasi sukses
+              if (cancelled) return;
+              setData(local);
+              saveLocalBackup(local);
+              const detail = migrateErr?.response?.data?.detail;
+              setError(
+                detail
+                  ? `Gagal sinkron driver ke server: ${detail}`
+                  : migrateErr?.response?.data?.error ||
+                      'Gagal menyimpan driver ke server. Menampilkan cadangan lokal.',
+              );
+              setLoading(false);
+              return;
+            }
           }
         }
 
@@ -62,8 +78,10 @@ export function useJadwalData() {
         const local = loadLocalBackup();
         setData(local);
         setError(
-          err?.response?.data?.error ||
-            'Gagal memuat jadwal dari server. Menampilkan cadangan lokal.',
+          err?.response?.data?.detail
+            ? `${err?.response?.data?.error || 'Gagal memuat jadwal'}: ${err.response.data.detail}`
+            : err?.response?.data?.error ||
+                'Gagal memuat jadwal dari server. Menampilkan cadangan lokal.',
         );
       } finally {
         if (!cancelled) setLoading(false);

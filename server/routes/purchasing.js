@@ -3511,6 +3511,8 @@ const {
   mapDriver,
   mapFactory,
   mapSchedule,
+  toSqlDateTime,
+  toSqlDate,
 } = require('../utils/jadwalPengambilan');
 
 const newJadwalId = () =>
@@ -3562,17 +3564,19 @@ router.put('/jadwal-pengambilan', (req, res) => {
             const insertDrivers = (index, done) => {
               if (index >= drivers.length) return done();
               const d = drivers[index];
-              const id = String(d.id || newJadwalId());
-              const createdAt = d.createdAt || new Date().toISOString();
+              const name = String(d.name || '').trim();
+              if (!name) return insertDrivers(index + 1, done);
+              const id = String(d.id || newJadwalId()).slice(0, 64);
+              const createdAt = toSqlDateTime(d.createdAt);
               db.run(
                 `INSERT INTO jadwal_drivers (id, name, phone, vehicle, plate_number, created_at)
                  VALUES (?, ?, ?, ?, ?, ?)`,
                 [
                   id,
-                  String(d.name || '').trim(),
-                  String(d.phone || '').trim(),
-                  String(d.vehicle || '').trim(),
-                  String(d.plateNumber || '').trim(),
+                  name,
+                  String(d.phone || '').trim().slice(0, 100),
+                  String(d.vehicle || '').trim().slice(0, 255),
+                  String(d.plateNumber || '').trim().slice(0, 100),
                   createdAt,
                 ],
                 (err) => {
@@ -3585,17 +3589,19 @@ router.put('/jadwal-pengambilan', (req, res) => {
             const insertFactories = (index, done) => {
               if (index >= factories.length) return done();
               const f = factories[index];
-              const id = String(f.id || newJadwalId());
-              const createdAt = f.createdAt || new Date().toISOString();
+              const name = String(f.name || '').trim();
+              if (!name) return insertFactories(index + 1, done);
+              const id = String(f.id || newJadwalId()).slice(0, 64);
+              const createdAt = toSqlDateTime(f.createdAt);
               db.run(
                 `INSERT INTO jadwal_factories (id, name, address, phone, contact_person, created_at)
                  VALUES (?, ?, ?, ?, ?, ?)`,
                 [
                   id,
-                  String(f.name || '').trim(),
+                  name,
                   String(f.address || '').trim(),
-                  String(f.phone || '').trim(),
-                  String(f.contactPerson || '').trim(),
+                  String(f.phone || '').trim().slice(0, 100),
+                  String(f.contactPerson || '').trim().slice(0, 255),
                   createdAt,
                 ],
                 (err) => {
@@ -3608,19 +3614,23 @@ router.put('/jadwal-pengambilan', (req, res) => {
             const insertSchedules = (index, done) => {
               if (index >= schedules.length) return done();
               const s = schedules[index];
-              const id = String(s.id || newJadwalId());
-              const createdAt = s.createdAt || new Date().toISOString();
+              const id = String(s.id || newJadwalId()).slice(0, 64);
+              const createdAt = toSqlDateTime(s.createdAt);
+              const date = toSqlDate(s.date);
+              const supplierId = String(s.supplierId || '').slice(0, 64);
+              const driverId = String(s.driverId || '').slice(0, 64);
+              if (!date || !supplierId || !driverId) return insertSchedules(index + 1, done);
               db.run(
                 `INSERT INTO jadwal_schedules
                    (id, date, supplier_id, driver_id, factory_id, time, notes, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                   id,
-                  String(s.date || '').slice(0, 10),
-                  String(s.supplierId || ''),
-                  String(s.driverId || ''),
-                  String(s.factoryId || ''),
-                  String(s.time || ''),
+                  date,
+                  supplierId,
+                  driverId,
+                  String(s.factoryId || '').slice(0, 64) || null,
+                  String(s.time || '').slice(0, 20),
                   String(s.notes || ''),
                   createdAt,
                 ],
@@ -3634,17 +3644,26 @@ router.put('/jadwal-pengambilan', (req, res) => {
             insertDrivers(0, (dErr) => {
               if (dErr) {
                 console.error('Error inserting jadwal drivers:', dErr);
-                return res.status(500).json({ error: 'Gagal menyimpan driver' });
+                return res.status(500).json({
+                  error: 'Gagal menyimpan driver',
+                  detail: dErr.message || String(dErr),
+                });
               }
               insertFactories(0, (fErr) => {
                 if (fErr) {
                   console.error('Error inserting jadwal factories:', fErr);
-                  return res.status(500).json({ error: 'Gagal menyimpan pabrik' });
+                  return res.status(500).json({
+                    error: 'Gagal menyimpan pabrik',
+                    detail: fErr.message || String(fErr),
+                  });
                 }
                 insertSchedules(0, (sErr) => {
                   if (sErr) {
                     console.error('Error inserting jadwal schedules:', sErr);
-                    return res.status(500).json({ error: 'Gagal menyimpan jadwal' });
+                    return res.status(500).json({
+                      error: 'Gagal menyimpan jadwal',
+                      detail: sErr.message || String(sErr),
+                    });
                   }
                   loadAllJadwalData((loadErr, data) => {
                     if (loadErr) {
@@ -3672,27 +3691,37 @@ router.post('/jadwal-pengambilan/drivers', (req, res) => {
       return res.status(400).json({ error: 'Nama driver wajib diisi' });
     }
     const id = newJadwalId();
-    const createdAt = new Date().toISOString();
+    const createdAt = toSqlDateTime(null);
     db.run(
       `INSERT INTO jadwal_drivers (id, name, phone, vehicle, plate_number, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
         id,
         String(name).trim(),
-        String(phone || '').trim(),
-        String(vehicle || '').trim(),
-        String(plateNumber || '').trim(),
+        String(phone || '').trim().slice(0, 100),
+        String(vehicle || '').trim().slice(0, 255),
+        String(plateNumber || '').trim().slice(0, 100),
         createdAt,
       ],
       (err) => {
         if (err) {
           console.error('Error creating jadwal driver:', err);
-          return res.status(500).json({ error: 'Gagal menambah driver' });
+          return res.status(500).json({
+            error: 'Gagal menambah driver',
+            detail: err.message || String(err),
+          });
         }
         db.get('SELECT * FROM jadwal_drivers WHERE id = ?', [id], (getErr, row) => {
           if (getErr || !row) {
             return res.json({
-              data: { id, name: String(name).trim(), phone: '', vehicle: '', plateNumber: '', createdAt },
+              data: {
+                id,
+                name: String(name).trim(),
+                phone: String(phone || '').trim(),
+                vehicle: String(vehicle || '').trim(),
+                plateNumber: String(plateNumber || '').trim(),
+                createdAt,
+              },
             });
           }
           res.json({ data: mapDriver(row) });
@@ -3764,7 +3793,7 @@ router.post('/jadwal-pengambilan/factories', (req, res) => {
       return res.status(400).json({ error: 'Nama pabrik wajib diisi' });
     }
     const id = newJadwalId();
-    const createdAt = new Date().toISOString();
+    const createdAt = toSqlDateTime(null);
     db.run(
       `INSERT INTO jadwal_factories (id, name, address, phone, contact_person, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -3772,8 +3801,8 @@ router.post('/jadwal-pengambilan/factories', (req, res) => {
         id,
         String(name).trim(),
         String(address || '').trim(),
-        String(phone || '').trim(),
-        String(contactPerson || '').trim(),
+        String(phone || '').trim().slice(0, 100),
+        String(contactPerson || '').trim().slice(0, 255),
         createdAt,
       ],
       (err) => {
@@ -3863,18 +3892,18 @@ router.post('/jadwal-pengambilan/schedules', (req, res) => {
       return res.status(400).json({ error: 'Tanggal, supplier, dan driver wajib diisi' });
     }
     const id = newJadwalId();
-    const createdAt = new Date().toISOString();
+    const createdAt = toSqlDateTime(null);
     db.run(
       `INSERT INTO jadwal_schedules
          (id, date, supplier_id, driver_id, factory_id, time, notes, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
-        String(date).slice(0, 10),
-        String(supplierId),
-        String(driverId),
-        String(factoryId || ''),
-        String(time || ''),
+        toSqlDate(date),
+        String(supplierId).slice(0, 64),
+        String(driverId).slice(0, 64),
+        String(factoryId || '').slice(0, 64) || null,
+        String(time || '').slice(0, 20),
         String(notes || ''),
         createdAt,
       ],
@@ -3888,7 +3917,7 @@ router.post('/jadwal-pengambilan/schedules', (req, res) => {
             return res.json({
               data: {
                 id,
-                date: String(date).slice(0, 10),
+                date: toSqlDate(date),
                 supplierId: String(supplierId),
                 driverId: String(driverId),
                 factoryId: String(factoryId || ''),
@@ -3918,11 +3947,11 @@ router.put('/jadwal-pengambilan/schedules/:id', (req, res) => {
        SET date = ?, supplier_id = ?, driver_id = ?, factory_id = ?, time = ?, notes = ?
        WHERE id = ?`,
       [
-        String(date).slice(0, 10),
-        String(supplierId),
-        String(driverId),
-        String(factoryId || ''),
-        String(time || ''),
+        toSqlDate(date),
+        String(supplierId).slice(0, 64),
+        String(driverId).slice(0, 64),
+        String(factoryId || '').slice(0, 64) || null,
+        String(time || '').slice(0, 20),
         String(notes || ''),
         id,
       ],
