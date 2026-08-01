@@ -67,6 +67,9 @@ function buildFilters(query) {
   if (plantId) {
     where += ' AND c.plant_id = ?';
     params.push(plantId);
+  } else {
+    // Akuntansi: exclude Flamboyant Plastik PET
+    where += ' AND (c.plant_id IS NULL OR c.plant_id = 1)';
   }
   if (category) {
     where += ' AND c.category = ?';
@@ -81,7 +84,7 @@ function validateCategory(type, category) {
   return valid.includes(category);
 }
 
-// Get all plants
+// Get all plants (akuntansi: hanya Gilingan)
 router.get('/plants', (req, res) => {
   db.all('SELECT id, code, name FROM plants ORDER BY id', [], (err, rows) => {
     if (err) {
@@ -91,6 +94,19 @@ router.get('/plants', (req, res) => {
     res.json({ data: normalizeRows(gilinganRows) });
   });
 });
+
+function isAccountingPlant(plant) {
+  const code = String(plant?.code || '').toLowerCase();
+  return code === 'gilingan' || Number(plant?.id) === 1 || Number(plant?.plant_id) === 1;
+}
+
+function assertAccountingPlant(plant) {
+  if (!plant) return 'Pabrik tidak valid';
+  if (String(plant.code || '').toLowerCase() === 'pet' || Number(plant.id) === 2) {
+    return 'Pabrik PET tidak digunakan di akuntansi';
+  }
+  return null;
+}
 
 // Get categories
 router.get('/categories', (req, res) => {
@@ -177,7 +193,9 @@ router.get('/cashflow/summary/by-plant', (req, res) => {
           return res.status(500).json({ error: 'Error mengambil data pabrik' });
         }
 
-        const byPlant = plants.map((plant) => ({
+        const byPlant = plants
+          .filter((plant) => isAccountingPlant(plant))
+          .map((plant) => ({
           plant_id: plant.id,
           plant_code: plant.code,
           plant_name: plant.name,
@@ -278,9 +296,10 @@ router.post('/cashflow', (req, res) => {
     return res.status(400).json({ error: 'Kategori tidak valid' });
   }
 
-  db.get('SELECT id FROM plants WHERE id = ?', [plant_id], (err, plant) => {
-    if (err || !plant) {
-      return res.status(400).json({ error: 'Pabrik tidak valid' });
+  db.get('SELECT id, code FROM plants WHERE id = ?', [plant_id], (err, plant) => {
+    const plantErr = err ? 'Pabrik tidak valid' : assertAccountingPlant(plant);
+    if (plantErr) {
+      return res.status(400).json({ error: plantErr });
     }
 
     db.run(
@@ -337,9 +356,10 @@ router.put('/cashflow/:id', (req, res) => {
     return res.status(400).json({ error: 'Kategori tidak valid' });
   }
 
-  db.get('SELECT id FROM plants WHERE id = ?', [plant_id], (err, plant) => {
-    if (err || !plant) {
-      return res.status(400).json({ error: 'Pabrik tidak valid' });
+  db.get('SELECT id, code FROM plants WHERE id = ?', [plant_id], (err, plant) => {
+    const plantErr = err ? 'Pabrik tidak valid' : assertAccountingPlant(plant);
+    if (plantErr) {
+      return res.status(400).json({ error: plantErr });
     }
 
     db.run(
@@ -1316,7 +1336,9 @@ router.get('/money-accounts', (req, res) => {
   let query = `SELECT a.*, p.name as plant_name, p.code as plant_code
                FROM money_accounts a
                LEFT JOIN plants p ON p.id = a.plant_id
-               WHERE a.is_active = 1`;
+               WHERE a.is_active = 1
+                 AND (a.plant_id IS NULL OR a.plant_id = 1 OR LOWER(COALESCE(p.code, '')) = 'gilingan')
+                 AND LOWER(COALESCE(a.name, '')) NOT LIKE '%pet%'`;
   const params = [];
   if (type) {
     query += ' AND a.type = ?';
@@ -1416,6 +1438,8 @@ router.get('/mutations', (req, res) => {
   if (plantId) {
     query += ' AND m.plant_id = ?';
     params.push(plantId);
+  } else {
+    query += ' AND (m.plant_id IS NULL OR m.plant_id = 1)';
   }
   if (startDate) {
     query += ' AND m.date >= ?';
@@ -1432,6 +1456,9 @@ router.get('/mutations', (req, res) => {
   if (sourceType) {
     query += ' AND m.source_type = ?';
     params.push(sourceType);
+  } else {
+    // Tagihan supplier (manager) tidak ditampilkan di Mutasi Bank/Kas
+    query += " AND m.source_type <> 'tagihan_supplier'";
   }
   if (direction) {
     query += ' AND m.direction = ?';

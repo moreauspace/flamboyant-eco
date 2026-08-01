@@ -3,7 +3,6 @@ const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
 const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildOngkosLines, summarizeOngkosLines } = require('../utils/notaPembelianHtml');
-const { postTagihanSupplierPayment } = require('../utils/moneyMutation');
 const { supplierBillableAmount } = require('../utils/barterHelpers');
 const accountingPost = require('../utils/accountingPost');
 
@@ -404,34 +403,23 @@ router.put('/tagihan-supplier/lunas', (req, res) => {
           (summary.nominal_total || 0) - (Number(summary.payment_paid_amount) || 0)
         );
 
-        postTagihanSupplierPayment(
-          {
-            supplier: supplier_name,
+        // Tagihan supplier (manager) tidak dicatat di Mutasi Bank.
+        accountingPost
+          .postSupplierPayment({
+            paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount || summary.nominal_total}`,
+            amount: payAmount || summary.nominal_total,
             date: arrival_date,
-            payAmount: payAmount || summary.nominal_total,
-            plantId: null,
+            cashType: 'bank',
             createdBy: req.user.id,
-            moneyAccountId: req.body.account_id || null,
-          },
-          (mErr) => {
-            if (mErr) console.error('Error mutasi tagihan supplier:', mErr.message);
-            accountingPost
-              .postSupplierPayment({
-                paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount || summary.nominal_total}`,
-                amount: payAmount || summary.nominal_total,
-                date: arrival_date,
-                cashType: 'bank',
-                createdBy: req.user.id,
-                supplierName: supplier_name,
-              })
-              .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
-            res.json({
-              message: 'Tagihan supplier berhasil ditandai lunas (tercatat di mutasi)',
-              payment_status: 'paid',
-              payment_paid_amount: summary.nominal_total,
-            });
-          }
-        );
+            supplierName: supplier_name,
+          })
+          .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
+
+        res.json({
+          message: 'Tagihan supplier berhasil ditandai lunas',
+          payment_status: 'paid',
+          payment_paid_amount: summary.nominal_total,
+        });
       }
     );
   });
@@ -490,37 +478,26 @@ router.put('/tagihan-supplier/bayar-sebagian', (req, res) => {
           return res.status(404).json({ error: 'Nota tidak ditemukan' });
         }
 
-        postTagihanSupplierPayment(
-          {
-            supplier: supplier_name,
+        // Tagihan supplier (manager) tidak dicatat di Mutasi Bank.
+        accountingPost
+          .postSupplierPayment({
+            paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount}`,
+            amount: payAmount,
             date: arrival_date,
-            payAmount,
-            plantId: null,
+            cashType: 'bank',
             createdBy: req.user.id,
-            moneyAccountId: req.body.account_id || null,
-          },
-          (mErr) => {
-            if (mErr) console.error('Error mutasi bayar sebagian supplier:', mErr.message);
-            accountingPost
-              .postSupplierPayment({
-                paymentKey: `ts_${supplier_name}_${arrival_date}_${Date.now()}_${payAmount}`,
-                amount: payAmount,
-                date: arrival_date,
-                cashType: 'bank',
-                createdBy: req.user.id,
-                supplierName: supplier_name,
-              })
-              .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
-            res.json({
-              message: updatedInfo.payment_status === 'paid'
-                ? 'Tagihan supplier berhasil dilunasi (tercatat di mutasi)'
-                : 'Pembayaran sebagian supplier berhasil dicatat (tercatat di mutasi)',
-              payment_status: updatedInfo.payment_status,
-              payment_paid_amount: updatedInfo.payment_paid_amount,
-              sisa_tagihan: updatedInfo.nominal,
-            });
-          }
-        );
+            supplierName: supplier_name,
+          })
+          .catch((jErr) => console.error('Jurnal pembayaran supplier gagal:', jErr.message));
+
+        res.json({
+          message: updatedInfo.payment_status === 'paid'
+            ? 'Tagihan supplier berhasil dilunasi'
+            : 'Pembayaran sebagian supplier berhasil dicatat',
+          payment_status: updatedInfo.payment_status,
+          payment_paid_amount: updatedInfo.payment_paid_amount,
+          sisa_tagihan: updatedInfo.nominal,
+        });
       }
     );
   });

@@ -718,11 +718,11 @@ INSERT INTO users (id, username, password, password_plain, role, phone_number) V
   (3, 'sales', '$2a$10$TTUHhptdeREXzz1Yuh5.Q.JWeN96dTMe1J0xAGCO5uUcRo2qN11tu', 'sales123', 'sales', '+6282222222222'),
   (4, 'accounting', '$2a$10$ORlHpyaUu/gH0gYry6CQ1OooIrMycDS1zxdekQkIdHxfEMJGVj/xy', 'accounting123', 'accounting', '+6283333333333');
 
--- Default wallets (Kas + Bank per pabrik)
+-- Default wallets (hanya Gilingan aktif di akuntansi; PET nonaktif)
 INSERT INTO money_accounts (id, name, type, bank_name, account_number, plant_id, opening_balance, is_active, created_by) VALUES
   (1, 'Kas Gilingan', 'kas', NULL, NULL, 1, 0, 1, NULL),
-  (2, 'Kas PET', 'kas', NULL, NULL, 2, 0, 1, NULL),
+  (2, 'Kas PET', 'kas', NULL, NULL, 2, 0, 0, NULL),
   (3, 'Bank Gilingan', 'bank', 'BCA', '-', 1, 0, 1, NULL),
-  (4, 'Bank PET', 'bank', 'BCA', '-', 2, 0, 1, NULL);
+  (4, 'Bank PET', 'bank', 'BCA', '-', 2, 0, 0, NULL);
 
 SET FOREIGN_KEY_CHECKS = 1;

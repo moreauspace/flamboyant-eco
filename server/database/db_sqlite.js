@@ -473,26 +473,27 @@ db.serialize(() => {
     UNIQUE(source_type, source_key)
   )`);
 
-  // Seed default wallets (Kas + Bank per pabrik)
+  // Seed default wallets (Kas + Bank Gilingan; PET nonaktif untuk akuntansi)
   db.run(
     `INSERT OR IGNORE INTO money_accounts (id, name, type, bank_name, account_number, plant_id, opening_balance, is_active)
      VALUES
      (1, 'Kas Gilingan', 'kas', NULL, NULL, 1, 0, 1),
-     (2, 'Kas PET', 'kas', NULL, NULL, 2, 0, 1),
+     (2, 'Kas PET', 'kas', NULL, NULL, 2, 0, 0),
      (3, 'Bank Gilingan', 'bank', 'BCA', '-', 1, 0, 1),
-     (4, 'Bank PET', 'bank', 'BCA', '-', 2, 0, 1)`
+     (4, 'Bank PET', 'bank', 'BCA', '-', 2, 0, 0)`
   );
 
-  // Migrasi: Bank Utama → Bank Gilingan + pastikan Bank PET ada
+  // Migrasi: Bank Utama → Bank Gilingan; nonaktifkan dompet PET
   db.run(
     `UPDATE money_accounts
      SET name = 'Bank Gilingan', plant_id = 1, bank_name = COALESCE(bank_name, 'BCA')
      WHERE name = 'Bank Utama' OR (id = 3 AND type = 'bank' AND (plant_id IS NULL OR name = 'Bank Utama'))`
   );
   db.run(
-    `INSERT OR IGNORE INTO money_accounts (id, name, type, bank_name, account_number, plant_id, opening_balance, is_active)
-     VALUES (4, 'Bank PET', 'bank', 'BCA', '-', 2, 0, 1)`
+    `UPDATE money_accounts SET is_active = 0
+     WHERE plant_id = 2 OR LOWER(name) LIKE '%pet%'`
   );
+  db.run(`DELETE FROM money_mutations WHERE source_type = 'tagihan_supplier'`);
 
   // OTP table
   db.run(`CREATE TABLE IF NOT EXISTS otp_codes (

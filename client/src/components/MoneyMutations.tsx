@@ -30,7 +30,6 @@ const SOURCE_LABEL: Record<string, string> = {
   manual: 'Manual',
   cashflow: 'Cashflow',
   tagihan_customer: 'Tagihan Customer',
-  tagihan_supplier: 'Tagihan Supplier',
   payroll: 'Gaji',
   transfer: 'Transfer',
   klikbca: 'KlikBCA',

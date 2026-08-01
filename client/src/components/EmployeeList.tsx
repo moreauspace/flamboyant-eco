@@ -269,7 +269,7 @@ const EmployeeList: React.FC = () => {
                     <td>{emp.position}</td>
                     <td>
                       <span className={`plant-badge plant-badge-${emp.plant_code}`}>
-                        {emp.plant_code === 'gilingan' ? 'Gilingan' : 'PET'}
+                        {emp.plant_code === 'gilingan' ? 'Gilingan' : (emp.plant_name || '-')}
                       </span>
                     </td>
                     <td>{emp.salary_type === 'monthly' ? 'Bulanan' : 'Harian'}</td>

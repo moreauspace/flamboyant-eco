@@ -87,7 +87,8 @@ function getAccountBalance(accountId, callback) {
       `SELECT
          COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) as total_in,
          COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) as total_out
-       FROM money_mutations WHERE account_id = ?`,
+       FROM money_mutations
+       WHERE account_id = ? AND source_type <> 'tagihan_supplier'`,
       [accountId],
       (mErr, sums) => {
         if (mErr) return callback(mErr);

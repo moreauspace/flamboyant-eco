@@ -11,7 +11,6 @@ export interface Plant {
 export const plantShortLabel = (code?: string | null) => {
   if (!code) return '';
   if (code === 'gilingan') return 'GIL';
-  if (code === 'pet') return 'PET';
   return String(code).toUpperCase();
 };
 
@@ -68,7 +67,7 @@ const PlantReportTabs: React.FC<Props> = ({
         className={`plant-tab ${selectedPlantId === String(plant.id) ? 'active' : ''} plant-tab-${plant.code}`}
         onClick={() => onSelect(String(plant.id))}
       >
-        {plant.code === 'gilingan' ? 'Gilingan' : plant.code === 'pet' ? 'PET' : plant.name}
+        {plant.code === 'gilingan' ? 'Gilingan' : plant.name}
       </button>
     ))}
   </div>

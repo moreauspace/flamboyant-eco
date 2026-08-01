@@ -308,7 +308,24 @@ if (!forceSqlite && hasMySqlEnv) {
                     if (invErr && !/duplicate column/i.test(invErr.message)) {
                       console.error('payment_accounts is_invoice alter:', invErr.message);
                     }
-                    ensureBarterTables(() => ensureOutgoingTtColumns());
+                    ensureBarterTables(() => {
+                      // Nonaktifkan dompet PET & hapus mutasi tagihan supplier dari Mutasi Bank
+                      pool.query(
+                        `UPDATE money_accounts SET is_active = 0
+                         WHERE plant_id = 2 OR LOWER(name) LIKE '%pet%'`,
+                        (petErr) => {
+                          if (petErr) console.error('deactivate PET wallets:', petErr.message);
+                          pool.query(
+                            `DELETE FROM money_mutations WHERE source_type = 'tagihan_supplier'`,
+                            (delErr) => {
+                              if (delErr) console.error('cleanup tagihan_supplier mutasi:', delErr.message);
+                              else console.log('✅ Accounting: PET nonaktif, mutasi tagihan supplier dibersihkan');
+                              ensureOutgoingTtColumns();
+                            }
+                          );
+                        }
+                      );
+                    });
                   }
                 );
               }

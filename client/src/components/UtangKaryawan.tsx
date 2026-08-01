@@ -438,7 +438,7 @@ const UtangKaryawan: React.FC = () => {
                     <td>{debt.employee_name}</td>
                     <td>
                       <span className={`plant-badge plant-badge-${debt.plant_code}`}>
-                        {debt.plant_code === 'gilingan' ? 'Gilingan' : 'PET'}
+                        {debt.plant_code === 'gilingan' ? 'Gilingan' : (debt.plant_name || '-')}
                       </span>
                     </td>
                     <td>{formatCurrency(debt.amount)}</td>

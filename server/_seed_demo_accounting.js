@@ -301,7 +301,8 @@ async function main() {
   if (!plants.length) throw new Error('Tabel plants kosong');
 
   for (const plant of plants) {
-    const scale = plant.code === 'pet' ? 0.7 : 1;
+    if (String(plant.code || '').toLowerCase() === 'pet' || Number(plant.id) === 2) continue;
+    const scale = 1;
     console.log(`\n=== ${plant.name} ===`);
     console.log('  Pembukaan buku...');
     await postOpeningForPlant(plant.id, plant.code, scale);

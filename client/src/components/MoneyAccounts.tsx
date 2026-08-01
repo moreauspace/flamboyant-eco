@@ -262,7 +262,7 @@ const MoneyAccounts: React.FC = () => {
                     <td>
                       {acc.plant_code ? (
                         <span className={`plant-badge plant-badge-${acc.plant_code}`}>
-                          {acc.plant_code === 'gilingan' ? 'GILINGAN' : 'PET'}
+                          {acc.plant_code === 'gilingan' ? 'GILINGAN' : (acc.plant_name || '-')}
                         </span>
                       ) : (
                         <span className="plant-badge plant-badge-all">SEMUA</span>

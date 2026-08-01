@@ -370,7 +370,7 @@ const CashflowManagement: React.FC = () => {
                     <td>{index + 1}</td>
                     <td>
                       <span className={`plant-badge plant-badge-${cashflow.plant_code}`}>
-                        {cashflow.plant_code === 'gilingan' ? 'Gilingan' : 'PET'}
+                        {cashflow.plant_code === 'gilingan' ? 'Gilingan' : (cashflow.plant_name || '-')}
                       </span>
                     </td>
                     <td>

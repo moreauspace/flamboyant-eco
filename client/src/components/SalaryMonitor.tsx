@@ -339,7 +339,7 @@ const SalaryMonitor: React.FC = () => {
                       <td>{row.position}</td>
                       <td>
                         <span className={`plant-badge plant-badge-${row.plant_code}`}>
-                          {row.plant_code === 'gilingan' ? 'Gilingan' : 'PET'}
+                          {row.plant_code === 'gilingan' ? 'Gilingan' : (row.plant_name || '-')}
                         </span>
                       </td>
                       <td>{formatCurrency(getDailyRate(row))}</td>
