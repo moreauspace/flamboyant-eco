@@ -394,6 +394,7 @@ CREATE TABLE employees (
   position TEXT NOT NULL,
   plant_id INT NOT NULL,
   base_salary DECIMAL(18,3) NOT NULL,
+  salary_type VARCHAR(20) NOT NULL DEFAULT 'daily',
   phone TEXT,
   status VARCHAR(20) NOT NULL DEFAULT 'active',
   created_by INT NOT NULL,

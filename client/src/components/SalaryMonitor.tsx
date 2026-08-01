@@ -4,6 +4,7 @@ import { formatCurrency, formatDaysPresent, formatNumberDots, parseRupiahInput }
 import RupiahInput from './RupiahInput';
 import {
   getWeekMonday,
+  getWeekSaturday,
   formatWeekRange,
   nextWeekMonday,
   prevWeekMonday,
@@ -197,7 +198,7 @@ const SalaryMonitor: React.FC = () => {
         <div className="section-header">
           <div>
             <h2>Pembayaran Gaji Mingguan</h2>
-            <p className="section-desc">Gaji dihitung per hari × hari hadir · Dibayar setiap Sabtu</p>
+            <p className="section-desc">Gaji = tarif harian × unit hadir (Minggu 1,5×) · Dibayar setiap Sabtu</p>
           </div>
           <button onClick={handleGenerate} className="btn-primary">Hitung Gaji dari Presensi</button>
         </div>
@@ -209,7 +210,7 @@ const SalaryMonitor: React.FC = () => {
           <div className="week-nav-label">
             <strong>{formatWeekRange(weekStart)}</strong>
             {weekEnd && (
-              <span>Bayar: {parseDateLocal(weekEnd).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+              <span>Bayar: {parseDateLocal(getWeekSaturday(weekStart)).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
             )}
           </div>
           <button type="button" className="btn-secondary" onClick={() => setWeekStart(nextWeekMonday(weekStart))}>
@@ -263,7 +264,7 @@ const SalaryMonitor: React.FC = () => {
                 <button type="button" className="acct-modal-close" onClick={() => setEditingRow(null)} aria-label="Tutup">×</button>
               </div>
               <p className="acct-modal-hint">
-                Hadir: {formatDaysPresent(getDaysPresent(editingRow))}/6 · Tarif/hari: {formatCurrency(getDailyRate(editingRow))}
+                Hadir: {formatDaysPresent(getDaysPresent(editingRow))}/{editingRow.days_expected || 7} · Tarif/hari: {formatCurrency(getDailyRate(editingRow))}
                 {' · '}
                 Sisa utang: <strong className="outcome-text">{formatCurrency(getRemainingDebt(editingRow.employee_id))}</strong>
               </p>
@@ -342,7 +343,7 @@ const SalaryMonitor: React.FC = () => {
                         </span>
                       </td>
                       <td>{formatCurrency(getDailyRate(row))}</td>
-                      <td><strong>{formatDaysPresent(daysPresent)}/6</strong></td>
+                      <td><strong>{formatDaysPresent(daysPresent)}/{row.days_expected || 7}</strong></td>
                       <td>{row.salary_id ? formatCurrency(earned) : formatCurrency(getDailyRate(row) * daysPresent)}</td>
                       <td>{formatCurrency(row.bonus ?? 0)}</td>
                       <td>{formatCurrency(row.deduction ?? 0)}</td>

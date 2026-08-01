@@ -18,6 +18,7 @@ interface Employee {
   plant_name: string;
   plant_code: string;
   base_salary: number;
+  salary_type: 'daily' | 'monthly';
   phone: string;
   status: 'active' | 'inactive';
 }
@@ -26,6 +27,7 @@ const initialForm = {
   name: '',
   position: '',
   plant_id: '1',
+  salary_type: 'daily' as 'daily' | 'monthly',
   base_salary: '',
   phone: '',
   status: 'active' as 'active' | 'inactive',
@@ -114,6 +116,7 @@ const EmployeeList: React.FC = () => {
       name: emp.name,
       position: emp.position,
       plant_id: emp.plant_id.toString(),
+      salary_type: emp.salary_type === 'monthly' ? 'monthly' : 'daily',
       base_salary: formatNumberDots(emp.base_salary),
       phone: emp.phone || '',
       status: emp.status,
@@ -172,13 +175,30 @@ const EmployeeList: React.FC = () => {
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Gaji Per Hari *</label>
+                    <label>Tipe Gaji *</label>
+                    <select
+                      value={formData.salary_type}
+                      onChange={(e) => setFormData({ ...formData, salary_type: e.target.value as 'daily' | 'monthly' })}
+                      required
+                    >
+                      <option value="daily">Per Hari</option>
+                      <option value="monthly">Per Bulan</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>{formData.salary_type === 'monthly' ? 'Gaji Per Bulan *' : 'Gaji Per Hari *'}</label>
                     <RupiahInput
                       value={formData.base_salary}
                       onChange={(value) => setFormData({ ...formData, base_salary: value })}
                       required
                     />
-                    <small className="field-hint">Dihitung per hari kerja · Dibayar setiap Sabtu (akumulasi Sen–Sab)</small>
+                    <small className="field-hint">
+                      {formData.salary_type === 'monthly'
+                        ? 'Tarif harian = gaji bulanan ÷ 26 · Dibayar setiap Sabtu (akumulasi Sen–Min)'
+                        : 'Dihitung per hari kerja · Dibayar setiap Sabtu (akumulasi Sen–Min)'}
+                    </small>
                   </div>
                 </div>
                 <div className="form-row">
@@ -231,7 +251,8 @@ const EmployeeList: React.FC = () => {
                 <th>Nama</th>
                 <th>Jabatan</th>
                 <th>Pabrik</th>
-                <th>Gaji/Hari</th>
+                <th>Tipe</th>
+                <th>Gaji</th>
                 <th>Telepon</th>
                 <th>Status</th>
                 <th>Aksi</th>
@@ -239,7 +260,7 @@ const EmployeeList: React.FC = () => {
             </thead>
             <tbody>
               {employees.length === 0 ? (
-                <tr><td colSpan={8} className="empty-state">Belum ada karyawan</td></tr>
+                <tr><td colSpan={9} className="empty-state">Belum ada karyawan</td></tr>
               ) : (
                 employees.map((emp, i) => (
                   <tr key={emp.id}>
@@ -251,6 +272,7 @@ const EmployeeList: React.FC = () => {
                         {emp.plant_code === 'gilingan' ? 'Gilingan' : 'PET'}
                       </span>
                     </td>
+                    <td>{emp.salary_type === 'monthly' ? 'Bulanan' : 'Harian'}</td>
                     <td>{formatCurrency(emp.base_salary)}</td>
                     <td>{emp.phone || '-'}</td>
                     <td>

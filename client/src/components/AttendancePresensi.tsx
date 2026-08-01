@@ -3,6 +3,7 @@ import axios from 'axios';
 import {
   DAY_LABELS,
   getWeekMonday,
+  getWeekSunday,
   getWeekSaturday,
   formatWeekRange,
   nextWeekMonday,
@@ -10,7 +11,8 @@ import {
   nextAttendanceStatus,
   attendanceLabel,
   attendanceTitle,
-  attendanceToDays,
+  attendanceToPayUnits,
+  isHolidayDate,
   AttendanceStatus,
   parseDateLocal,
 } from '../utils/weekUtils';
@@ -45,7 +47,7 @@ interface EmployeeRow {
 const AttendancePresensi: React.FC = () => {
   const [plants, setPlants] = useState<Plant[]>([]);
   const [weekStart, setWeekStart] = useState(getWeekMonday());
-  const [weekEnd, setWeekEnd] = useState(getWeekSaturday(getWeekMonday()));
+  const [weekEnd, setWeekEnd] = useState(getWeekSunday(getWeekMonday()));
   const [weekDates, setWeekDates] = useState<string[]>([]);
   const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [selectedPlantId, setSelectedPlantId] = useState('');
@@ -90,7 +92,7 @@ const AttendancePresensi: React.FC = () => {
       prev.map((row) => {
         if (row.id !== employeeId) return row;
         const days = row.days.map((d) => (d.date === date ? { ...d, status } : d));
-        const days_present = days.reduce((sum, d) => sum + attendanceToDays(d.status), 0);
+        const days_present = days.reduce((sum, d) => sum + attendanceToPayUnits(d.status, d.date), 0);
         return { ...row, days, days_present };
       })
     );
@@ -100,7 +102,7 @@ const AttendancePresensi: React.FC = () => {
     setRows((prev) =>
       prev.map((row) => {
         const days = row.days.map((d) => (d.date === date ? { ...d, status } : d));
-        const days_present = days.reduce((sum, d) => sum + attendanceToDays(d.status), 0);
+        const days_present = days.reduce((sum, d) => sum + attendanceToPayUnits(d.status, d.date), 0);
         return { ...row, days, days_present };
       })
     );
@@ -136,14 +138,23 @@ const AttendancePresensi: React.FC = () => {
     }
   };
 
+  const dayColClass = (date: string) => {
+    const day = parseDateLocal(date).getDay();
+    if (day === 6) return 'sat-col';
+    if (day === 0) return 'sun-col';
+    return '';
+  };
+
   const formatDayHeader = (date: string, label: string) => {
     const d = parseDateLocal(date);
     const isSaturday = d.getDay() === 6;
+    const holiday = isHolidayDate(date);
     return (
       <div className="att-day-header">
         <span>{label}</span>
         <small>{d.getDate()}/{d.getMonth() + 1}</small>
         {isSaturday && <small className="pay-day-badge">Gaji</small>}
+        {holiday && <small className="holiday-badge">1,5×</small>}
       </div>
     );
   };
@@ -162,7 +173,7 @@ const AttendancePresensi: React.FC = () => {
         <div className="section-header">
           <div>
             <h2>Presensi Kehadiran</h2>
-            <p className="section-desc">Periode kerja Senin–Sabtu · Gaji dibayar hari Sabtu · Klik sel untuk ubah status</p>
+            <p className="section-desc">Periode Senin–Minggu · Kerja Minggu = 1,5× gaji · Dibayar Sabtu · Klik sel untuk ubah status</p>
           </div>
         </div>
 
@@ -172,7 +183,7 @@ const AttendancePresensi: React.FC = () => {
           </button>
           <div className="week-nav-label">
             <strong>{formatWeekRange(weekStart)}</strong>
-            <span>Pembayaran: {parseDateLocal(weekEnd).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+            <span>Pembayaran: {parseDateLocal(getWeekSaturday(weekStart)).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
           </div>
           <button type="button" className="btn-secondary" onClick={() => setWeekStart(nextWeekMonday(weekStart))}>
             Minggu Berikutnya →
@@ -199,6 +210,7 @@ const AttendancePresensi: React.FC = () => {
           <span><i className="att-dot absent" /> A = Alpa</span>
           <span><i className="att-dot half" /> ½ = Setengah Hari</span>
           <span><i className="att-dot empty" /> — = Belum diisi</span>
+          <span><i className="att-dot holiday" /> Minggu/libur = 1,5× gaji pokok</span>
         </div>
 
         <div className="table-container att-table-wrap">
@@ -210,8 +222,8 @@ const AttendancePresensi: React.FC = () => {
                 <th>Jabatan</th>
                 <th>Pabrik</th>
                 {weekDates.map((date, i) => (
-                  <th key={date} className={parseDateLocal(date).getDay() === 6 ? 'sat-col' : ''}>
-                    {formatDayHeader(date, DAY_LABELS[i])}
+                  <th key={date} className={dayColClass(date)}>
+                    {formatDayHeader(date, DAY_LABELS[i] || DAY_LABELS[i % 7])}
                     <button type="button" className="att-col-btn" onClick={() => handleMarkColumn(date, 'present')} title="Hadir semua">
                       ✓
                     </button>
@@ -223,9 +235,9 @@ const AttendancePresensi: React.FC = () => {
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
-                <tr><td colSpan={12} className="empty-state">Memuat presensi...</td></tr>
+                <tr><td colSpan={13} className="empty-state">Memuat presensi...</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td colSpan={12} className="empty-state">Belum ada karyawan aktif. Tambahkan di Daftar Karyawan.</td></tr>
+                <tr><td colSpan={13} className="empty-state">Belum ada karyawan aktif. Tambahkan di Daftar Karyawan.</td></tr>
               ) : (
                 rows.map((row, index) => (
                   <tr key={row.id}>
@@ -238,18 +250,18 @@ const AttendancePresensi: React.FC = () => {
                       </span>
                     </td>
                     {row.days.map((day) => (
-                      <td key={day.date} className={parseDateLocal(day.date).getDay() === 6 ? 'sat-col' : ''}>
+                      <td key={day.date} className={dayColClass(day.date)}>
                         <button
                           type="button"
                           className={cellClass(day.status)}
-                          title={attendanceTitle(day.status)}
+                          title={attendanceTitle(day.status, day.date)}
                           onClick={() => handleCellClick(row.id, day.date, day.status)}
                         >
                           {attendanceLabel(day.status)}
                         </button>
                       </td>
                     ))}
-                    <td><strong>{formatDaysPresent(row.days_present)}/6</strong></td>
+                    <td><strong>{formatDaysPresent(row.days_present)}/{row.days_expected || 7}</strong></td>
                     <td>{formatCurrency(row.daily_salary)}</td>
                   </tr>
                 ))

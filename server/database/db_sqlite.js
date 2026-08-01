@@ -333,6 +333,7 @@ db.serialize(() => {
     position TEXT NOT NULL,
     plant_id INTEGER NOT NULL,
     base_salary REAL NOT NULL,
+    salary_type TEXT NOT NULL DEFAULT 'daily',
     phone TEXT,
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'inactive')),
     created_by INTEGER NOT NULL,
@@ -340,6 +341,7 @@ db.serialize(() => {
     FOREIGN KEY (plant_id) REFERENCES plants(id),
     FOREIGN KEY (created_by) REFERENCES users(id)
   )`);
+  db.run(`ALTER TABLE employees ADD COLUMN salary_type TEXT NOT NULL DEFAULT 'daily'`, () => {});
 
   // Salary records (legacy bulanan — tetap untuk data lama)
   db.run(`CREATE TABLE IF NOT EXISTS salary_records (

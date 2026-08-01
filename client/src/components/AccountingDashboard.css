@@ -675,6 +675,22 @@ thead .att-sticky-col {
   background: rgba(245, 158, 11, 0.08);
 }
 
+.sun-col {
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.holiday-badge {
+  background: #dc2626;
+  color: white;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-weight: bold;
+}
+
+.att-dot.holiday {
+  background: #dc2626;
+}
+
 .att-col-btn {
   display: block;
   margin: 4px auto 0;

@@ -1,4 +1,4 @@
-/** Periode kerja: Senin–Sabtu, gaji dibayar hari Sabtu */
+/** Periode kerja: Senin–Minggu; kerja Minggu/libur = 1,5× gaji pokok harian */
 
 export function parseDateLocal(str: string): Date {
   const [y, m, d] = str.split('-').map(Number);
@@ -28,19 +28,34 @@ export function getWeekSaturday(mondayStr: string): string {
   return formatDateLocal(d);
 }
 
+export function getWeekSunday(mondayStr: string): string {
+  const d = parseDateLocal(mondayStr);
+  d.setDate(d.getDate() + 6);
+  return formatDateLocal(d);
+}
+
+/** Senin–Minggu (7 hari) */
 export function getWorkWeekDates(mondayStr: string): string[] {
   const dates: string[] = [];
   const d = parseDateLocal(mondayStr);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     dates.push(formatDateLocal(d));
     d.setDate(d.getDate() + 1);
   }
   return dates;
 }
 
-export const DAY_LABELS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+export const DAY_LABELS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
 export type AttendanceStatus = 'present' | 'absent' | 'half_day' | 'leave' | null;
+
+export type SalaryType = 'daily' | 'monthly';
+
+/** Hari Minggu dianggap hari libur (lembur 1,5×). */
+export function isHolidayDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  return parseDateLocal(String(dateStr).slice(0, 10)).getDay() === 0;
+}
 
 export function attendanceToDays(status: string | null): number {
   if (status === 'present') return 1;
@@ -48,11 +63,26 @@ export function attendanceToDays(status: string | null): number {
   return 0;
 }
 
+/** Unit bayar: hari libur (Minggu) dihitung 1,5× gaji pokok. */
+export function attendanceToPayUnits(status: string | null, dateStr: string): number {
+  const base = attendanceToDays(status);
+  if (base <= 0) return 0;
+  return isHolidayDate(dateStr) ? base * 1.5 : base;
+}
+
+export function resolveDailyRate(baseSalary: number, salaryType: SalaryType | string = 'daily'): number {
+  const base = Number(baseSalary) || 0;
+  if (String(salaryType).toLowerCase() === 'monthly') {
+    return Math.round((base / 26) * 1000) / 1000;
+  }
+  return base;
+}
+
 export function formatWeekRange(mondayStr: string): string {
-  const sat = getWeekSaturday(mondayStr);
+  const sun = getWeekSunday(mondayStr);
   const fmt = (s: string) =>
     parseDateLocal(s).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-  return `${fmt(mondayStr)} – ${fmt(sat)}`;
+  return `${fmt(mondayStr)} – ${fmt(sun)}`;
 }
 
 export function nextWeekMonday(mondayStr: string): string {
@@ -84,12 +114,15 @@ export function attendanceLabel(status: AttendanceStatus): string {
   }
 }
 
-export function attendanceTitle(status: AttendanceStatus): string {
+export function attendanceTitle(status: AttendanceStatus, dateStr?: string): string {
+  const holiday = dateStr && isHolidayDate(dateStr);
   switch (status) {
-    case 'present': return 'Hadir';
+    case 'present':
+      return holiday ? 'Hadir (libur · 1,5× gaji)' : 'Hadir';
     case 'absent': return 'Alpa';
-    case 'half_day': return 'Setengah Hari';
+    case 'half_day':
+      return holiday ? 'Setengah Hari (libur · 1,5×)' : 'Setengah Hari';
     case 'leave': return 'Izin';
-    default: return 'Belum diisi';
+    default: return holiday ? 'Minggu/libur · belum diisi' : 'Belum diisi';
   }
 }

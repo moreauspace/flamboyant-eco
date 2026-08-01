@@ -4,8 +4,11 @@ const { authenticateToken, checkRole } = require('../middleware/auth');
 const {
   getWeekMonday,
   getWeekSaturday,
+  getWeekSunday,
   getWorkWeekDates,
   attendanceToDays,
+  attendanceToPayUnits,
+  resolveDailyRate,
   calcPeriodPay,
   calcWeeklyPay,
 } = require('../utils/weekUtils');
@@ -425,19 +428,21 @@ router.get('/employees', (req, res) => {
 });
 
 router.post('/employees', (req, res) => {
-  const { name, position, plant_id, base_salary, phone, status } = req.body;
+  const { name, position, plant_id, base_salary, salary_type, phone, status } = req.body;
 
   if (!name || !position || !plant_id || base_salary == null) {
-    return res.status(400).json({ error: 'Nama, jabatan, pabrik, dan gaji per hari diperlukan' });
+    return res.status(400).json({ error: 'Nama, jabatan, pabrik, dan gaji diperlukan' });
   }
+
+  const salaryType = String(salary_type || 'daily').toLowerCase() === 'monthly' ? 'monthly' : 'daily';
 
   db.get('SELECT id FROM plants WHERE id = ?', [plant_id], (err, plant) => {
     if (err || !plant) return res.status(400).json({ error: 'Pabrik tidak valid' });
 
     db.run(
-      `INSERT INTO employees (name, position, plant_id, base_salary, phone, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [name, position, plant_id, base_salary, phone || '', status || 'active', req.user.id],
+      `INSERT INTO employees (name, position, plant_id, base_salary, salary_type, phone, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [name, position, plant_id, base_salary, salaryType, phone || '', status || 'active', req.user.id],
       function (insertErr) {
         if (insertErr) return res.status(500).json({ error: 'Error menyimpan karyawan' });
         res.json({ message: 'Karyawan berhasil ditambahkan', id: this.lastID });
@@ -448,16 +453,18 @@ router.post('/employees', (req, res) => {
 
 router.put('/employees/:id', (req, res) => {
   const { id } = req.params;
-  const { name, position, plant_id, base_salary, phone, status } = req.body;
+  const { name, position, plant_id, base_salary, salary_type, phone, status } = req.body;
 
   if (!name || !position || !plant_id || base_salary == null) {
-    return res.status(400).json({ error: 'Nama, jabatan, pabrik, dan gaji per hari diperlukan' });
+    return res.status(400).json({ error: 'Nama, jabatan, pabrik, dan gaji diperlukan' });
   }
 
+  const salaryType = String(salary_type || 'daily').toLowerCase() === 'monthly' ? 'monthly' : 'daily';
+
   db.run(
-    `UPDATE employees SET name = ?, position = ?, plant_id = ?, base_salary = ?, phone = ?, status = ?
+    `UPDATE employees SET name = ?, position = ?, plant_id = ?, base_salary = ?, salary_type = ?, phone = ?, status = ?
      WHERE id = ?`,
-    [name, position, plant_id, base_salary, phone || '', status || 'active', id],
+    [name, position, plant_id, base_salary, salaryType, phone || '', status || 'active', id],
     function (updateErr) {
       if (updateErr) return res.status(500).json({ error: 'Error mengupdate karyawan' });
       if (this.changes === 0) return res.status(404).json({ error: 'Karyawan tidak ditemukan' });
@@ -788,7 +795,7 @@ router.post('/employee-debts/:id/payments', (req, res) => {
 });
 
 function sumAttendanceDays(records) {
-  return records.reduce((sum, r) => sum + attendanceToDays(r.status), 0);
+  return records.reduce((sum, r) => sum + attendanceToPayUnits(r.status, r.date), 0);
 }
 
 function fetchAttendanceForWeek(employeeId, weekDates, callback) {
@@ -807,9 +814,10 @@ router.get('/attendance/week', (req, res) => {
   const { weekStart, plantId } = req.query;
   const monday = weekStart || getWeekMonday(new Date());
   const weekDates = getWorkWeekDates(monday);
-  const saturday = getWeekSaturday(monday);
+  const sunday = getWeekSunday(monday);
 
-  let empQuery = `SELECT e.id, e.name, e.position, e.plant_id, e.base_salary as daily_salary,
+  let empQuery = `SELECT e.id, e.name, e.position, e.plant_id, e.base_salary, e.salary_type,
+                         e.base_salary as daily_salary,
                          p.name as plant_name, p.code as plant_code
                   FROM employees e
                   LEFT JOIN plants p ON e.plant_id = p.id
@@ -825,7 +833,7 @@ router.get('/attendance/week', (req, res) => {
     if (err) return res.status(500).json({ error: 'Error mengambil karyawan' });
 
     if (employees.length === 0) {
-      return res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data: [] });
+      return res.json({ week_start: monday, week_end: sunday, week_dates: weekDates, data: [] });
     }
 
     const placeholders = weekDates.map(() => '?').join(',');
@@ -855,16 +863,19 @@ router.get('/attendance/week', (req, res) => {
           status: empAtt[date]?.status || null,
           attendance_id: empAtt[date]?.id || null,
         }));
-        const daysPresent = days.reduce((s, d) => s + attendanceToDays(d.status), 0);
+        const daysPresent = days.reduce((s, d) => s + attendanceToPayUnits(d.status, d.date), 0);
+        const dailyRate = resolveDailyRate(emp);
         return {
           ...normalizeRowNumbers(emp),
+          daily_salary: dailyRate,
+          salary_type: emp.salary_type || 'daily',
           days,
           days_present: daysPresent,
-          days_expected: 6,
+          days_expected: 7,
         };
       });
 
-      res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data });
+      res.json({ week_start: monday, week_end: sunday, week_dates: weekDates, data });
     });
   });
 });
@@ -884,7 +895,7 @@ router.put('/attendance', (req, res) => {
   const weekMonday = getWeekMonday(date);
   const weekDates = getWorkWeekDates(weekMonday);
   if (!weekDates.includes(date)) {
-    return res.status(400).json({ error: 'Presensi hanya untuk hari kerja Senin–Sabtu' });
+    return res.status(400).json({ error: 'Presensi hanya untuk hari Senin–Minggu pada minggu berjalan' });
   }
 
   db.get('SELECT * FROM employees WHERE id = ? AND status = ?', [employee_id, 'active'], (err, emp) => {
@@ -964,9 +975,10 @@ router.get('/salary/monitor', (req, res) => {
   const { weekStart, plantId } = req.query;
   const monday = weekStart || getWeekMonday(new Date());
   const weekDates = getWorkWeekDates(monday);
-  const saturday = getWeekSaturday(monday);
+  const sunday = getWeekSunday(monday);
 
-  let query = `SELECT e.id as employee_id, e.name, e.position, e.base_salary as daily_salary,
+  let query = `SELECT e.id as employee_id, e.name, e.position, e.base_salary, e.salary_type,
+                      e.base_salary as daily_salary,
                       e.plant_id, p.name as plant_name, p.code as plant_code,
                       w.id as salary_id, w.daily_rate, w.days_present, w.days_expected, w.earned_amount,
                       w.bonus, w.deduction, w.total_amount, w.payment_status,
@@ -989,8 +1001,12 @@ router.get('/salary/monitor', (req, res) => {
 
     const enrichNext = (index) => {
       if (index >= rows.length) {
-        const data = normalizeRows(rows);
-        return res.json({ week_start: monday, week_end: saturday, week_dates: weekDates, data });
+        const data = normalizeRows(rows).map((row) => ({
+          ...row,
+          daily_salary: resolveDailyRate(row),
+          salary_type: row.salary_type || 'daily',
+        }));
+        return res.json({ week_start: monday, week_end: sunday, week_dates: weekDates, data });
       }
 
       const row = rows[index];
@@ -1016,7 +1032,7 @@ router.get('/salary/monitor', (req, res) => {
 router.get('/salary/summary', (req, res) => {
   const { weekStart, plantId } = req.query;
   const monday = weekStart || getWeekMonday(new Date());
-  const saturday = getWeekSaturday(monday);
+  const sunday = getWeekSunday(monday);
 
   let query = `SELECT payment_status, COUNT(*) as count, SUM(total_amount) as total
                FROM weekly_payroll WHERE week_start = ?`;
@@ -1034,7 +1050,7 @@ router.get('/salary/summary', (req, res) => {
 
     const summary = {
       week_start: monday,
-      week_end: saturday,
+      week_end: sunday,
       total_employees: 0,
       with_record: 0,
       without_record: 0,
@@ -1077,7 +1093,7 @@ router.get('/salary/summary', (req, res) => {
 router.post('/salary/generate', (req, res) => {
   const { weekStart, plantId } = req.body;
   const monday = weekStart || getWeekMonday(new Date());
-  const saturday = getWeekSaturday(monday);
+  const sunday = getWeekSunday(monday);
   const weekDates = getWorkWeekDates(monday);
 
   let empQuery = `SELECT * FROM employees WHERE status = 'active'`;
@@ -1107,7 +1123,8 @@ router.post('/salary/generate', (req, res) => {
       const emp = employees[index];
       fetchAttendanceForWeek(emp.id, weekDates, (attErr, attRows) => {
         const daysPresent = attErr ? 0 : sumAttendanceDays(attRows);
-        const pay = calcPeriodPay(emp.base_salary, daysPresent, 0, 0);
+        const dailyRate = resolveDailyRate(emp);
+        const pay = calcPeriodPay(dailyRate, daysPresent, 0, 0);
 
         db.get(
           'SELECT id, bonus, deduction, notes FROM weekly_payroll WHERE employee_id = ? AND week_start = ?',
@@ -1116,12 +1133,12 @@ router.post('/salary/generate', (req, res) => {
             if (existing) {
               const bonus = existing.bonus || 0;
               const deduction = existing.deduction || 0;
-              const totalPay = calcPeriodPay(emp.base_salary, daysPresent, bonus, deduction);
+              const totalPay = calcPeriodPay(dailyRate, daysPresent, bonus, deduction);
 
               db.run(
                 `UPDATE weekly_payroll SET weekly_salary = ?, daily_rate = ?, days_present = ?,
-                 earned_amount = ?, total_amount = ?, week_end = ? WHERE id = ?`,
-                [emp.base_salary, pay.dailyRate, daysPresent, totalPay.earnedAmount, totalPay.totalAmount, saturday, existing.id],
+                 earned_amount = ?, total_amount = ?, week_end = ?, days_expected = 7 WHERE id = ?`,
+                [emp.base_salary, dailyRate, daysPresent, totalPay.earnedAmount, totalPay.totalAmount, sunday, existing.id],
                 (updErr) => {
                   if (!updErr) updated++;
                   else skipped++;
@@ -1133,8 +1150,8 @@ router.post('/salary/generate', (req, res) => {
                 `INSERT INTO weekly_payroll (employee_id, plant_id, week_start, week_end, weekly_salary,
                  daily_rate, days_present, days_expected, earned_amount, bonus, deduction, total_amount,
                  payment_status, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 6, ?, 0, 0, ?, 'unpaid', ?)`,
-                [emp.id, emp.plant_id, monday, saturday, emp.base_salary, pay.dailyRate, daysPresent, pay.earnedAmount, pay.totalAmount, req.user.id],
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 7, ?, 0, 0, ?, 'unpaid', ?)`,
+                [emp.id, emp.plant_id, monday, sunday, emp.base_salary, dailyRate, daysPresent, pay.earnedAmount, pay.totalAmount, req.user.id],
                 (insertErr) => {
                   if (!insertErr) created++;
                   else skipped++;

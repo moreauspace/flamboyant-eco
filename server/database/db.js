@@ -244,6 +244,14 @@ if (!forceSqlite && hasMySqlEnv) {
       // Pastikan tabel utang karyawan ada (DB lama sebelum fitur ini). Harus berurutan.
       const ensureEmployeeDebts = () => {
         pool.query(
+          "ALTER TABLE employees ADD COLUMN salary_type VARCHAR(20) NOT NULL DEFAULT 'daily'",
+          (salErr) => {
+            if (salErr && !/duplicate column/i.test(salErr.message || '')) {
+              console.error('employees salary_type alter:', salErr.message);
+            } else if (!salErr) {
+              console.log('✅ Kolom employees.salary_type siap');
+            }
+            pool.query(
           `CREATE TABLE IF NOT EXISTS employee_debts (
             id INT NOT NULL AUTO_INCREMENT,
             employee_id INT NOT NULL,
@@ -305,6 +313,8 @@ if (!forceSqlite && hasMySqlEnv) {
                 );
               }
             );
+          }
+        );
           }
         );
       };
