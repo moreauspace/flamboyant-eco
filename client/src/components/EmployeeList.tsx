@@ -175,15 +175,27 @@ const EmployeeList: React.FC = () => {
                     </select>
                   </div>
                   <div className="form-group">
-                    <label>Tipe Gaji *</label>
-                    <select
-                      value={formData.salary_type}
-                      onChange={(e) => setFormData({ ...formData, salary_type: e.target.value as 'daily' | 'monthly' })}
-                      required
+                    <label>No. Telepon</label>
+                    <input type="text" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label>Tipe Gaji *</label>
+                  <div className="salary-type-toggle" role="group" aria-label="Tipe gaji">
+                    <button
+                      type="button"
+                      className={`salary-type-btn ${formData.salary_type === 'daily' ? 'active' : ''}`}
+                      onClick={() => setFormData({ ...formData, salary_type: 'daily' })}
                     >
-                      <option value="daily">Per Hari</option>
-                      <option value="monthly">Per Bulan</option>
-                    </select>
+                      Per Hari
+                    </button>
+                    <button
+                      type="button"
+                      className={`salary-type-btn ${formData.salary_type === 'monthly' ? 'active' : ''}`}
+                      onClick={() => setFormData({ ...formData, salary_type: 'monthly' })}
+                    >
+                      Per Bulan
+                    </button>
                   </div>
                 </div>
                 <div className="form-row">
@@ -199,12 +211,6 @@ const EmployeeList: React.FC = () => {
                         ? 'Tarif harian = gaji bulanan ÷ 26 · Dibayar setiap Sabtu (akumulasi Sen–Min)'
                         : 'Dihitung per hari kerja · Dibayar setiap Sabtu (akumulasi Sen–Min)'}
                     </small>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>No. Telepon</label>
-                    <input type="text" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} />
                   </div>
                   <div className="form-group">
                     <label>Status</label>
