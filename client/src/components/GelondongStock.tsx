@@ -78,6 +78,23 @@ const getPhase = (item: GelondongItem): 'masuk' | 'milled' => {
   return 'masuk';
 };
 
+/** Satu nota = supplier + tanggal (masuk) atau jasa + tanggal giling (digiling). */
+const getNotaGroupKey = (item: GelondongItem): string => {
+  const phase = getPhase(item);
+  if (phase === 'masuk') {
+    return `masuk|${String(item.arrival_date || '').slice(0, 10)}|${String(item.supplier_gelas_name || '').trim().toUpperCase()}`;
+  }
+  return `milled|${String(item.milled_date || item.arrival_date || '').slice(0, 10)}|${String(item.jasa_giling_name || '').trim().toUpperCase()}|${String(item.supplier_gelas_name || '').trim().toUpperCase()}`;
+};
+
+interface NotaGroup {
+  key: string;
+  phase: 'masuk' | 'milled';
+  dateShown: string;
+  party: string;
+  items: GelondongItem[];
+}
+
 interface MasukItem {
   key: string;
   goods_name: string;
@@ -159,6 +176,27 @@ const GelondongStock: React.FC = () => {
     () => productTypes.map((p) => p.name).filter(Boolean),
     [productTypes]
   );
+
+  const notaGroups = useMemo((): NotaGroup[] => {
+    const map = new Map<string, NotaGroup>();
+    items.forEach((item) => {
+      const key = getNotaGroupKey(item);
+      const phase = getPhase(item);
+      const dateShown = phase === 'milled'
+        ? item.milled_date || item.arrival_date
+        : item.arrival_date;
+      const party = phase === 'masuk'
+        ? item.supplier_gelas_name || '-'
+        : `${item.supplier_gelas_name || '-'} → ${item.jasa_giling_name || '-'}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        map.set(key, { key, phase, dateShown: dateShown || '', party, items: [item] });
+      }
+    });
+    return Array.from(map.values());
+  }, [items]);
 
   const getLatestPriceForGoods = (goodsName: string): number | null => {
     const match = productTypes.find(
@@ -257,44 +295,54 @@ const GelondongStock: React.FC = () => {
     );
   };
 
-  const printNotaJasa = async (item: GelondongItem) => {
-    const jasaName = String(item.jasa_giling_name || '').trim();
+  const printNotaJasa = async (itemOrItems: GelondongItem | GelondongItem[]) => {
+    const list = Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems];
+    if (list.length === 0) return;
+    const first = list[0];
+    const jasaName = String(first.jasa_giling_name || '').trim();
     if (!jasaName) {
       alert('Jasa giling belum diisi.');
       return;
     }
-    const milledWeight = Number(item.milled_weight) || 0;
-    const milledKarung = Number(item.jumlah_karung) || 0;
-    const price = Number(item.ongkos_giling_per_kg) || 0;
-    const total =
-      Number(item.ongkos_giling_total) > 0
-        ? Number(item.ongkos_giling_total)
-        : milledWeight * price;
+    const notaItems = list.map((item) => {
+      const milledWeight = Number(item.milled_weight) || 0;
+      const milledKarung = Number(item.jumlah_karung) || 0;
+      const price = Number(item.ongkos_giling_per_kg) || 0;
+      const total =
+        Number(item.ongkos_giling_total) > 0
+          ? Number(item.ongkos_giling_total)
+          : milledWeight * price;
+      return {
+        goods_name: item.goods_name,
+        bal: milledKarung,
+        kg: milledWeight,
+        price,
+        total,
+        information: item.information || '',
+      };
+    });
+    const totalBal = notaItems.reduce((s, i) => s + i.bal, 0);
+    const totalKg = notaItems.reduce((s, i) => s + i.kg, 0);
+    const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
+    const milledNames = Array.from(
+      new Set(list.map((i) => String(i.milled_goods_name || '').trim()).filter(Boolean))
+    ).join(', ');
     const html = buildNotaJasaGilingHtml({
       jasa_giling_name: jasaName,
-      date: item.milled_date || item.arrival_date,
+      date: first.milled_date || first.arrival_date,
       notaOrder: 1,
-      supplier_gelas_name: item.supplier_gelas_name || '',
-      items: [
-        {
-          goods_name: item.goods_name,
-          bal: milledKarung,
-          kg: milledWeight,
-          price,
-          total,
-          information: item.information || '',
-        },
-      ],
-      total_bal: milledKarung,
-      total_kg: milledWeight,
-      total_amount: total,
-      milled_goods_name: item.milled_goods_name || '',
+      supplier_gelas_name: first.supplier_gelas_name || '',
+      items: notaItems,
+      total_bal: totalBal,
+      total_kg: totalKg,
+      total_amount: totalAmount,
+      milled_goods_name: milledNames,
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-      milled_weight: milledWeight,
+      milled_weight: totalKg,
     });
     await exportHtmlAsImage(
       html,
-      `nota-jasa-giling-${item.milled_date || item.arrival_date}-${jasaName}`,
+      `nota-jasa-giling-${first.milled_date || first.arrival_date}-${jasaName}`,
       { download: false }
     );
   };
@@ -643,104 +691,114 @@ const GelondongStock: React.FC = () => {
                     Memuat...
                   </td>
                 </tr>
-              ) : items.length === 0 ? (
+              ) : notaGroups.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="empty-state">
                     Belum ada mutasi gelondong
                   </td>
                 </tr>
               ) : (
-                items.map((item) => {
-                  const phase = getPhase(item);
-                  const dateShown = phase === 'milled'
-                    ? item.milled_date || item.arrival_date
-                    : item.arrival_date;
-                  const party = phase === 'masuk'
-                    ? item.supplier_gelas_name || '-'
-                    : `${item.supplier_gelas_name || '-'} → ${item.jasa_giling_name || '-'}`;
-                  const price = phase === 'masuk'
-                    ? Number(item.buy_price_per_kg) || 0
-                    : Number(item.ongkos_giling_per_kg) || 0;
+                notaGroups.map((group) => {
+                  const rowSpan = group.items.length;
+                  return group.items.map((item, index) => {
+                    const isFirst = index === 0;
+                    const price = group.phase === 'masuk'
+                      ? Number(item.buy_price_per_kg) || 0
+                      : Number(item.ongkos_giling_per_kg) || 0;
 
-                  return (
-                    <tr key={item.id}>
-                      <td>{formatDateId(dateShown)}</td>
-                      <td>
-                        <span className={`type-badge ${phase === 'masuk' ? 'income' : 'milled'}`}>
-                          {phase === 'masuk' ? 'Masuk' : 'Digiling'}
-                        </span>
-                      </td>
-                      <td>{party}</td>
-                      <td>
-                        {item.goods_name}
-                        {phase === 'milled' && item.milled_goods_name && (
-                          <div>
-                            <small>→ {item.milled_goods_name} ({GELONDONG_MILLED_WAREHOUSE_CODE})</small>
-                          </div>
+                    return (
+                      <tr key={item.id} className={isFirst ? 'gelondong-nota-group-start' : undefined}>
+                        {isFirst && (
+                          <>
+                            <td rowSpan={rowSpan}>{formatDateId(group.dateShown)}</td>
+                            <td rowSpan={rowSpan}>
+                              <span className={`type-badge ${group.phase === 'masuk' ? 'income' : 'milled'}`}>
+                                {group.phase === 'masuk' ? 'Masuk' : 'Digiling'}
+                              </span>
+                              {rowSpan > 1 && (
+                                <div>
+                                  <small className="gelondong-stock-muted">{rowSpan} item · 1 nota</small>
+                                </div>
+                              )}
+                            </td>
+                            <td rowSpan={rowSpan} className="gelondong-stock-strong">{group.party}</td>
+                          </>
                         )}
-                      </td>
-                      <td className={phase === 'masuk' ? 'amount-income' : 'amount-outcome'}>
-                        {phase === 'masuk' ? '+' : '-'} {formatNumber(Number(
-                          phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
-                        ))} kg
-                      </td>
-                      <td>{formatNumber(Number(item.jumlah_karung))}</td>
-                      <td>{formatRp(price)}/kg</td>
-                      <td>{item.information || '-'}</td>
-                      <td>
-                        <div className="gelondong-mutasi-actions">
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => printNotaSupplier(item)}
-                            title="Cetak Nota Supplier"
-                          >
-                            Nota Masuk
-                          </button>
-                          {phase === 'milled' && (
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              onClick={() => printNotaJasa(item)}
-                              title="Cetak Nota Jasa Giling"
-                            >
-                              Nota Giling
-                            </button>
+                        <td>
+                          {item.goods_name}
+                          {group.phase === 'milled' && item.milled_goods_name && (
+                            <div>
+                              <small>→ {item.milled_goods_name} ({GELONDONG_MILLED_WAREHOUSE_CODE})</small>
+                            </div>
                           )}
-                          {phase === 'masuk' && (
-                            <>
+                        </td>
+                        <td className={group.phase === 'masuk' ? 'amount-income' : 'amount-outcome'}>
+                          {group.phase === 'masuk' ? '+' : '-'}{' '}
+                          {formatNumber(Number(
+                            group.phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
+                          ))}{' '}
+                          kg
+                        </td>
+                        <td>{formatNumber(Number(item.jumlah_karung))}</td>
+                        <td>{formatRp(price)}/kg</td>
+                        <td>{item.information || '-'}</td>
+                        <td>
+                          <div className="gelondong-mutasi-actions">
+                            {isFirst && group.phase === 'masuk' && (
                               <button
                                 type="button"
-                                className="btn-primary"
-                                onClick={() => openMillModal(item)}
-                                disabled={busyId === item.id}
+                                className="btn-secondary"
+                                onClick={() => printNotaSupplier(group.items)}
+                                title="Cetak satu nota untuk semua item supplier ini"
                               >
-                                Sudah Digiling
+                                Nota Masuk
                               </button>
+                            )}
+                            {isFirst && group.phase === 'milled' && (
                               <button
                                 type="button"
-                                className="btn-delete"
-                                onClick={() => handleDelete(item)}
+                                className="btn-secondary"
+                                onClick={() => printNotaJasa(group.items)}
+                                title="Cetak satu nota jasa giling"
+                              >
+                                Nota Giling
+                              </button>
+                            )}
+                            {group.phase === 'masuk' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  onClick={() => openMillModal(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  Sudah Digiling
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-delete"
+                                  onClick={() => handleDelete(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  Hapus
+                                </button>
+                              </>
+                            )}
+                            {group.phase === 'milled' && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                onClick={() => handleRestore(item)}
                                 disabled={busyId === item.id}
                               >
-                                Hapus
+                                {busyId === item.id ? 'Menyimpan...' : 'Kembalikan'}
                               </button>
-                            </>
-                          )}
-                          {phase === 'milled' && (
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              onClick={() => handleRestore(item)}
-                              disabled={busyId === item.id}
-                            >
-                              {busyId === item.id ? 'Menyimpan...' : 'Kembalikan'}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  });
                 })
               )}
             </tbody>
