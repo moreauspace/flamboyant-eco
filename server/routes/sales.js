@@ -1,5 +1,9 @@
 const express = require('express');
 const isBlankValue = (value) => value === undefined || value === null || value === '';
+const toBarterFlag = (value) => {
+  if (value === true || value === 1 || value === '1') return 1;
+  return 0;
+};
 
 /** Potong supplier_code agar muat VARCHAR(100); jika kepanjangan tambah "....." */
 const truncateSupplierCode = (value, maxLen = 100) => {
@@ -248,7 +252,8 @@ router.post('/outgoing-stock', (req, res) => {
     stock_already_cut,
     dp_awal,
     sisa_dp,
-    ongkos
+    ongkos,
+    is_barter
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -283,16 +288,17 @@ router.post('/outgoing-stock', (req, res) => {
     : 0;
   const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
   const supplierCodeSafe = truncateSupplierCode(supplier_code);
+  const isBarterFlag = toBarterFlag(is_barter);
 
   db.run(
     `INSERT INTO outgoing_stock 
      (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
-      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
       buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe
+      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag
     ],
     function(err) {
       if (err) {
@@ -368,7 +374,8 @@ router.put('/outgoing-stock/:id', (req, res) => {
     information,
     dp_awal,
     sisa_dp,
-    ongkos
+    ongkos,
+    is_barter
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -401,10 +408,12 @@ router.put('/outgoing-stock/:id', (req, res) => {
   const dpAwalSafe = !isNaN(dpAwalNum) && dpAwalNum >= 0 ? dpAwalNum : 0;
   const sisaDpSafe = !isNaN(sisaDpNum) && sisaDpNum >= 0 ? sisaDpNum : 0;
   const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
+  const isBarterProvided = is_barter !== undefined && is_barter !== null && is_barter !== '';
+  const isBarterFlag = toBarterFlag(is_barter);
 
   // Get old data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos, is_barter FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, oldData) => {
       if (getErr) {
@@ -417,6 +426,7 @@ router.put('/outgoing-stock/:id', (req, res) => {
       const finalDpAwal = dpAwalProvided ? dpAwalSafe : (Number(oldData.dp_awal) || 0);
       const finalSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
       const finalOngkos = ongkosProvided ? ongkosSafe : (Number(oldData.ongkos) || 0);
+      const finalIsBarter = isBarterProvided ? isBarterFlag : toBarterFlag(oldData.is_barter);
       const supplierCodeSafe =
         supplier_code !== undefined && supplier_code !== null
           ? truncateSupplierCode(supplier_code)
@@ -433,12 +443,12 @@ router.put('/outgoing-stock/:id', (req, res) => {
           `UPDATE outgoing_stock 
            SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
                supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
-               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?
+               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?
            WHERE id = ?`,
           [
             customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
             buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-            information || '', finalDpAwal, finalSisaDp, finalOngkos, id
+            information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, id
           ],
             function(updateErr) {
               if (updateErr) {
@@ -809,16 +819,16 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
             total_weight: 0,
             total_quantity: 0,
             total_revenue: 0,
-            is_barter: Boolean(row.barter_id),
+            is_barter: Boolean(row.barter_id) || toBarterFlag(row.is_barter) === 1,
             barter_id: row.barter_id || null,
             is_direct_return_ship: false,
           });
         }
         const group = customerMap.get(customer);
         group.items.push(row);
-        if (row.barter_id) {
+        if (row.barter_id || toBarterFlag(row.is_barter) === 1) {
           group.is_barter = true;
-          group.barter_id = row.barter_id;
+          if (row.barter_id) group.barter_id = row.barter_id;
         }
         if (Number(row.bypass_warehouse) === 1 || row.bypass_warehouse === true || row.source_factory_return_id) {
           group.is_direct_return_ship = true;
@@ -1513,7 +1523,8 @@ const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callb
             MAX(COALESCE(potongan_kualitas, 0)) AS potongan_kualitas,
             MAX(potongan_alasan) AS potongan_alasan,
             COALESCE(MAX(payment_status), 'unpaid') AS payment_status,
-            MAX(barter_id) AS barter_id
+            MAX(barter_id) AS barter_id,
+            MAX(COALESCE(is_barter, 0)) AS is_barter_flag
      FROM outgoing_stock
      WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
     [customerName, departureDate, accountName],
@@ -1527,19 +1538,20 @@ const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callb
       }
 
       const finish = (totalAmount, barterMeta = null) => {
+        const hasBarterTxn = Boolean(barterMeta);
         const paymentInfo = computeNotaPayment(
           totalAmount,
-          Number(row.dp_awal) || 0,
-          Number(row.sisa_dp) || 0,
+          hasBarterTxn ? 0 : Number(row.dp_awal) || 0,
+          hasBarterTxn ? 0 : Number(row.sisa_dp) || 0,
           row.payment_paid_amount,
-          row.potongan_kualitas
+          hasBarterTxn ? 0 : row.potongan_kualitas
         );
         callback(null, {
           ...row,
           total_amount: totalAmount,
           ...paymentInfo,
-          potongan_alasan: row.potongan_alasan || '',
-          is_barter: Boolean(barterMeta),
+          potongan_alasan: hasBarterTxn ? '' : (row.potongan_alasan || ''),
+          is_barter: hasBarterTxn || toBarterFlag(row.is_barter_flag) === 1,
           barter_id: barterMeta?.id || row.barter_id || null,
           barter_code: barterMeta?.barter_code || null,
           barter_selisih: barterMeta ? Number(barterMeta.selisih) || 0 : null,
@@ -1559,13 +1571,14 @@ const fetchNotaTagihanSummary = (customerName, departureDate, accountName, callb
 };
 
 const mapTagihanListRow = (row) => {
-  const isBarter = Boolean(row.barter_id);
-  const totalAmount = isBarter
+  const hasBarterTxn = Boolean(row.barter_id);
+  const isBarter = hasBarterTxn || toBarterFlag(row.is_barter_flag) === 1;
+  const totalAmount = hasBarterTxn
     ? customerBillableAmount(row.barter_selisih)
     : Number(row.total_amount) || 0;
-  const dpAwal = isBarter ? 0 : Number(row.dp_awal) || 0;
-  const sisaDp = isBarter ? 0 : Number(row.sisa_dp) || 0;
-  const potonganKualitas = isBarter ? 0 : Number(row.potongan_kualitas) || 0;
+  const dpAwal = hasBarterTxn ? 0 : Number(row.dp_awal) || 0;
+  const sisaDp = hasBarterTxn ? 0 : Number(row.sisa_dp) || 0;
+  const potonganKualitas = hasBarterTxn ? 0 : Number(row.potongan_kualitas) || 0;
   const paymentInfo = computeNotaPayment(
     totalAmount,
     dpAwal,
@@ -1589,7 +1602,7 @@ const mapTagihanListRow = (row) => {
     sisa_dp: sisaDp,
     dp_used: paymentInfo.dp_used,
     potongan_kualitas: paymentInfo.potongan_kualitas,
-    potongan_alasan: isBarter ? '' : row.potongan_alasan || '',
+    potongan_alasan: hasBarterTxn ? '' : row.potongan_alasan || '',
     pendapatan_bersih: paymentInfo.pendapatan_bersih,
     nominal_total: paymentInfo.nominal_total,
     payment_paid_amount: paymentInfo.payment_paid_amount,
@@ -1603,7 +1616,7 @@ const mapTagihanListRow = (row) => {
     is_barter: isBarter,
     barter_id: row.barter_id || null,
     barter_code: row.barter_code || null,
-    barter_selisih: isBarter ? Number(row.barter_selisih) || 0 : null,
+    barter_selisih: hasBarterTxn ? Number(row.barter_selisih) || 0 : null,
     created_at: row.created_at,
   };
 };
@@ -1634,7 +1647,8 @@ router.get('/tagihan-customer', (req, res) => {
        MAX(pa.account_number) AS account_number,
        MAX(o.barter_id) AS barter_id,
        MAX(bt.barter_code) AS barter_code,
-       MAX(bt.selisih) AS barter_selisih
+       MAX(bt.selisih) AS barter_selisih,
+       MAX(COALESCE(o.is_barter, 0)) AS is_barter_flag
      FROM outgoing_stock o
      LEFT JOIN payment_accounts pa ON pa.account_name = o.account_name
      LEFT JOIN barter_transactions bt ON bt.id = o.barter_id
@@ -1687,6 +1701,7 @@ router.get('/tagihan-customer/detail', (req, res) => {
       }
 
       const barterId = items.find((i) => i.barter_id)?.barter_id || null;
+      const flagBarter = items.some((i) => toBarterFlag(i.is_barter) === 1);
       const grossAmount = items.reduce((sum, i) => sum + (Number(i.revenue_before_fee) || 0), 0);
       const totalWeight = items.reduce((sum, i) => sum + (Number(i.weight) || 0), 0);
       const totalQuantity = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
@@ -1702,12 +1717,13 @@ router.get('/tagihan-customer/detail', (req, res) => {
       const tandaTerimaComplete = items.length > 0 && ttItems.length >= items.length;
 
       const respondDetail = (totalAmount, barterMeta = null) => {
-        const isBarter = Boolean(barterMeta);
-        const dpAwal = isBarter ? 0 : Number(items[0].dp_awal) || 0;
-        const sisaDp = isBarter ? 0 : Number(items[0].sisa_dp) || 0;
+        const hasBarterTxn = Boolean(barterMeta);
+        const isBarter = hasBarterTxn || flagBarter;
+        const dpAwal = hasBarterTxn ? 0 : Number(items[0].dp_awal) || 0;
+        const sisaDp = hasBarterTxn ? 0 : Number(items[0].sisa_dp) || 0;
         const paymentPaidAmount = Number(items[0].payment_paid_amount) || 0;
-        const potonganKualitas = isBarter ? 0 : Number(items[0].potongan_kualitas) || 0;
-        const potonganAlasan = isBarter ? '' : items[0].potongan_alasan || '';
+        const potonganKualitas = hasBarterTxn ? 0 : Number(items[0].potongan_kualitas) || 0;
+        const potonganAlasan = hasBarterTxn ? '' : items[0].potongan_alasan || '';
         const paymentInfo = computeNotaPayment(
           totalAmount,
           dpAwal,

@@ -224,13 +224,21 @@ if (!forceSqlite && hasMySqlEnv) {
                       console.error('outgoing_stock barter_id alter:', oErr.message);
                     }
                     pool.query(
-                      'ALTER TABLE incoming_stock ADD COLUMN barter_id INT NULL',
-                      (iErr) => {
-                        if (iErr && !/duplicate column/i.test(iErr.message)) {
-                          console.error('incoming_stock barter_id alter:', iErr.message);
+                      'ALTER TABLE outgoing_stock ADD COLUMN is_barter TINYINT(1) NOT NULL DEFAULT 0',
+                      (flagErr) => {
+                        if (flagErr && !/duplicate column/i.test(flagErr.message)) {
+                          console.error('outgoing_stock is_barter alter:', flagErr.message);
                         }
-                        console.log('✅ Kolom barter_id stok siap');
-                        if (typeof done === 'function') done();
+                        pool.query(
+                          'ALTER TABLE incoming_stock ADD COLUMN barter_id INT NULL',
+                          (iErr) => {
+                            if (iErr && !/duplicate column/i.test(iErr.message)) {
+                              console.error('incoming_stock barter_id alter:', iErr.message);
+                            }
+                            console.log('✅ Kolom barter_id / is_barter stok siap');
+                            if (typeof done === 'function') done();
+                          }
+                        );
                       }
                     );
                   }

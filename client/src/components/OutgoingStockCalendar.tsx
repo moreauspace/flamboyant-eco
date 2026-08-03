@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -40,6 +39,8 @@ interface OutgoingStockItem {
   potongan_kualitas?: number;
   potongan_alasan?: string;
   tt_manual?: boolean | number;
+  is_barter?: boolean | number;
+  barter_id?: number | null;
   created_by_name: string;
 }
 
@@ -305,7 +306,6 @@ const emptyFormItem = () => ({
 });
 
 const OutgoingStockCalendar: React.FC = () => {
-  const navigate = useNavigate();
   const { t } = useLanguage();
   const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -313,7 +313,6 @@ const OutgoingStockCalendar: React.FC = () => {
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
   const [customerItems, setCustomerItems] = useState<OutgoingStockItem[]>([]);
   const [showNewForm, setShowNewForm] = useState(false);
-  const [showEntryTypeMenu, setShowEntryTypeMenu] = useState(false);
   const [loading, setLoading] = useState(false);
   const [datesWithData, setDatesWithData] = useState<Set<string>>(new Set());
   const [editingItem, setEditingItem] = useState<OutgoingStockItem | null>(null);
@@ -471,6 +470,7 @@ const OutgoingStockCalendar: React.FC = () => {
     customer_address: '',
     departure_date: '',
     account_name: '',
+    is_barter: false,
     dp_awal: '',
     sisa_dp: '',
     ongkos_kirim: '',
@@ -839,6 +839,7 @@ const OutgoingStockCalendar: React.FC = () => {
       customer_address: firstItem.customer_address || '',
       departure_date: date,
       account_name: firstItem.account_name || '',
+      is_barter: Boolean(firstItem.is_barter) || Boolean(firstItem.barter_id) || items.some((it) => it.is_barter || it.barter_id),
       dp_awal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
       sisa_dp: formatIntegerRupiahInput(String(Math.round(sisaDpNum))),
       ongkos_kirim: formatIntegerRupiahInput(String(Math.round(ongkosKirimNum))),
@@ -1845,6 +1846,7 @@ const OutgoingStockCalendar: React.FC = () => {
           customer_address: formData.customer_address || '',
           departure_date: formData.departure_date,
           account_name: formData.account_name,
+          is_barter: formData.is_barter,
           nama_sopir: suratJalanData.nama_sopir || '',
           jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
           plat_nomor: suratJalanData.plat_nomor || '',
@@ -1909,6 +1911,7 @@ const OutgoingStockCalendar: React.FC = () => {
             customer_address: formData.customer_address || '',
             departure_date: formData.departure_date,
             account_name: formData.account_name,
+            is_barter: formData.is_barter,
             nama_sopir: suratJalanData.nama_sopir || '',
             jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
             plat_nomor: suratJalanData.plat_nomor || '',
@@ -1961,6 +1964,7 @@ const OutgoingStockCalendar: React.FC = () => {
           customer_address: '',
           departure_date: '',
           account_name: '',
+          is_barter: false,
           dp_awal: '',
           sisa_dp: '',
           ongkos_kirim: '',
@@ -2003,6 +2007,7 @@ const OutgoingStockCalendar: React.FC = () => {
         customer_address: formData.customer_address || '',
         departure_date: formData.departure_date,
         account_name: formData.account_name,
+        is_barter: formData.is_barter,
         nama_sopir: suratJalanData.nama_sopir || '',
         jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
         plat_nomor: suratJalanData.plat_nomor || '',
@@ -2048,6 +2053,7 @@ const OutgoingStockCalendar: React.FC = () => {
         customer_address: '',
         departure_date: '',
         account_name: '',
+        is_barter: false,
         dp_awal: '',
         sisa_dp: '',
         ongkos_kirim: '',
@@ -2097,6 +2103,7 @@ const OutgoingStockCalendar: React.FC = () => {
       customer_address: item.customer_address || '',
       departure_date: item.departure_date,
       account_name: item.account_name,
+      is_barter: Boolean(item.is_barter) || Boolean(item.barter_id),
       dp_awal: dpAwal,
       sisa_dp: sisaDp,
       ongkos_kirim: formatIntegerRupiahInput(String(Math.round(Number(item.ongkos) || 0))),
@@ -2522,7 +2529,7 @@ const OutgoingStockCalendar: React.FC = () => {
             ? 'Update Barang Keluar'
             : editingItem
               ? 'Edit Barang Keluar'
-              : 'Kirim Barang ke Pabrik'}
+              : 'Catat Barang Keluar'}
         </h2>
         <form onSubmit={(e) => { e.preventDefault(); handleSaveNewStock(); }}>
           <div className="form-section">
@@ -2566,6 +2573,8 @@ const OutgoingStockCalendar: React.FC = () => {
                   required
                 />
               </div>
+            </div>
+            <div className="form-row">
               <div className="form-group">
                 <label>Nama Akun Pembayaran *</label>
                 <SearchableSelect
@@ -2585,6 +2594,20 @@ const OutgoingStockCalendar: React.FC = () => {
                     })),
                   ]}
                 />
+              </div>
+              <div className="form-group form-group-barter-check">
+                <label>Barter</label>
+                <label className="barter-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={formData.is_barter}
+                    onChange={(e) => setFormData({ ...formData, is_barter: e.target.checked })}
+                  />
+                  <span>Transaksi ini barter</span>
+                </label>
+                <small className="barter-checkbox-hint">
+                  Bisa diubah kapan saja; status ikut tampil di Tagihan.
+                </small>
               </div>
             </div>
             <div className="dp-summary-box">
@@ -3198,16 +3221,6 @@ const OutgoingStockCalendar: React.FC = () => {
   };
 
   const handleOpenNewForm = () => {
-    setShowEntryTypeMenu(true);
-  };
-
-  const handleSelectEntryType = (mode: 'pabrik' | 'barter') => {
-    setShowEntryTypeMenu(false);
-    if (mode === 'barter') {
-      navigate('/sales/barter');
-      return;
-    }
-
     setEditingItem(null);
     setEditingCustomerContext(null);
     setFormData({
@@ -3215,6 +3228,7 @@ const OutgoingStockCalendar: React.FC = () => {
       customer_address: '',
       departure_date: '',
       account_name: '',
+      is_barter: false,
       dp_awal: '',
       sisa_dp: '',
       ongkos_kirim: '',
@@ -3257,34 +3271,6 @@ const OutgoingStockCalendar: React.FC = () => {
         </div>
       )}
       {renderContent()}
-
-      {showEntryTypeMenu && (
-        <div className="entry-type-overlay" onClick={() => setShowEntryTypeMenu(false)}>
-          <div className="entry-type-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Pilih Jenis Pencatatan</h3>
-            <p>Silakan pilih jenis pengiriman barang keluar.</p>
-            <div className="entry-type-actions">
-              <button
-                type="button"
-                className="btn-entry-type btn-entry-new"
-                onClick={() => handleSelectEntryType('pabrik')}
-              >
-                Kirim Barang ke Pabrik
-              </button>
-              <button
-                type="button"
-                className="btn-entry-type btn-entry-return"
-                onClick={() => handleSelectEntryType('barter')}
-              >
-                Kirim Barang Untuk Barter
-              </button>
-            </div>
-            <button type="button" className="btn-entry-cancel" onClick={() => setShowEntryTypeMenu(false)}>
-              Batal
-            </button>
-          </div>
-        </div>
-      )}
 
       {showDeleteConfirm && customerToDelete && (
         <div style={{

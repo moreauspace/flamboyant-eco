@@ -578,6 +578,7 @@ db.serialize(() => {
   )`);
 
   db.run(`ALTER TABLE outgoing_stock ADD COLUMN barter_id INTEGER`, () => {});
+  db.run(`ALTER TABLE outgoing_stock ADD COLUMN is_barter INTEGER DEFAULT 0`, () => {});
   db.run(`ALTER TABLE incoming_stock ADD COLUMN barter_id INTEGER`, () => {});
 
   // Create default manager account (username: manager, password: manager123)

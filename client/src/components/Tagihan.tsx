@@ -854,11 +854,17 @@ const Tagihan: React.FC = () => {
                     <span>Barter</span>
                     <strong>
                       <span className="barter-badge">{notaDetail.nota.barter_code || 'Barter'}</span>
-                      {' '}
-                      Tagihan = selisih Rp {(notaDetail.nota.barter_selisih != null
-                        ? Math.max(0, notaDetail.nota.barter_selisih)
-                        : notaDetail.nota.total_amount
-                      ).toLocaleString('id-ID')}
+                      {notaDetail.nota.barter_id ? (
+                        <>
+                          {' '}
+                          Tagihan = selisih Rp {(notaDetail.nota.barter_selisih != null
+                            ? Math.max(0, notaDetail.nota.barter_selisih)
+                            : notaDetail.nota.total_amount
+                          ).toLocaleString('id-ID')}
+                        </>
+                      ) : (
+                        <> — ditandai sebagai transaksi barter</>
+                      )}
                     </strong>
                   </div>
                 )}
