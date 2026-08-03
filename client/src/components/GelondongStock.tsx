@@ -755,14 +755,24 @@ const GelondongStock: React.FC = () => {
                               </button>
                             )}
                             {isFirst && group.phase === 'milled' && (
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                onClick={() => printNotaJasa(group.items)}
-                                title="Cetak satu nota jasa giling"
-                              >
-                                Nota Giling
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => printNotaSupplier(group.items)}
+                                  title="Cetak nota beli supplier (semua item di nota ini)"
+                                >
+                                  Nota Beli
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => printNotaJasa(group.items)}
+                                  title="Cetak satu nota jasa giling"
+                                >
+                                  Nota Giling
+                                </button>
+                              </>
                             )}
                             {group.phase === 'masuk' && (
                               <>
