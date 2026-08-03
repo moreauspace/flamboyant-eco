@@ -689,13 +689,15 @@ const OutgoingStockCalendar: React.FC = () => {
     return truncateSupplierCodeSlot(joined, 100);
   };
 
+  /** Satu kode = satu opsi (lot digabung di API). Tanpa kode, bedakan by incoming id. */
   const getLotKey = (stock: any) => {
     const supplierCode = String(stock?.supplier_code || '').trim();
+    if (supplierCode) return supplierCode;
     const incomingId = Number(stock?.incoming_stock_id);
-    if (supplierCode && Number.isFinite(incomingId) && incomingId > 0) {
-      return `${supplierCode}@@${incomingId}`;
+    if (Number.isFinite(incomingId) && incomingId > 0) {
+      return `@@${incomingId}`;
     }
-    return supplierCode;
+    return '';
   };
   const findStockByKey = (options: any[] = [], key: string) => {
     const supplierCode = getSupplierCodeFromKey(key);

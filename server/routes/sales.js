@@ -36,7 +36,8 @@ const {
   normalizeCode,
   fetchLotsWithRemainingForProduct,
   withRemainingStock,
-  isRegularIncomingLot
+  isRegularIncomingLot,
+  aggregateStockInfoByCode
 } = require('../utils/stockAvailability');
 const {
   customerBillableAmount,
@@ -986,18 +987,20 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
             .filter((lot) => isRegularIncomingLot(lot))
             .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0);
 
-          const stockInfo = withRemaining.map((row) => ({
-            incoming_stock_id: row.id,
-            supplier_code: row.code || '',
-            supplier_name: row.supplier_name || '',
-            goods_name: row.goods_name || '',
-            arrival_date: row.arrival_date || '',
-            weight: toNumber(row.remaining_weight),
-            jumlah_karung: toNumber(row.remaining_karung),
-            original_weight: toNumber(row.original_weight ?? row.weight),
-            original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
-            buy_price: toNumber(row.price_per_kg)
-          }));
+          const stockInfo = aggregateStockInfoByCode(
+            withRemaining.map((row) => ({
+              incoming_stock_id: row.id,
+              supplier_code: row.code || '',
+              supplier_name: row.supplier_name || '',
+              goods_name: row.goods_name || '',
+              arrival_date: row.arrival_date || '',
+              weight: toNumber(row.remaining_weight),
+              jumlah_karung: toNumber(row.remaining_karung),
+              original_weight: toNumber(row.original_weight ?? row.weight),
+              original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
+              buy_price: toNumber(row.price_per_kg)
+            }))
+          );
 
           res.json({ data: stockInfo });
         }
@@ -1081,20 +1084,22 @@ router.get('/stock-info/:productName', (req, res) => {
       return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
     }
 
-    const stockInfo = (allLots || [])
-      .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0)
-      .map((lot) => ({
-        incoming_stock_id: lot.id,
-        supplier_code: lot.code || '',
-        supplier_name: lot.supplier_name || '',
-        goods_name: lot.goods_name || '',
-        arrival_date: lot.arrival_date || '',
-        weight: toNumber(lot.remaining_weight),
-        jumlah_karung: toNumber(lot.remaining_karung),
-        original_weight: toNumber(lot.original_weight ?? lot.weight),
-        original_jumlah_karung: toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung),
-        buy_price: toNumber(lot.price_per_kg)
-      }));
+    const stockInfo = aggregateStockInfoByCode(
+      (allLots || [])
+        .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0)
+        .map((lot) => ({
+          incoming_stock_id: lot.id,
+          supplier_code: lot.code || '',
+          supplier_name: lot.supplier_name || '',
+          goods_name: lot.goods_name || '',
+          arrival_date: lot.arrival_date || '',
+          weight: toNumber(lot.remaining_weight),
+          jumlah_karung: toNumber(lot.remaining_karung),
+          original_weight: toNumber(lot.original_weight ?? lot.weight),
+          original_jumlah_karung: toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung),
+          buy_price: toNumber(lot.price_per_kg)
+        }))
+    );
 
     res.json({ data: stockInfo });
   });

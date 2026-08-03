@@ -470,6 +470,82 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
   );
 };
 
+/**
+ * Satu baris per kode untuk UI Catat Barang Keluar.
+ * Beberapa lot incoming_stock dengan kode sama (mis. 2× STOK AWAL-20) digabung:
+ * sisa kg/karung dijumlah, harga beli rata-rata tertimbang, tanggal = lot paling awal.
+ */
+const aggregateStockInfoByCode = (stockInfoRows) => {
+  const groups = new Map();
+
+  (stockInfoRows || []).forEach((row) => {
+    const code = normalizeCode(row.supplier_code || row.code || '');
+    const key = code || `ID:${row.incoming_stock_id || row.id || ''}`;
+    const weight = toNumber(row.weight);
+    const karung = toNumber(row.jumlah_karung);
+    const buyPrice = toNumber(row.buy_price ?? row.price_per_kg);
+    const originalWeight = toNumber(row.original_weight ?? row.weight);
+    const originalKarung = toNumber(row.original_jumlah_karung ?? row.jumlah_karung);
+    const arrival = String(row.arrival_date || '');
+    const incomingId = Number(row.incoming_stock_id || row.id) || 0;
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        incoming_stock_id: incomingId,
+        incoming_stock_ids: incomingId > 0 ? [incomingId] : [],
+        supplier_code: row.supplier_code || row.code || '',
+        supplier_name: row.supplier_name || '',
+        goods_name: row.goods_name || '',
+        arrival_date: arrival,
+        weight: 0,
+        jumlah_karung: 0,
+        original_weight: 0,
+        original_jumlah_karung: 0,
+        buy_price: 0,
+        _value: 0,
+        lot_count: 0,
+      });
+    }
+
+    const g = groups.get(key);
+    g.weight += weight;
+    g.jumlah_karung += karung;
+    g.original_weight += originalWeight;
+    g.original_jumlah_karung += originalKarung;
+    g._value += weight * buyPrice;
+    g.lot_count += 1;
+    if (incomingId > 0 && !g.incoming_stock_ids.includes(incomingId)) {
+      g.incoming_stock_ids.push(incomingId);
+    }
+    if (!g.supplier_name && row.supplier_name) g.supplier_name = row.supplier_name;
+    if (!g.goods_name && row.goods_name) g.goods_name = row.goods_name;
+    if (arrival && (!g.arrival_date || arrival < g.arrival_date)) {
+      g.arrival_date = arrival;
+      if (incomingId > 0) g.incoming_stock_id = incomingId;
+    } else if (!g.incoming_stock_id && incomingId > 0) {
+      g.incoming_stock_id = incomingId;
+    }
+  });
+
+  return Array.from(groups.values()).map((g) => {
+    const buy_price = g.weight > 0.0001 ? Math.round((g._value / g.weight) * 1000) / 1000 : 0;
+    return {
+      incoming_stock_id: g.incoming_stock_id,
+      incoming_stock_ids: g.incoming_stock_ids,
+      supplier_code: g.supplier_code,
+      supplier_name: g.supplier_name,
+      goods_name: g.goods_name,
+      arrival_date: g.arrival_date,
+      weight: Math.round(g.weight * 1000) / 1000,
+      jumlah_karung: Math.max(0, Math.round(g.jumlah_karung)),
+      original_weight: Math.round(g.original_weight * 1000) / 1000,
+      original_jumlah_karung: Math.max(0, Math.round(g.original_jumlah_karung)),
+      buy_price,
+      lot_count: g.lot_count,
+    };
+  });
+};
+
 module.exports = {
   normalizeCode,
   normalizeName,
@@ -484,5 +560,6 @@ module.exports = {
   withRemainingStock,
   restoreIncomingWeightsFromOutgoing,
   fetchLotsWithRemainingForProduct,
-  loadIncomingAndOutgoing
+  loadIncomingAndOutgoing,
+  aggregateStockInfoByCode,
 };
