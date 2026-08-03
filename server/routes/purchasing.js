@@ -11,7 +11,7 @@ const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
 const { restoreIncomingWeightsFromOutgoing, fetchLotsWithRemainingForProduct } = require('../utils/stockAvailability');
 const { runIncomingWeightRestoreMigration, clearMigration, MIGRATION_ID } = require('../utils/incomingWeightRestoreMigration');
-const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName } = require('../utils/supplierLookup');
+const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName, normalizeSupplierCode: normalizeLookupSupplierCode, rowMatchesSupplierCode } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
 const accountingPost = require('../utils/accountingPost');
 const {
@@ -1544,13 +1544,16 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
       
-      // Group by supplier
+      // Group by supplier_name + supplier_code (dari prefix kode barang) agar nama ganda tidak menyatu
       const supplierMap = new Map();
       rows.forEach(row => {
         const supplier = row.supplier_name;
-        if (!supplierMap.has(supplier)) {
-          supplierMap.set(supplier, {
+        const supplierCode = extractSupplierCodeFromItemCode(row.code) || '';
+        const groupKey = supplierCode ? `${supplier}::${supplierCode}` : supplier;
+        if (!supplierMap.has(groupKey)) {
+          supplierMap.set(groupKey, {
             supplier_name: supplier,
+            supplier_code: supplierCode,
             code: row.code,
             items: [],
             total_bal: 0,
@@ -1562,7 +1565,7 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
             has_factory_return: false,
           });
         }
-        const group = supplierMap.get(supplier);
+        const group = supplierMap.get(groupKey);
         const normalized = normalizeIncomingStockRow({
           ...row,
         });
@@ -1583,6 +1586,7 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
       
       const suppliers = Array.from(supplierMap.values()).map((group) => ({
         supplier_name: group.supplier_name,
+        supplier_code: group.supplier_code || '',
         code: group.code,
         items: group.items,
         total_bal: group.total_bal,
@@ -1602,6 +1606,7 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
 router.get('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => {
   const { date, supplier } = req.params;
   const decodedSupplier = decodeURIComponent(supplier);
+  const supplierCode = normalizeLookupSupplierCode(req.query.supplier_code || req.query.code || '');
   
   db.all(
     `SELECT i.*, u.username as created_by_name 
@@ -1614,7 +1619,10 @@ router.get('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
-      const formattedRows = rows.map((row) => normalizeIncomingStockRow(row));
+      const filtered = supplierCode
+        ? rows.filter((row) => rowMatchesSupplierCode(row.code, supplierCode))
+        : rows;
+      const formattedRows = filtered.map((row) => normalizeIncomingStockRow(row));
       res.json({ data: formattedRows });
     }
   );
@@ -2350,10 +2358,11 @@ router.delete('/incoming-stock/:id', (req, res) => {
 router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => {
   const { date, supplier } = req.params;
   const decodedSupplier = decodeURIComponent(supplier);
+  const supplierCode = normalizeLookupSupplierCode(req.query.supplier_code || req.query.code || '');
 
   // Get all incoming stock items for this supplier and date (including return goods)
   db.all(
-    'SELECT id, goods_name, weight, arrival_date, is_return_goods, barter_id FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ?',
+    'SELECT id, goods_name, weight, arrival_date, is_return_goods, barter_id, code FROM incoming_stock WHERE arrival_date = ? AND supplier_name = ?',
     [date, decodedSupplier],
     (err, items) => {
       if (err) {
@@ -2361,11 +2370,15 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
         return res.status(500).json({ error: 'Error mengambil data' });
       }
 
-      if (items.length === 0) {
+      const scopedItems = supplierCode
+        ? items.filter((item) => rowMatchesSupplierCode(item.code, supplierCode))
+        : items;
+
+      if (scopedItems.length === 0) {
         return res.status(404).json({ error: 'Tidak ada data untuk dihapus' });
       }
 
-      if (items.some((item) => item.barter_id)) {
+      if (scopedItems.some((item) => item.barter_id)) {
         return res.status(400).json({
           error: 'Data ini berasal dari Barter. Hapus lewat menu Sales → Barter.',
         });
@@ -2375,24 +2388,24 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
       let processed = 0;
       let errors = 0;
       const processItem = (index) => {
-        if (index >= items.length) {
+        if (index >= scopedItems.length) {
           // All items processed
           if (errors > 0) {
-            return res.status(500).json({ error: `Error menghapus ${errors} dari ${items.length} data` });
+            return res.status(500).json({ error: `Error menghapus ${errors} dari ${scopedItems.length} data` });
           }
           reconcileSupplierDpRecords(decodedSupplier, (dpErr) => {
             if (dpErr) {
               console.error('Warning: Error reconciling supplier DP after bulk delete:', dpErr);
             }
             return res.json({
-              message: `${items.length} data berhasil dihapus`,
-              deleted: items.length,
+              message: `${scopedItems.length} data berhasil dihapus`,
+              deleted: scopedItems.length,
             });
           });
           return;
         }
 
-        const item = items[index];
+        const item = scopedItems[index];
         const isReturn = item.is_return_goods === 1 || item.is_return_goods === true;
 
         // Remove from stock management first, then delete
@@ -2458,6 +2471,10 @@ router.get('/print-nota', (req, res) => {
   if (!date || !supplier) {
     return res.status(400).json({ error: 'Date dan supplier diperlukan' });
   }
+
+  const supplierCodeHint = normalizeLookupSupplierCode(
+    req.query.supplier_code || req.query.code || '',
+  );
   
   db.all(
     `SELECT i.* 
@@ -2465,19 +2482,25 @@ router.get('/print-nota', (req, res) => {
      WHERE i.arrival_date = ? AND i.supplier_name = ? AND i.is_return_goods = 0
      ORDER BY CASE WHEN COALESCE(i.return_type, '') = 'supplier' THEN 1 ELSE 0 END, i.created_at`,
     [date, supplier],
-    (err, rows) => {
+    (err, allRows) => {
       if (err) {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
+
+      const rows = supplierCodeHint
+        ? allRows.filter((row) => rowMatchesSupplierCode(row.code, supplierCodeHint))
+        : allRows;
       
       if (rows.length === 0) {
         return res.status(404).json({ error: 'Data tidak ditemukan' });
       }
 
-      const codeHint = extractSupplierCodeFromItemCode(rows[0].code);
+      const codeHint =
+        supplierCodeHint || extractSupplierCodeFromItemCode(rows[0].code);
       const addressOverride = String(req.query.supplier_address || req.query.address || '').trim();
 
       lookupSupplierAddress(supplier, codeHint, (lookupErr, lookedUpAddress) => {
+        // Utamakan alamat dari master yang ter-resolve via kode; fallback override client
         const supplierAddress = lookedUpAddress || addressOverride;
       
       const regularRows = rows.filter((row) => row.return_type !== 'supplier');
