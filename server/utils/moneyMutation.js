@@ -92,7 +92,7 @@ function getAccountBalanceAsOf(accountId, asOfDate, callback) {
          COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) as total_in,
          COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) as total_out
        FROM money_mutations
-       WHERE account_id = ? AND source_type <> 'tagihan_supplier'`;
+       WHERE account_id = ? AND source_type NOT IN ('tagihan_supplier', 'tagihan_customer')`;
     const params = [accountId];
     if (asOfDate) {
       sql += ' AND date <= ?';
@@ -223,29 +223,11 @@ function getAccountOrDefault(accountId, fallbackType, plantId, callback) {
 }
 
 /**
- * Post customer payment into bank (income / Penjualan)
- * payAmount = this payment only; source_key unique per payment increment
+ * Pembayaran tagihan customer TIDAK lagi masuk Mutasi Bank otomatis —
+ * user mencatat sendiri lewat Mutasi Bank. Fungsi ini no-op (kompatibel pemanggil lama).
  */
-function postTagihanCustomerPayment({ customer, date, accountName, payAmount, plantId, createdBy, moneyAccountId }, callback) {
-  const key = `tc_${customer}_${date}_${accountName}_${Date.now()}_${payAmount}`;
-  getAccountOrDefault(moneyAccountId, 'bank', plantId, (err, acc) => {
-    if (err || !acc) return callback(err || new Error('Akun bank tidak ditemukan'));
-    postMutation(
-      {
-        account_id: acc.id,
-        direction: 'in',
-        amount: payAmount,
-        date: date || new Date().toISOString().slice(0, 10),
-        category: 'Penjualan',
-        description: `Pembayaran customer ${customer} (${accountName})`,
-        plant_id: plantId || null,
-        source_type: 'tagihan_customer',
-        source_key: key,
-        created_by: createdBy,
-      },
-      callback
-    );
-  });
+function postTagihanCustomerPayment(_payload, callback) {
+  if (typeof callback === 'function') callback(null, { skipped: true });
 }
 
 function postTagihanSupplierPayment({ supplier, date, payAmount, plantId, createdBy, moneyAccountId }, callback) {

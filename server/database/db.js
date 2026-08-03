@@ -324,10 +324,11 @@ if (!forceSqlite && hasMySqlEnv) {
                         (petErr) => {
                           if (petErr) console.error('deactivate PET wallets:', petErr.message);
                           pool.query(
-                            `DELETE FROM money_mutations WHERE source_type = 'tagihan_supplier'`,
+                            `DELETE FROM money_mutations
+                             WHERE source_type IN ('tagihan_supplier', 'tagihan_customer')`,
                             (delErr) => {
-                              if (delErr) console.error('cleanup tagihan_supplier mutasi:', delErr.message);
-                              else console.log('✅ Accounting: PET nonaktif, mutasi tagihan supplier dibersihkan');
+                              if (delErr) console.error('cleanup tagihan mutasi:', delErr.message);
+                              else console.log('✅ Accounting: PET nonaktif, mutasi tagihan (customer/supplier) dibersihkan');
                               ensureOutgoingTtColumns();
                             }
                           );

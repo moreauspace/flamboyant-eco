@@ -493,7 +493,7 @@ db.serialize(() => {
     `UPDATE money_accounts SET is_active = 0
      WHERE plant_id = 2 OR LOWER(name) LIKE '%pet%'`
   );
-  db.run(`DELETE FROM money_mutations WHERE source_type = 'tagihan_supplier'`);
+  db.run(`DELETE FROM money_mutations WHERE source_type IN ('tagihan_supplier', 'tagihan_customer')`);
 
   // OTP table
   db.run(`CREATE TABLE IF NOT EXISTS otp_codes (

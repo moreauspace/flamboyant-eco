@@ -2131,8 +2131,8 @@ router.put('/tagihan-customer/lunas', (req, res) => {
               .catch((jErr) => console.error('Jurnal pembayaran customer gagal:', jErr.message));
             res.json({
               message: potonganKualitas > 0
-                ? 'Tagihan lunas dengan potongan kualitas otomatis (tercatat di mutasi)'
-                : 'Tagihan berhasil ditandai lunas (tercatat di mutasi)',
+                ? 'Tagihan lunas dengan potongan kualitas otomatis'
+                : 'Tagihan berhasil ditandai lunas',
               potongan_kualitas: potonganKualitas,
               payment_paid_amount: newTotalPaid,
               payment_status: updatedInfo.payment_status,
@@ -2225,8 +2225,8 @@ router.put('/tagihan-customer/bayar-sebagian', (req, res) => {
               .catch((jErr) => console.error('Jurnal pembayaran customer gagal:', jErr.message));
             res.json({
               message: updatedInfo.payment_status === 'paid'
-                ? 'Tagihan berhasil dilunasi (tercatat di mutasi)'
-                : 'Pembayaran sebagian berhasil dicatat (tercatat di mutasi)',
+                ? 'Tagihan berhasil dilunasi'
+                : 'Pembayaran sebagian berhasil dicatat',
               payment_status: updatedInfo.payment_status,
               payment_paid_amount: updatedInfo.payment_paid_amount,
               sisa_tagihan: updatedInfo.nominal,

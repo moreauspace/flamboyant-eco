@@ -1457,8 +1457,8 @@ router.get('/mutations', (req, res) => {
     query += ' AND m.source_type = ?';
     params.push(sourceType);
   } else {
-    // Tagihan supplier (manager) tidak ditampilkan di Mutasi Bank/Kas
-    query += " AND m.source_type <> 'tagihan_supplier'";
+    // Tagihan customer/supplier tidak ditampilkan di Mutasi Bank/Kas (dicatat manual)
+    query += " AND m.source_type NOT IN ('tagihan_supplier', 'tagihan_customer')";
   }
   if (direction) {
     query += ' AND m.direction = ?';
