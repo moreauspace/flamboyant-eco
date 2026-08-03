@@ -689,22 +689,32 @@ const OutgoingStockCalendar: React.FC = () => {
     return truncateSupplierCodeSlot(joined, 100);
   };
 
-  /** Satu kode = satu opsi (lot digabung di API). Tanpa kode, bedakan by incoming id. */
+  /** Kode + lot id: AGS-20 Juli ≠ AGS-20 Agustus. Duplikat kode+tgl digabung di API. */
   const getLotKey = (stock: any) => {
     const supplierCode = String(stock?.supplier_code || '').trim();
-    if (supplierCode) return supplierCode;
     const incomingId = Number(stock?.incoming_stock_id);
+    if (supplierCode && Number.isFinite(incomingId) && incomingId > 0) {
+      return `${supplierCode}@@${incomingId}`;
+    }
+    if (supplierCode) {
+      const arrival = String(stock?.arrival_date || '').slice(0, 10);
+      return arrival ? `${supplierCode}@@${arrival}` : supplierCode;
+    }
     if (Number.isFinite(incomingId) && incomingId > 0) {
       return `@@${incomingId}`;
     }
     return '';
   };
   const findStockByKey = (options: any[] = [], key: string) => {
+    const exact = options.find((opt: any) => getLotKey(opt) === key);
+    if (exact) return exact;
     const supplierCode = getSupplierCodeFromKey(key);
-    return options.find((opt: any) => {
-      const optKey = getLotKey(opt);
-      return optKey === key || (supplierCode && String(opt?.supplier_code || '') === supplierCode);
-    });
+    if (!supplierCode) return undefined;
+    const matches = options.filter(
+      (opt: any) => String(opt?.supplier_code || '').trim() === supplierCode
+    );
+    // Hanya fallback jika unik — hindari ambil lot Juli saat maksud Agustus
+    return matches.length === 1 ? matches[0] : undefined;
   };
 
   const resolveSelectedCodesToLotKeys = (codes: string[], options: any[] = []) => {
@@ -1683,9 +1693,15 @@ const OutgoingStockCalendar: React.FC = () => {
 
     try {
       const supplierCodeForApi = getSupplierCodeFromKey(supplierCode);
+      const stockForCut = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
+      const incomingIds = Array.isArray(stockForCut?.incoming_stock_ids) && stockForCut.incoming_stock_ids.length > 0
+        ? stockForCut.incoming_stock_ids
+        : (stockForCut?.incoming_stock_id ? [stockForCut.incoming_stock_id] : []);
       await axios.post('/api/sales/potong-stok', {
         product_name: item.product_name,
         supplier_codes: [supplierCodeForApi],
+        incoming_stock_ids: incomingIds,
+        arrival_date: stockForCut?.arrival_date || undefined,
         weight: cutWeight,
         quantity: cutKarung,
         departure_date: formData.departure_date || getJakartaToday()
@@ -1693,7 +1709,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
       // Jangan andalkan refetch server untuk sisa: potong tidak mengubah incoming_stock.
       // Kurangi sisa di UI lokal sampai nota tersimpan (baru masuk outgoing_stock).
-      const stock = findStockByKey(stockOptions[rowIndex] || [], supplierCode);
+      const stock = stockForCut || findStockByKey(stockOptions[rowIndex] || [], supplierCode);
       const updatedStockInfo = (stockOptions[rowIndex] || []).map((opt: any) => {
         if (getLotKey(opt) !== supplierCode) return opt;
         return {
@@ -2820,15 +2836,24 @@ const OutgoingStockCalendar: React.FC = () => {
                 .flatMap((it) => it.selected_supplier_codes || []);
               const isCodeSelected = (selected: string[], stock: any) => {
                 const lotKey = getLotKey(stock);
+                if (selected.includes(lotKey)) return true;
                 const plain = String(stock?.supplier_code || '').trim();
-                return selected.includes(lotKey) || (plain ? selected.includes(plain) : false);
+                if (!plain || !selected.includes(plain)) return false;
+                // Legacy: plain code hanya cocok jika cuma 1 lot kode itu
+                const sameCodeCount = (stockOptions[rowIndex] || []).filter(
+                  (o: any) => String(o?.supplier_code || '').trim() === plain
+                ).length;
+                return sameCodeCount === 1;
               };
               const isCodeUsedElsewhere = (stock: any) => {
                 const lotKey = getLotKey(stock);
                 const plain = String(stock?.supplier_code || '').trim();
-                return usedByOtherRows.some(
-                  (code) => code === lotKey || getSupplierCodeFromKey(code) === plain
-                );
+                return usedByOtherRows.some((code) => {
+                  if (code === lotKey) return true;
+                  // Legacy plain code tanpa lot id = blok semua lot kode itu
+                  if (plain && code === plain) return true;
+                  return false;
+                });
               };
               const availableOptions = (stockOptions[rowIndex] || []).filter(
                 (opt: { supplier_code: string; goods_name?: string }) => {

@@ -419,8 +419,18 @@ const restoreIncomingWeightsFromOutgoing = (callback) => {
   });
 };
 
-const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) => {
+const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback, options = {}) => {
   const normalizedCodes = [...new Set((supplierCodes || []).map(normalizeCode).filter(Boolean))];
+  const incomingIds = [...new Set(
+    (options.incomingStockIds || [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  )];
+  const arrivalDates = [...new Set(
+    (options.arrivalDates || [])
+      .map((d) => String(d || '').slice(0, 10))
+      .filter(Boolean)
+  )];
   const product = String(productName || '').trim();
   if (!product) {
     return callback(new Error('Nama produk wajib diisi'));
@@ -455,6 +465,15 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
             );
           }
 
+          // Batasi ke lot spesifik (kode sama beda tanggal masuk tidak ikut)
+          if (incomingIds.length > 0) {
+            lots = lots.filter((lot) => incomingIds.includes(Number(lot.id)));
+          } else if (arrivalDates.length > 0) {
+            lots = lots.filter((lot) =>
+              arrivalDates.includes(String(lot.arrival_date || '').slice(0, 10))
+            );
+          }
+
           const forCut = lots
             .map((lot) => ({
               ...lot,
@@ -471,22 +490,25 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback) 
 };
 
 /**
- * Satu baris per kode untuk UI Catat Barang Keluar.
- * Beberapa lot incoming_stock dengan kode sama (mis. 2× STOK AWAL-20) digabung:
- * sisa kg/karung dijumlah, harga beli rata-rata tertimbang, tanggal = lot paling awal.
+ * Gabung lot duplikat untuk UI Catat Barang Keluar.
+ * Kunci = kode + tanggal masuk (YYYY-MM-DD).
+ * - AGS-20 Juli dan AGS-20 Agustus tetap terpisah
+ * - 2 baris identik (kode + tgl sama, mis. double input STOK AWAL) digabung
  */
 const aggregateStockInfoByCode = (stockInfoRows) => {
   const groups = new Map();
 
   (stockInfoRows || []).forEach((row) => {
     const code = normalizeCode(row.supplier_code || row.code || '');
-    const key = code || `ID:${row.incoming_stock_id || row.id || ''}`;
+    const arrival = String(row.arrival_date || '').slice(0, 10);
+    const key = code
+      ? `${code}|${arrival || 'NO-DATE'}`
+      : `ID:${row.incoming_stock_id || row.id || ''}`;
     const weight = toNumber(row.weight);
     const karung = toNumber(row.jumlah_karung);
     const buyPrice = toNumber(row.buy_price ?? row.price_per_kg);
     const originalWeight = toNumber(row.original_weight ?? row.weight);
     const originalKarung = toNumber(row.original_jumlah_karung ?? row.jumlah_karung);
-    const arrival = String(row.arrival_date || '');
     const incomingId = Number(row.incoming_stock_id || row.id) || 0;
 
     if (!groups.has(key)) {
@@ -519,31 +541,33 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
     }
     if (!g.supplier_name && row.supplier_name) g.supplier_name = row.supplier_name;
     if (!g.goods_name && row.goods_name) g.goods_name = row.goods_name;
-    if (arrival && (!g.arrival_date || arrival < g.arrival_date)) {
-      g.arrival_date = arrival;
-      if (incomingId > 0) g.incoming_stock_id = incomingId;
-    } else if (!g.incoming_stock_id && incomingId > 0) {
-      g.incoming_stock_id = incomingId;
-    }
+    if (!g.arrival_date && arrival) g.arrival_date = arrival;
+    if (!g.incoming_stock_id && incomingId > 0) g.incoming_stock_id = incomingId;
   });
 
-  return Array.from(groups.values()).map((g) => {
-    const buy_price = g.weight > 0.0001 ? Math.round((g._value / g.weight) * 1000) / 1000 : 0;
-    return {
-      incoming_stock_id: g.incoming_stock_id,
-      incoming_stock_ids: g.incoming_stock_ids,
-      supplier_code: g.supplier_code,
-      supplier_name: g.supplier_name,
-      goods_name: g.goods_name,
-      arrival_date: g.arrival_date,
-      weight: Math.round(g.weight * 1000) / 1000,
-      jumlah_karung: Math.max(0, Math.round(g.jumlah_karung)),
-      original_weight: Math.round(g.original_weight * 1000) / 1000,
-      original_jumlah_karung: Math.max(0, Math.round(g.original_jumlah_karung)),
-      buy_price,
-      lot_count: g.lot_count,
-    };
-  });
+  return Array.from(groups.values())
+    .map((g) => {
+      const buy_price = g.weight > 0.0001 ? Math.round((g._value / g.weight) * 1000) / 1000 : 0;
+      return {
+        incoming_stock_id: g.incoming_stock_id,
+        incoming_stock_ids: g.incoming_stock_ids,
+        supplier_code: g.supplier_code,
+        supplier_name: g.supplier_name,
+        goods_name: g.goods_name,
+        arrival_date: g.arrival_date,
+        weight: Math.round(g.weight * 1000) / 1000,
+        jumlah_karung: Math.max(0, Math.round(g.jumlah_karung)),
+        original_weight: Math.round(g.original_weight * 1000) / 1000,
+        original_jumlah_karung: Math.max(0, Math.round(g.original_jumlah_karung)),
+        buy_price,
+        lot_count: g.lot_count,
+      };
+    })
+    .sort((a, b) => {
+      const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.supplier_code || '').localeCompare(String(b.supplier_code || ''));
+    });
 };
 
 module.exports = {

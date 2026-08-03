@@ -126,7 +126,7 @@ const restoreStockFromOutgoingStock = (goods_name, weight, departure_date, callb
 
 const normalizeCodeLocal = normalizeCode;
 
-const fetchIncomingStocksForCut = (productName, supplierCodes, callback) => {
+const fetchIncomingStocksForCut = (productName, supplierCodes, callback, options = {}) => {
   const normalizedCodes = [...new Set(supplierCodes.map(normalizeCodeLocal).filter(Boolean))];
   if (normalizedCodes.length === 0) {
     return callback(new Error('Kode supplier wajib dipilih'));
@@ -135,7 +135,7 @@ const fetchIncomingStocksForCut = (productName, supplierCodes, callback) => {
   fetchLotsWithRemainingForProduct(productName, normalizedCodes, (err, lotsForCut) => {
     if (err) return callback(err);
     callback(null, lotsForCut || []);
-  });
+  }, options);
 };
 
 const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
@@ -1015,6 +1015,9 @@ router.post('/potong-stok', (req, res) => {
     product_name,
     supplier_codes,
     supplier_code,
+    incoming_stock_ids,
+    incoming_stock_id,
+    arrival_date,
     weight,
     quantity,
     departure_date
@@ -1042,33 +1045,46 @@ router.post('/potong-stok', (req, res) => {
     return res.status(400).json({ error: 'Jumlah karung potong tidak valid' });
   }
 
-  fetchIncomingStocksForCut(String(product_name).trim(), codes, (fetchErr, stocks) => {
-    if (fetchErr) {
-      return res.status(400).json({ error: fetchErr.message || 'Error mengambil stok' });
-    }
-    if (!stocks || stocks.length === 0) {
-      return res.status(400).json({ error: 'Stok untuk produk dan kode tersebut tidak ditemukan / sudah habis' });
-    }
+  const incomingIds = Array.isArray(incoming_stock_ids)
+    ? incoming_stock_ids
+    : (incoming_stock_id ? [incoming_stock_id] : []);
+  const arrivalDates = arrival_date ? [arrival_date] : [];
 
-    let allocations;
-    try {
-      allocations = allocateStockCuts(stocks, cutWeight, cutKarung);
-    } catch (allocErr) {
-      return res.status(400).json({ error: allocErr.message || 'Gagal mengalokasikan potong stok' });
-    }
+  fetchIncomingStocksForCut(
+    String(product_name).trim(),
+    codes,
+    (fetchErr, stocks) => {
+      if (fetchErr) {
+        return res.status(400).json({ error: fetchErr.message || 'Error mengambil stok' });
+      }
+      if (!stocks || stocks.length === 0) {
+        return res.status(400).json({ error: 'Stok untuk produk dan kode tersebut tidak ditemukan / sudah habis' });
+      }
 
-    // Important: do not UPDATE incoming_stock and do not subtract from stock cache here.
-    // Available stock is derived from incoming − outgoing; cutting is confirmed when nota is saved.
-    return res.json({
-      message: 'Alokasi stok valid (berat masuk tidak diubah)',
-      departure_date: departure_date || null,
-      remaining: allocations.map((item) => ({
-        code: item.code,
-        cut_weight: item.cutWeight,
-        cut_karung: item.cutKarung
-      }))
-    });
-  });
+      let allocations;
+      try {
+        allocations = allocateStockCuts(stocks, cutWeight, cutKarung);
+      } catch (allocErr) {
+        return res.status(400).json({ error: allocErr.message || 'Gagal mengalokasikan potong stok' });
+      }
+
+      // Important: do not UPDATE incoming_stock and do not subtract from stock cache here.
+      // Available stock is derived from incoming − outgoing; cutting is confirmed when nota is saved.
+      return res.json({
+        message: 'Alokasi stok valid (berat masuk tidak diubah)',
+        departure_date: departure_date || null,
+        remaining: allocations.map((item) => ({
+          code: item.code,
+          cut_weight: item.cutWeight,
+          cut_karung: item.cutKarung
+        }))
+      });
+    },
+    {
+      incomingStockIds: incomingIds,
+      arrivalDates
+    }
+  );
 });
 
 // Get stock information by product name (remaining = masuk − keluar per kode)
