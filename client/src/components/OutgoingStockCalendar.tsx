@@ -1552,6 +1552,30 @@ const OutgoingStockCalendar: React.FC = () => {
     applySelectedSupplierCodes(index, updatedCodes);
   };
 
+  const resolveRowBuyPrice = (item: typeof formData.items[0], options: any[] = []) => {
+    const fromRow = parseFloat(String(item.buy_price || '').replace(',', '.'));
+    if (!isNaN(fromRow) && fromRow > 0) return fromRow;
+
+    const codes = item.selected_supplier_codes || [];
+    let totalW = 0;
+    let totalValue = 0;
+    codes.forEach((code) => {
+      const alloc = item.code_allocations?.[code];
+      const stock = findStockByKey(options, code);
+      const w = parseFloat(alloc?.take_weight || '') || 0;
+      const p =
+        parseFloat(alloc?.buy_price || '') ||
+        parseFloat(stock?.buy_price) ||
+        0;
+      if (w > 0 && p > 0) {
+        totalW += w;
+        totalValue += w * p;
+      }
+    });
+    if (totalW > 0 && totalValue > 0) return totalValue / totalW;
+    return 0;
+  };
+
   const handleApplyUncodedStock = async (rowIndex: number) => {
     const item = formData.items[rowIndex];
     if (!item?.product_name) {
@@ -1566,6 +1590,7 @@ const OutgoingStockCalendar: React.FC = () => {
     const draft = uncodedDraftByRow[rowIndex] || { weight: '', karung: '' };
     const takeWeight = parseFloat(String(draft.weight).replace(',', '.'));
     const takeKarung = parseInt(draft.karung, 10);
+    const buyPrice = resolveRowBuyPrice(item, stockOptions[rowIndex] || []);
 
     if (isNaN(takeWeight) || takeWeight <= 0) {
       setToast({ message: 'Isi berat (kg) koreksi tanpa kode', type: 'error' });
@@ -1575,6 +1600,13 @@ const OutgoingStockCalendar: React.FC = () => {
       setToast({ message: 'Isi jumlah karung koreksi tanpa kode', type: 'error' });
       return;
     }
+    if (!(buyPrice > 0)) {
+      setToast({
+        message: 'Isi H.Beli di Tabel Barang dulu (atau pilih kode stok agar H.Beli terisi), baru terapkan koreksi tanpa kode',
+        type: 'error',
+      });
+      return;
+    }
 
     try {
       setUncodedSavingRow(rowIndex);
@@ -1582,7 +1614,7 @@ const OutgoingStockCalendar: React.FC = () => {
         product_name: item.product_name,
         weight: takeWeight,
         jumlah_karung: takeKarung,
-        buy_price: 0,
+        buy_price: buyPrice,
         arrival_date: formData.departure_date || getJakartaToday(),
       });
 
@@ -1604,7 +1636,7 @@ const OutgoingStockCalendar: React.FC = () => {
         jumlah_karung: 0,
         original_weight: Number(lot.original_weight ?? takeWeight),
         original_jumlah_karung: Number(lot.original_jumlah_karung ?? takeKarung),
-        buy_price: Number(lot.buy_price) || 0,
+        buy_price: Number(lot.buy_price) || buyPrice,
         is_uncoded_correction: true,
       };
       if (existingIdx >= 0) options[existingIdx] = lotOption;
@@ -1617,7 +1649,7 @@ const OutgoingStockCalendar: React.FC = () => {
         [lotKey]: {
           take_weight: formatWeightDisplay(takeWeight),
           take_karung: String(takeKarung),
-          buy_price: '0',
+          buy_price: String(buyPrice),
           cut_done: true,
         },
       };
@@ -1640,7 +1672,7 @@ const OutgoingStockCalendar: React.FC = () => {
         [rowIndex]: { weight: '', karung: '' },
       });
       setToast({
-        message: `Koreksi tanpa kode diterapkan: +${formatWeightDisplay(takeWeight)} kg / ${takeKarung} karung lalu dipotong (net stok 0)`,
+        message: `Koreksi tanpa kode diterapkan: +${formatWeightDisplay(takeWeight)} kg / ${takeKarung} karung @ Rp ${buyPrice.toLocaleString('id-ID')}/kg (net stok 0)`,
         type: 'success',
       });
     } catch (error: any) {
@@ -2801,10 +2833,16 @@ const OutgoingStockCalendar: React.FC = () => {
                             title="Jumlah karung dapat diisi manual"
                           />
                         </td>
-                        <td className="price-cell">
-                          {parseFloat(item.buy_price) > 0
-                            ? `Rp ${parseFloat(item.buy_price).toLocaleString('id-ID')}`
-                            : '-'}
+                        <td>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={item.buy_price}
+                            onChange={(e) => handleItemChange(index, 'buy_price', e.target.value)}
+                            placeholder="0"
+                            title="Harga beli — dipakai juga untuk koreksi tanpa kode"
+                          />
                         </td>
                         <td>
                           <input
@@ -3028,7 +3066,8 @@ const OutgoingStockCalendar: React.FC = () => {
                         Koreksi tanpa kode (human error)
                       </div>
                       <p className="uncoded-stock-panel-hint">
-                        Isi kg &amp; karung yang tidak punya kode. Sistem menambah stok lalu
+                        Isi kg &amp; karung yang tidak punya kode. Harga beli memakai{' '}
+                        <strong>H.Beli</strong> di Tabel Barang. Sistem menambah stok lalu
                         memotongnya kembali (net stok gudang tetap 0), agar berat tetap masuk nota.
                       </p>
                       <div className="uncoded-stock-row">
