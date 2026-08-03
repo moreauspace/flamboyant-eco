@@ -79,31 +79,57 @@ function getDefaultAccount(type, plantId, callback) {
 }
 
 function getAccountBalance(accountId, callback) {
+  getAccountBalanceAsOf(accountId, null, callback);
+}
+
+/** Saldo akun s/d tanggal (inklusif). asOfDate null = semua mutasi. */
+function getAccountBalanceAsOf(accountId, asOfDate, callback) {
   db.get('SELECT opening_balance FROM money_accounts WHERE id = ?', [accountId], (err, acc) => {
     if (err) return callback(err);
     if (!acc) return callback(new Error('Akun tidak ditemukan'));
 
-    db.get(
-      `SELECT
+    let sql = `SELECT
          COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE 0 END), 0) as total_in,
          COALESCE(SUM(CASE WHEN direction = 'out' THEN amount ELSE 0 END), 0) as total_out
        FROM money_mutations
-       WHERE account_id = ? AND source_type <> 'tagihan_supplier'`,
-      [accountId],
-      (mErr, sums) => {
-        if (mErr) return callback(mErr);
-        const opening = toNumber(acc.opening_balance);
-        const totalIn = toNumber(sums.total_in);
-        const totalOut = toNumber(sums.total_out);
-        callback(null, {
-          opening_balance: opening,
-          total_in: totalIn,
-          total_out: totalOut,
-          balance: opening + totalIn - totalOut,
-        });
-      }
-    );
+       WHERE account_id = ? AND source_type <> 'tagihan_supplier'`;
+    const params = [accountId];
+    if (asOfDate) {
+      sql += ' AND date <= ?';
+      params.push(String(asOfDate).slice(0, 10));
+    }
+
+    db.get(sql, params, (mErr, sums) => {
+      if (mErr) return callback(mErr);
+      const opening = toNumber(acc.opening_balance);
+      const totalIn = toNumber(sums.total_in);
+      const totalOut = toNumber(sums.total_out);
+      callback(null, {
+        opening_balance: opening,
+        total_in: totalIn,
+        total_out: totalOut,
+        balance: opening + totalIn - totalOut,
+      });
+    });
   });
+}
+
+/** Ambil akun kas/bank aktif (utamakan Gilingan / plant_id=1). */
+function getOperationalAccount(type, callback) {
+  db.get(
+    `SELECT * FROM money_accounts
+     WHERE type = ? AND is_active = 1
+       AND (plant_id = 1 OR plant_id IS NULL)
+       AND LOWER(COALESCE(name, '')) NOT LIKE '%pet%'
+     ORDER BY CASE WHEN plant_id = 1 THEN 0 ELSE 1 END, id
+     LIMIT 1`,
+    [type],
+    (err, row) => {
+      if (err) return callback(err);
+      if (row) return callback(null, row);
+      getDefaultAccount(type, 1, callback);
+    }
+  );
 }
 
 /** Map cashflow type/category to mutation and post */
@@ -309,6 +335,8 @@ module.exports = {
   postMutation,
   getDefaultAccount,
   getAccountBalance,
+  getAccountBalanceAsOf,
+  getOperationalAccount,
   getAccountOrDefault,
   postFromCashflow,
   syncCashflowMutation,

@@ -20,6 +20,7 @@ const {
   listValuation,
   setOpeningInventory,
 } = require('../utils/accountingInventory');
+const { getNeracaOperasionalSnapshot } = require('../utils/neracaOperasional');
 
 const router = express.Router();
 
@@ -579,6 +580,20 @@ router.get('/laporan/neraca', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message || 'Error laporan neraca' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Snapshot operasional Neraca (Kas/Bank/UM/Persediaan/Stok Retur) — auto dari sistem
+// ---------------------------------------------------------------------------
+router.get('/laporan/neraca-operasional', async (req, res) => {
+  try {
+    const asOfDate = String(req.query.asOfDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const data = await getNeracaOperasionalSnapshot(asOfDate);
+    res.json({ data });
+  } catch (err) {
+    console.error('Error neraca operasional:', err);
+    res.status(500).json({ error: err.message || 'Error mengambil data operasional neraca' });
   }
 });
 
