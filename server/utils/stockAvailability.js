@@ -496,6 +496,49 @@ const fetchLotsWithRemainingForProduct = (productName, supplierCodes, callback, 
 };
 
 /**
+ * Sisa kg jual untuk produk (opsional filter kode).
+ * excludeOutgoingIds: saat edit, sisa ditambah berat baris yang sedang diubah.
+ */
+const getProductAvailableWeight = (productName, supplierCodes, excludeOutgoingIds, callback) => {
+  const codes = Array.isArray(supplierCodes) ? supplierCodes : [];
+  const excludeIds = [...new Set(
+    (excludeOutgoingIds || [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0)
+  )];
+
+  fetchLotsWithRemainingForProduct(productName, codes, (err, forCut) => {
+    if (err) return callback(err);
+    let available = (forCut || []).reduce((sum, lot) => sum + toNumber(lot.weight), 0);
+
+    if (excludeIds.length === 0) {
+      return callback(null, Math.round(available * 1000) / 1000);
+    }
+
+    db.all(
+      `SELECT weight, product_name, supplier_code
+       FROM outgoing_stock
+       WHERE id IN (${excludeIds.map(() => '?').join(',')})
+         AND COALESCE(bypass_warehouse, 0) = 0`,
+      excludeIds,
+      (outErr, rows) => {
+        if (outErr) return callback(outErr);
+        (rows || []).forEach((row) => {
+          if (normalizeName(row.product_name) !== normalizeName(productName)) return;
+          if (codes.length > 0) {
+            const rowCodes = parseSupplierCodes(row.supplier_code);
+            const overlap = rowCodes.some((c) => codes.some((want) => codesMatch(c, want)));
+            if (rowCodes.length > 0 && !overlap) return;
+          }
+          available += toNumber(row.weight);
+        });
+        callback(null, Math.round(available * 1000) / 1000);
+      }
+    );
+  });
+};
+
+/**
  * Gabung lot duplikat untuk UI Catat Barang Keluar.
  * Kunci = kode + tanggal masuk (YYYY-MM-DD).
  * - AGS-20 Juli dan AGS-20 Agustus tetap terpisah
@@ -592,4 +635,5 @@ module.exports = {
   fetchLotsWithRemainingForProduct,
   loadIncomingAndOutgoing,
   aggregateStockInfoByCode,
+  getProductAvailableWeight,
 };

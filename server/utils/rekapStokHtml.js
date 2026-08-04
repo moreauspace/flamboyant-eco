@@ -253,7 +253,8 @@ const buildRekapStokData = (incomingRows, outgoingRows, month, year, options = {
 
   const finalizeRow = (base, stats) => {
     const stokAkhir = stats.saldo + stats.masuk - stats.keluar;
-    const avgHargaBeli = stats.beratPembelian > 0 ? stats.totalPembelian / stats.beratPembelian : null;
+    const rawAvg = stats.beratPembelian > 0 ? stats.totalPembelian / stats.beratPembelian : null;
+    const avgHargaBeli = rawAvg != null ? Math.ceil(rawAvg) : null;
     const nilaiStokAkhir = avgHargaBeli != null ? avgHargaBeli * stokAkhir : null;
     return { ...base, ...stats, stokAkhir, avgHargaBeli, nilaiStokAkhir };
   };
@@ -286,11 +287,22 @@ const buildRekapStokData = (incomingRows, outgoingRows, month, year, options = {
     { saldo: 0, masuk: 0, keluar: 0, stokAkhir: 0, totalPembelian: 0, nilaiStokAkhir: 0 }
   );
 
+  const negativeRows = rows
+    .filter((row) => Number(row.stokAkhir) < -0.0001)
+    .map((row) => ({
+      name: row.name,
+      stokAkhir: row.stokAkhir,
+      saldo: row.saldo,
+      masuk: row.masuk,
+      keluar: row.keluar,
+    }));
+
   return {
     month_label: `${MONTH_NAMES_ID[Number(month) - 1] || month} ${year}`,
     rows,
     totals,
     arrivalSummary,
+    negativeRows,
   };
 };
 
@@ -309,20 +321,35 @@ const buildRekapStokHtml = (data) => {
       const isReturName = String(row.name || '').toUpperCase().includes('RETUR');
       const nameBg = isReturName ? RETUR_BG : (NAME_BG[row.kind] || NAME_BG.main);
       const dataBg = row.no != null ? '#fce4d6' : '#ffffff';
+      const isNeg = Number(row.stokAkhir) < -0.0001;
+      const akhirClass = isNeg ? 'c-num c-akhir c-akhir-neg' : 'c-num c-akhir';
       return `
-      <tr>
+      <tr${isNeg ? ' class="row-neg"' : ''}>
         <td class="c-no">${row.no != null ? row.no : ''}</td>
         <td class="c-name" style="background:${nameBg};">${row.name}</td>
         <td class="c-num" style="background:${dataBg};">${formatQty(row.saldo)}</td>
         <td class="c-num" style="background:${dataBg};">${formatQty(row.masuk)}</td>
         <td class="c-num" style="background:${dataBg};">${formatQty(row.keluar)}</td>
-        <td class="c-num c-akhir">${formatQty(row.stokAkhir)}</td>
+        <td class="${akhirClass}">${formatQty(row.stokAkhir)}</td>
         <td class="c-money" style="background:${dataBg};">${row.avgHargaBeli != null ? formatRp(row.avgHargaBeli) : 'Rp -'}</td>
         <td class="c-money" style="background:${dataBg};">${formatRp(row.totalPembelian)}</td>
         <td class="c-money" style="background:${dataBg};">${row.nilaiStokAkhir != null ? formatRp(row.nilaiStokAkhir) : 'Rp -'}</td>
       </tr>`;
     })
     .join('');
+
+  const negativeList = Array.isArray(data.negativeRows) ? data.negativeRows : [];
+  const warningHtml = negativeList.length > 0
+    ? `<div class="warn-box">
+        <div class="warn-title">PERINGATAN: STOK AKHIR MINUS</div>
+        <div class="warn-desc">OUT lebih besar dari SALDO + IN. Perbaiki dengan menambah Barang Masuk yang kurang, atau koreksi/hapus nota keluar yang salah. Transaksi baru yang melebihi sisa stok sudah diblokir sistem.</div>
+        <ul>
+          ${negativeList.map((r) =>
+            `<li><strong>${r.name}</strong>: ${formatQty(r.stokAkhir)} kg (saldo ${formatQty(r.saldo)} + in ${formatQty(r.masuk)} − out ${formatQty(r.keluar)})</li>`
+          ).join('')}
+        </ul>
+      </div>`
+    : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -380,10 +407,31 @@ const buildRekapStokHtml = (data) => {
     .c-num { text-align: right; }
     .c-money { text-align: right; white-space: nowrap; }
     .c-akhir { background: #fdeadd; font-weight: 700; }
+    .c-akhir-neg { background: #c00000; color: #fff; }
+    tr.row-neg td.c-num { background: #fde7e7; }
     tfoot td {
       font-weight: 700;
       background: #70ad47;
       color: #fff;
+    }
+    .warn-box {
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border: 2px solid #c00000;
+      background: #fff2f2;
+      color: #5a0000;
+      font-size: 12px;
+    }
+    .warn-title {
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 4px;
+      color: #c00000;
+    }
+    .warn-desc { margin-bottom: 6px; }
+    .warn-box ul {
+      margin: 0;
+      padding-left: 18px;
     }
     .arrival-box {
       margin-top: 14px;
@@ -423,6 +471,7 @@ const buildRekapStokHtml = (data) => {
     <h1>REKAP STOK</h1>
     <div class="subtitle">${data.month_label}</div>
   </div>
+  ${warningHtml}
   <table>
     <colgroup>
       <col style="width:32px" />

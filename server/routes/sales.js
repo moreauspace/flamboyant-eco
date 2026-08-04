@@ -51,7 +51,9 @@ const {
   fetchLotsWithRemainingForProduct,
   withRemainingStock,
   isRegularIncomingLot,
-  aggregateStockInfoByCode
+  aggregateStockInfoByCode,
+  parseSupplierCodes,
+  getProductAvailableWeight,
 } = require('../utils/stockAvailability');
 const {
   customerBillableAmount,
@@ -301,65 +303,85 @@ router.post('/outgoing-stock', (req, res) => {
   const supplierCodeSafe = truncateSupplierCode(supplier_code);
   const isBarterFlag = toBarterFlag(is_barter);
   const notaUidSafe = String(nota_uid || '').trim() || null;
+  const codesForCheck = parseSupplierCodes(supplierCodeSafe);
 
-  db.run(
-    `INSERT INTO outgoing_stock 
-     (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
-      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_uid) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
-      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag, notaUidSafe
-    ],
-    function(err) {
-      if (err) {
-        console.error('Error saving outgoing stock:', err.message, err);
-        const isDataTooLong =
-          /data too long|ER_DATA_TOO_LONG/i.test(String(err.message || '')) ||
-          err.code === 'ER_DATA_TOO_LONG';
-        return res.status(500).json({
-          error: isDataTooLong
-            ? 'Kode supplier terlalu panjang'
-            : 'Error menyimpan data',
-          details: err.message,
+  const insertOutgoing = () => {
+    db.run(
+      `INSERT INTO outgoing_stock 
+       (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
+        buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_uid) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+        buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+        information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag, notaUidSafe
+      ],
+      function(err) {
+        if (err) {
+          console.error('Error saving outgoing stock:', err.message, err);
+          const isDataTooLong =
+            /data too long|ER_DATA_TOO_LONG/i.test(String(err.message || '')) ||
+            err.code === 'ER_DATA_TOO_LONG';
+          return res.status(500).json({
+            error: isDataTooLong
+              ? 'Kode supplier terlalu panjang'
+              : 'Error menyimpan data',
+            details: err.message,
+          });
+        }
+
+        const newOutgoingId = this.lastID;
+        accountingPost
+          .postSaleOutgoing({
+            outgoingId: newOutgoingId,
+            productName: product_name,
+            date: departure_date,
+            quantityKg: weightNum,
+            revenue: toNumber(revenue_after_fee),
+            createdBy: req.user.id,
+            customerName: customer_name,
+          })
+          .catch((jErr) => console.error('Jurnal penjualan gagal:', jErr.message));
+
+        const finishResponse = () => {
+          reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
+            if (dpErr) {
+              console.error('Warning: Error reconciling customer DP:', dpErr);
+            }
+            res.json({
+              message: 'Data berhasil ditambahkan',
+              id: newOutgoingId
+            });
+          });
+        };
+
+        // Potong-stok no longer mutates incoming or stock cache — always sync on save.
+        syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
+          if (syncErr) {
+            console.error('Warning: Error syncing to stock management:', syncErr);
+          }
+          finishResponse();
         });
       }
+    );
+  };
 
-      const newOutgoingId = this.lastID;
-      accountingPost
-        .postSaleOutgoing({
-          outgoingId: newOutgoingId,
-          productName: product_name,
-          date: departure_date,
-          quantityKg: weightNum,
-          revenue: toNumber(revenue_after_fee),
-          createdBy: req.user.id,
-          customerName: customer_name,
-        })
-        .catch((jErr) => console.error('Jurnal penjualan gagal:', jErr.message));
-
-      const finishResponse = () => {
-        reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
-          if (dpErr) {
-            console.error('Warning: Error reconciling customer DP:', dpErr);
-          }
-          res.json({
-            message: 'Data berhasil ditambahkan',
-            id: newOutgoingId
-          });
-        });
-      };
-
-      // Potong-stok no longer mutates incoming or stock cache — always sync on save.
-      syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
-        if (syncErr) {
-          console.error('Warning: Error syncing to stock management:', syncErr);
-        }
-        finishResponse();
+  getProductAvailableWeight(product_name, codesForCheck, [], (availErr, available) => {
+    if (availErr) {
+      console.error('Error checking stock availability:', availErr);
+      return res.status(500).json({ error: 'Error memeriksa stok tersedia' });
+    }
+    const sisa = Number(available) || 0;
+    if (weightNum > sisa + 0.001) {
+      const kodeLabel = codesForCheck.length > 0 ? ` (kode: ${codesForCheck.join(', ')})` : '';
+      return res.status(400).json({
+        error: `Stok tidak cukup untuk ${product_name}${kodeLabel}. Sisa tersedia ${sisa} kg, diminta ${weightNum} kg. Periksa Barang Masuk / koreksi nota lama yang minus.`,
+        available: sisa,
+        requested: weightNum,
       });
     }
-  );
+    insertOutgoing();
+  });
 });
 
 // Update outgoing stock
@@ -428,7 +450,7 @@ router.put('/outgoing-stock/:id', (req, res) => {
 
   // Get old data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos, is_barter, nota_uid FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, supplier_code, dp_awal, sisa_dp, ongkos, is_barter, nota_uid, bypass_warehouse FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, oldData) => {
       if (getErr) {
@@ -447,73 +469,101 @@ router.put('/outgoing-stock/:id', (req, res) => {
         supplier_code !== undefined && supplier_code !== null
           ? truncateSupplierCode(supplier_code)
           : null;
+      const codesForCheck = parseSupplierCodes(
+        supplierCodeSafe != null ? supplierCodeSafe : oldData.supplier_code
+      );
+      const skipStockCheck =
+        Number(oldData.bypass_warehouse) === 1 || oldData.bypass_warehouse === true;
 
-      // Restore old stock first
-      restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
-        if (restoreErr) {
-          console.error('Warning: Error restoring old stock:', restoreErr);
-        }
-
-        // Update outgoing stock
-        db.run(
-          `UPDATE outgoing_stock 
-           SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
-               supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
-               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?, nota_uid = ?
-           WHERE id = ?`,
-          [
-            customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
-            buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-            information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, finalNotaUid, id
-          ],
-            function(updateErr) {
-              if (updateErr) {
-                console.error('Error updating outgoing stock:', updateErr.message, updateErr);
-                const isDataTooLong =
-                  /data too long|ER_DATA_TOO_LONG/i.test(String(updateErr.message || '')) ||
-                  updateErr.code === 'ER_DATA_TOO_LONG';
-                return res.status(500).json({
-                  error: isDataTooLong
-                    ? 'Kode supplier terlalu panjang untuk disimpan. Silakan refresh halaman lalu coba lagi.'
-                    : 'Error mengupdate data',
-                  details: updateErr.message,
-                });
-              }
-            if (this.changes === 0) {
-              return res.status(404).json({ error: 'Data tidak ditemukan' });
-            }
-
-            // Sync new stock (subtract new weight)
-            syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
-              if (syncErr) {
-                console.error('Warning: Error syncing to stock management:', syncErr);
-              }
-            });
-
-            // Re-sync jurnal & HPP penjualan
-            accountingPost
-              .removeSaleOutgoing(id)
-              .then(() =>
-                accountingPost.postSaleOutgoing({
-                  outgoingId: id,
-                  productName: product_name,
-                  date: departure_date,
-                  quantityKg: weightNum,
-                  revenue: toNumber(revenue_after_fee),
-                  createdBy: req.user.id,
-                  customerName: customer_name,
-                })
-              )
-              .catch((jErr) => console.error('Jurnal update penjualan gagal:', jErr.message));
-
-            reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
-              if (dpErr) {
-                console.error('Warning: Error reconciling customer DP:', dpErr);
-              }
-              res.json({ message: 'Data berhasil diupdate' });
-            });
+      const applyUpdate = () => {
+        // Restore old stock first
+        restoreStockFromOutgoingStock(oldData.product_name, oldData.weight, oldData.departure_date, (restoreErr) => {
+          if (restoreErr) {
+            console.error('Warning: Error restoring old stock:', restoreErr);
           }
-        );
+
+          // Update outgoing stock
+          db.run(
+            `UPDATE outgoing_stock 
+             SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
+                 supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
+                 revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?, nota_uid = ?
+             WHERE id = ?`,
+            [
+              customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
+              buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+              information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, finalNotaUid, id
+            ],
+              function(updateErr) {
+                if (updateErr) {
+                  console.error('Error updating outgoing stock:', updateErr.message, updateErr);
+                  const isDataTooLong =
+                    /data too long|ER_DATA_TOO_LONG/i.test(String(updateErr.message || '')) ||
+                    updateErr.code === 'ER_DATA_TOO_LONG';
+                  return res.status(500).json({
+                    error: isDataTooLong
+                      ? 'Kode supplier terlalu panjang untuk disimpan. Silakan refresh halaman lalu coba lagi.'
+                      : 'Error mengupdate data',
+                    details: updateErr.message,
+                  });
+                }
+              if (this.changes === 0) {
+                return res.status(404).json({ error: 'Data tidak ditemukan' });
+              }
+
+              // Sync new stock (subtract new weight)
+              syncOutgoingStockToStock(product_name, weightNum, departure_date, (syncErr) => {
+                if (syncErr) {
+                  console.error('Warning: Error syncing to stock management:', syncErr);
+                }
+              });
+
+              // Re-sync jurnal & HPP penjualan
+              accountingPost
+                .removeSaleOutgoing(id)
+                .then(() =>
+                  accountingPost.postSaleOutgoing({
+                    outgoingId: id,
+                    productName: product_name,
+                    date: departure_date,
+                    quantityKg: weightNum,
+                    revenue: toNumber(revenue_after_fee),
+                    createdBy: req.user.id,
+                    customerName: customer_name,
+                  })
+                )
+                .catch((jErr) => console.error('Jurnal update penjualan gagal:', jErr.message));
+
+              reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
+                if (dpErr) {
+                  console.error('Warning: Error reconciling customer DP:', dpErr);
+                }
+                res.json({ message: 'Data berhasil diupdate' });
+              });
+            }
+          );
+        });
+      };
+
+      if (skipStockCheck) {
+        return applyUpdate();
+      }
+
+      getProductAvailableWeight(product_name, codesForCheck, [id], (availErr, available) => {
+        if (availErr) {
+          console.error('Error checking stock availability on update:', availErr);
+          return res.status(500).json({ error: 'Error memeriksa stok tersedia' });
+        }
+        const sisa = Number(available) || 0;
+        if (weightNum > sisa + 0.001) {
+          const kodeLabel = codesForCheck.length > 0 ? ` (kode: ${codesForCheck.join(', ')})` : '';
+          return res.status(400).json({
+            error: `Stok tidak cukup untuk ${product_name}${kodeLabel}. Sisa tersedia ${sisa} kg, diminta ${weightNum} kg. Periksa Barang Masuk / koreksi nota lama yang minus.`,
+            available: sisa,
+            requested: weightNum,
+          });
+        }
+        applyUpdate();
       });
     }
   );
