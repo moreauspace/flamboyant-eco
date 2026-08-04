@@ -1909,7 +1909,7 @@ const OutgoingStockCalendar: React.FC = () => {
           product_name: firstItem.product_name,
           supplier_code: (firstItem.selected_supplier_codes && firstItem.selected_supplier_codes.length > 0)
             ? joinSupplierCodesForSave(firstItem.selected_supplier_codes)
-            : truncateSupplierCodeSlot(firstItem.supplier_code || '', 100),
+            : truncateSupplierCodeSlot(firstItem.supplier_code || '', 1000),
           weight: parseFloat(firstItem.weight) || 0,
           speleng: parseFloat(firstItem.speleng) || 0,
           quantity: parseFloat(firstItem.quantity) || 0,
