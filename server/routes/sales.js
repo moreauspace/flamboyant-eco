@@ -5,8 +5,8 @@ const toBarterFlag = (value) => {
   return 0;
 };
 
-/** Potong supplier_code agar muat VARCHAR(100); jika kepanjangan tambah "....." */
-const truncateSupplierCode = (value, maxLen = 100) => {
+/** Potong supplier_code agar muat kolom; jika kepanjangan tambah "....." */
+const truncateSupplierCode = (value, maxLen = 1000) => {
   const text = String(value || '').trim();
   if (!text || text.length <= maxLen) return text || null;
   const suffix = '.....';
@@ -253,7 +253,8 @@ router.post('/outgoing-stock', (req, res) => {
     dp_awal,
     sisa_dp,
     ongkos,
-    is_barter
+    is_barter,
+    nota_key
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -289,16 +290,17 @@ router.post('/outgoing-stock', (req, res) => {
   const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
   const supplierCodeSafe = truncateSupplierCode(supplier_code);
   const isBarterFlag = toBarterFlag(is_barter);
+  const notaKeySafe = String(nota_key || '').trim() || null;
 
   db.run(
     `INSERT INTO outgoing_stock 
      (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
-      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_key) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
       buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag
+      information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag, notaKeySafe
     ],
     function(err) {
       if (err) {
@@ -375,7 +377,8 @@ router.put('/outgoing-stock/:id', (req, res) => {
     dp_awal,
     sisa_dp,
     ongkos,
-    is_barter
+    is_barter,
+    nota_key
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -410,10 +413,12 @@ router.put('/outgoing-stock/:id', (req, res) => {
   const ongkosSafe = !isNaN(ongkosNum) && ongkosNum >= 0 ? ongkosNum : 0;
   const isBarterProvided = is_barter !== undefined && is_barter !== null && is_barter !== '';
   const isBarterFlag = toBarterFlag(is_barter);
+  const notaKeyProvided = nota_key !== undefined;
+  const notaKeySafe = String(nota_key || '').trim() || null;
 
   // Get old data first to restore stock
   db.get(
-    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos, is_barter FROM outgoing_stock WHERE id = ?',
+    'SELECT product_name, weight, departure_date, dp_awal, sisa_dp, ongkos, is_barter, nota_key FROM outgoing_stock WHERE id = ?',
     [id],
     (getErr, oldData) => {
       if (getErr) {
@@ -427,6 +432,7 @@ router.put('/outgoing-stock/:id', (req, res) => {
       const finalSisaDp = sisaDpProvided ? sisaDpSafe : (Number(oldData.sisa_dp) || 0);
       const finalOngkos = ongkosProvided ? ongkosSafe : (Number(oldData.ongkos) || 0);
       const finalIsBarter = isBarterProvided ? isBarterFlag : toBarterFlag(oldData.is_barter);
+      const finalNotaKey = notaKeyProvided ? notaKeySafe : (oldData.nota_key || null);
       const supplierCodeSafe =
         supplier_code !== undefined && supplier_code !== null
           ? truncateSupplierCode(supplier_code)
@@ -443,12 +449,12 @@ router.put('/outgoing-stock/:id', (req, res) => {
           `UPDATE outgoing_stock 
            SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
                supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
-               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?
+               revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?, nota_key = ?
            WHERE id = ?`,
           [
             customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
             buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-            information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, id
+            information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, finalNotaKey, id
           ],
             function(updateErr) {
               if (updateErr) {
@@ -807,14 +813,18 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
       
-      // Group by customer
+      // Group by customer + nota (satu simpan = satu nota; customer sama tanggal beda nota tidak digabung)
       const customerMap = new Map();
       rows.forEach(row => {
-        const customer = row.customer_name;
-        if (!customerMap.has(customer)) {
-          customerMap.set(customer, {
-            customer_name: customer,
+        const notaKey = String(row.nota_key || '').trim();
+        const groupId = notaKey
+          ? `${row.customer_name}||${notaKey}`
+          : `${row.customer_name}||legacy||${row.account_name || ''}`;
+        if (!customerMap.has(groupId)) {
+          customerMap.set(groupId, {
+            customer_name: row.customer_name,
             account_name: row.account_name,
+            nota_key: notaKey || null,
             items: [],
             total_weight: 0,
             total_quantity: 0,
@@ -824,7 +834,7 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
             is_direct_return_ship: false,
           });
         }
-        const group = customerMap.get(customer);
+        const group = customerMap.get(groupId);
         group.items.push(row);
         if (row.barter_id || toBarterFlag(row.is_barter) === 1) {
           group.is_barter = true;
@@ -844,42 +854,54 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
   );
 });
 
-// Get outgoing stock by date and customer
+// Get outgoing stock by date and customer (optional ?nota_key= untuk satu nota)
 router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   const { date, customer } = req.params;
   const decodedCustomer = decodeURIComponent(customer);
+  const notaKey = String(req.query.nota_key || '').trim();
 
   reconcileCustomerDpAfterNota(decodedCustomer, date, (dpErr) => {
     if (dpErr) {
       console.error('Warning: Error reconciling customer DP:', dpErr);
     }
 
-    db.all(
-      `SELECT o.*, u.username as created_by_name 
+    let sql = `SELECT o.*, u.username as created_by_name 
        FROM outgoing_stock o 
        LEFT JOIN users u ON o.created_by = u.id 
        WHERE o.departure_date = ? AND o.customer_name = ?
-         AND COALESCE(o.tt_manual, 0) = 0
-       ORDER BY o.created_at`,
-      [date, decodedCustomer],
-      (err, rows) => {
-        if (err) {
-          return res.status(500).json({ error: 'Error mengambil data' });
-        }
-        res.json({ data: rows });
+         AND COALESCE(o.tt_manual, 0) = 0`;
+    const params = [date, decodedCustomer];
+    if (notaKey) {
+      sql += ' AND o.nota_key = ?';
+      params.push(notaKey);
+    }
+    sql += ' ORDER BY o.created_at';
+
+    db.all(sql, params, (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error mengambil data' });
       }
-    );
+      res.json({ data: rows });
+    });
   });
 });
 
-// Delete all outgoing stock for a customer on a specific date
+// Delete outgoing stock for a customer on a date (optional ?nota_key=)
 router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   const { date, customer } = req.params;
   const decodedCustomer = decodeURIComponent(customer);
+  const notaKey = String(req.query.nota_key || '').trim();
+
+  let sql = 'SELECT id, product_name, weight, departure_date, customer_name, barter_id FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?';
+  const params = [date, decodedCustomer];
+  if (notaKey) {
+    sql += ' AND nota_key = ?';
+    params.push(notaKey);
+  }
 
   db.all(
-    'SELECT id, product_name, weight, departure_date, customer_name, barter_id FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?',
-    [date, decodedCustomer],
+    sql,
+    params,
     (err, items) => {
       if (err) {
         console.error('Error fetching outgoing items to delete:', err);

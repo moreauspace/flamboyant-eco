@@ -104,6 +104,24 @@ if (!forceSqlite && hasMySqlEnv) {
           if (i >= alters.length) {
             console.log('✅ Kolom Tanda Terima outgoing_stock siap');
             pool.query(
+              'ALTER TABLE outgoing_stock MODIFY COLUMN supplier_code VARCHAR(1000) NULL',
+              (scErr) => {
+                if (scErr && !/duplicate|check that column/i.test(scErr.message)) {
+                  console.error('outgoing_stock supplier_code widen:', scErr.message);
+                }
+                pool.query(
+                  'ALTER TABLE outgoing_stock ADD COLUMN nota_key VARCHAR(64) NULL',
+                  (nkErr) => {
+                    if (nkErr && !/duplicate column/i.test(nkErr.message)) {
+                      console.error('outgoing_stock nota_key alter:', nkErr.message);
+                    } else if (!nkErr) {
+                      console.log('✅ Kolom nota_key outgoing_stock siap');
+                    }
+                  }
+                );
+              }
+            );
+            pool.query(
               'ALTER TABLE incoming_stock ADD COLUMN return_type VARCHAR(20) NULL',
               (rtErr) => {
                 if (rtErr && !/duplicate column/i.test(rtErr.message)) {

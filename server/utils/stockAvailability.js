@@ -28,6 +28,7 @@ const isRegularIncomingLot = (row) => {
 /**
  * Match outgoing supplier code to incoming lot code.
  * - NG-27 ↔ NG-27 exact
+ * - BB31 ↔ BB-31 (abaikan tanda strip)
  * - NG ↔ NG-27 (prefix tanpa hari)
  * - NG-27 ≠ NG-20 (beda nota / beda hari)
  */
@@ -36,6 +37,11 @@ const codesMatch = (a, b) => {
   const right = normalizeCode(b);
   if (!left || !right) return false;
   if (left === right) return true;
+
+  // BB31 ≡ BB-31 (penulisan dengan/tanpa strip)
+  const leftCompact = left.replace(/-/g, '');
+  const rightCompact = right.replace(/-/g, '');
+  if (leftCompact && leftCompact === rightCompact) return true;
 
   const leftBase = baseCode(left);
   const rightBase = baseCode(right);

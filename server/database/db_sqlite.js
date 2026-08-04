@@ -288,6 +288,7 @@ db.serialize(() => {
     'ALTER TABLE outgoing_stock ADD COLUMN retur_keterangan TEXT',
     'ALTER TABLE outgoing_stock ADD COLUMN bypass_warehouse INTEGER DEFAULT 0',
     'ALTER TABLE outgoing_stock ADD COLUMN source_factory_return_id INTEGER',
+    'ALTER TABLE outgoing_stock ADD COLUMN nota_key TEXT',
   ].forEach((sql) => {
     db.run(sql, () => {});
   });
