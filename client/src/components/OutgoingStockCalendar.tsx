@@ -687,6 +687,15 @@ const OutgoingStockCalendar: React.FC = () => {
   const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
 
   /** Potong teks kode agar muat di slot; jika kepanjangan tambahkan "....." di akhir. */
+  /** H.Beli tanpa desimal: ada pecahan → dibulatkan ke atas (11.111,111 → 11.112). */
+  const ceilBuyPrice = (value: number | string | null | undefined) => {
+    const n = typeof value === 'number'
+      ? value
+      : parseFloat(String(value || '').replace(',', '.'));
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.ceil(n - 1e-9); // toleransi floating point
+  };
+
   /** Tampilkan kode dipotong hanya di UI; penyimpanan tetap utuh. */
   const truncateSupplierCodeSlot = (value: string, maxLen = 28) => {
     const text = String(value || '').trim();
@@ -846,7 +855,10 @@ const OutgoingStockCalendar: React.FC = () => {
         speleng: String(item.speleng ?? 0),
         quantity: String(item.quantity),
         jumlah_karung: String(item.quantity),
-        buy_price: String(item.buy_price),
+        buy_price: (() => {
+          const c = ceilBuyPrice(item.buy_price);
+          return c > 0 ? String(c) : '';
+        })(),
         sell_price: String(item.sell_price),
         revenue_before_fee: String(item.revenue_before_fee),
         revenue_after_fee: String(item.revenue_after_fee),
@@ -1003,7 +1015,7 @@ const OutgoingStockCalendar: React.FC = () => {
 
     const sellPrice = parseFloat(item.sell_price) || 0;
     const avgBuyPrice = totalWeight > 0 && totalPrice > 0
-      ? totalPrice / totalWeight
+      ? ceilBuyPrice(totalPrice / totalWeight)
       : 0;
     const revenue = totalWeight * sellPrice;
 
@@ -1012,7 +1024,7 @@ const OutgoingStockCalendar: React.FC = () => {
       weight: totalWeight > 0 ? totalWeight.toString() : '',
       quantity: totalKarung > 0 ? totalKarung.toString() : '',
       jumlah_karung: totalKarung > 0 ? totalKarung.toString() : '',
-      buy_price: avgBuyPrice > 0 ? avgBuyPrice.toString() : '',
+      buy_price: avgBuyPrice > 0 ? String(avgBuyPrice) : '',
       revenue_before_fee: revenue.toString(),
       revenue_after_fee: revenue.toString(),
       stock_cut: allCut
@@ -1037,7 +1049,9 @@ const OutgoingStockCalendar: React.FC = () => {
         newAllocations[code] = {
           take_weight: stock?.weight != null ? formatWeightDisplay(stock.weight) : '',
           take_karung: stock?.jumlah_karung > 0 ? String(stock.jumlah_karung) : '',
-          buy_price: stock?.buy_price != null ? String(stock.buy_price) : '',
+          buy_price: stock?.buy_price != null && Number(stock.buy_price) > 0
+            ? String(ceilBuyPrice(stock.buy_price))
+            : '',
           cut_done: false
         };
       }
@@ -1437,7 +1451,9 @@ const OutgoingStockCalendar: React.FC = () => {
             [supplierCode]: {
               take_weight: latestStock.weight != null ? formatWeightDisplay(latestStock.weight) : '',
               take_karung: latestStock.jumlah_karung?.toString() || '0',
-              buy_price: latestStock.buy_price?.toString() || '',
+              buy_price: latestStock.buy_price != null && Number(latestStock.buy_price) > 0
+                ? String(ceilBuyPrice(latestStock.buy_price))
+                : '',
               cut_done: false
             }
           }
@@ -1597,8 +1613,8 @@ const OutgoingStockCalendar: React.FC = () => {
   };
 
   const resolveRowBuyPrice = (item: typeof formData.items[0], options: any[] = []) => {
-    const fromRow = parseFloat(String(item.buy_price || '').replace(',', '.'));
-    if (!isNaN(fromRow) && fromRow > 0) return fromRow;
+    const fromRow = ceilBuyPrice(String(item.buy_price || '').replace(',', '.'));
+    if (fromRow > 0) return fromRow;
 
     const codes = item.selected_supplier_codes || [];
     let totalW = 0;
@@ -1607,16 +1623,17 @@ const OutgoingStockCalendar: React.FC = () => {
       const alloc = item.code_allocations?.[code];
       const stock = findStockByKey(options, code);
       const w = parseFloat(alloc?.take_weight || '') || 0;
-      const p =
+      const p = ceilBuyPrice(
         parseFloat(alloc?.buy_price || '') ||
         parseFloat(stock?.buy_price) ||
-        0;
+        0
+      );
       if (w > 0 && p > 0) {
         totalW += w;
         totalValue += w * p;
       }
     });
-    if (totalW > 0 && totalValue > 0) return totalValue / totalW;
+    if (totalW > 0 && totalValue > 0) return ceilBuyPrice(totalValue / totalW);
     return 0;
   };
 
@@ -1801,7 +1818,9 @@ const OutgoingStockCalendar: React.FC = () => {
         ...(newItems[rowIndex].code_allocations || {}),
         [supplierCode]: {
           ...alloc,
-          buy_price: alloc.buy_price || (stock?.buy_price != null ? String(stock.buy_price) : ''),
+          buy_price: alloc.buy_price
+            ? String(ceilBuyPrice(alloc.buy_price))
+            : (stock?.buy_price != null ? String(ceilBuyPrice(stock.buy_price)) : ''),
           cut_done: true
         }
       };
@@ -1873,7 +1892,9 @@ const OutgoingStockCalendar: React.FC = () => {
         ...(currentItem.code_allocations || {}),
         [supplierCode]: {
           ...currentAlloc,
-          buy_price: currentAlloc.buy_price || (stock?.buy_price != null ? String(stock.buy_price) : ''),
+          buy_price: currentAlloc.buy_price
+            ? String(ceilBuyPrice(currentAlloc.buy_price))
+            : (stock?.buy_price != null ? String(ceilBuyPrice(stock.buy_price)) : ''),
           [field]: clampedValue,
           cut_done: false
         }
@@ -1896,6 +1917,11 @@ const OutgoingStockCalendar: React.FC = () => {
     if (field === 'quantity') {
       newItems[index].jumlah_karung = value;
     }
+
+    if (field === 'buy_price') {
+      // Biarkan user mengetik; pembulatan ke atas saat blur / hitung ulang
+      newItems[index].buy_price = value;
+    }
     
     // Auto-calculate revenue based on weight x sell price
     if (field === 'sell_price') {
@@ -1906,6 +1932,17 @@ const OutgoingStockCalendar: React.FC = () => {
       newItems[index].revenue_after_fee = revenueBeforeFee.toString();
     }
     
+    setFormData({ ...formData, items: newItems });
+  };
+
+  const handleBuyPriceBlur = (index: number) => {
+    const newItems = [...formData.items];
+    const raw = newItems[index]?.buy_price;
+    const ceiled = ceilBuyPrice(raw);
+    newItems[index] = {
+      ...newItems[index],
+      buy_price: ceiled > 0 ? String(ceiled) : (raw === '' || raw === undefined ? '' : '0'),
+    };
     setFormData({ ...formData, items: newItems });
   };
 
@@ -1933,7 +1970,7 @@ const OutgoingStockCalendar: React.FC = () => {
           weight: parseFloat(firstItem.weight) || 0,
           speleng: parseFloat(firstItem.speleng) || 0,
           quantity: parseFloat(firstItem.quantity) || 0,
-          buy_price: parseFloat(firstItem.buy_price) || 0,
+          buy_price: ceilBuyPrice(firstItem.buy_price),
           sell_price: parseFloat(firstItem.sell_price) || 0,
           revenue_before_fee: parseFloat(firstItem.revenue_before_fee) || 0,
           revenue_after_fee: parseFloat(firstItem.revenue_after_fee) || 0,
@@ -1999,7 +2036,7 @@ const OutgoingStockCalendar: React.FC = () => {
             weight: parseFloat(item.weight) || 0,
             speleng: parseFloat(item.speleng) || 0,
             quantity: parseFloat(item.quantity) || 0,
-            buy_price: parseFloat(item.buy_price) || 0,
+            buy_price: ceilBuyPrice(item.buy_price),
             sell_price: parseFloat(item.sell_price) || 0,
             revenue_before_fee: parseFloat(item.revenue_before_fee) || 0,
             revenue_after_fee: parseFloat(item.revenue_after_fee) || 0,
@@ -2103,7 +2140,7 @@ const OutgoingStockCalendar: React.FC = () => {
         weight: parseFloat(item.weight) || 0,
         speleng: parseFloat(item.speleng) || 0,
         quantity: parseFloat(item.quantity) || 0,
-        buy_price: parseFloat(item.buy_price) || 0,
+        buy_price: ceilBuyPrice(item.buy_price),
         sell_price: parseFloat(item.sell_price) || 0,
         revenue_before_fee: parseFloat(item.revenue_before_fee) || 0,
         revenue_after_fee: parseFloat(item.revenue_after_fee) || 0,
@@ -2895,12 +2932,13 @@ const OutgoingStockCalendar: React.FC = () => {
                         <td>
                           <input
                             type="number"
-                            step="0.01"
+                            step="1"
                             min="0"
                             value={item.buy_price}
                             onChange={(e) => handleItemChange(index, 'buy_price', e.target.value)}
+                            onBlur={() => handleBuyPriceBlur(index)}
                             placeholder="0"
-                            title="Harga beli — dipakai juga untuk koreksi tanpa kode"
+                            title="Harga beli bulat ke atas (tanpa koma)"
                           />
                         </td>
                         <td>
