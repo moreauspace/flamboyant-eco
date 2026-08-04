@@ -2,6 +2,14 @@ const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
 const { getFactoryReturnPendingSummary } = require('../utils/factoryReturnDirectShip');
+const { getJakartaToday } = require('../utils/dateUtils');
+const {
+  getProductBookBalance,
+  ZERO_RESET_CUSTOMER,
+  ZERO_RESET_SUPPLIER,
+  ZERO_RESET_ACCOUNT,
+  ZERO_RESET_INFO,
+} = require('../utils/stockAvailability');
 
 const router = express.Router();
 
@@ -112,11 +120,11 @@ router.get('/stock/summary', (req, res) => {
             }
           });
 
-          // Convert map to array (include zero-quantity products)
+          // Convert map to array (include zero / negative book qty)
           const summary = Array.from(stockMap.values())
             .map(item => ({
               goods_name: item.goods_name,
-              total_quantity: Math.max(0, item.total_quantity),
+              total_quantity: Math.round((item.total_quantity || 0) * 1000) / 1000,
               average_price: Math.round(item.average_price || 0)
             }))
             .sort((a, b) => b.total_quantity - a.total_quantity);
@@ -410,6 +418,132 @@ router.get('/stock/month-status', (req, res) => {
       res.json({ isClosed: !!row });
     }
   );
+});
+
+/**
+ * Setel sisa buku satu jenis barang ke 0 (fisik sudah habis).
+ * Sisa + → buat keluar koreksi; sisa − → buat masuk koreksi.
+ * Tidak membuat jurnal akuntansi.
+ */
+router.post('/stock/zero-reset', (req, res) => {
+  const productName = String(req.body?.product_name || '').trim();
+  const confirmed = req.body?.confirm === true || req.body?.confirm === 1 || req.body?.confirm === '1';
+
+  if (!productName) {
+    return res.status(400).json({ error: 'Nama jenis barang wajib diisi' });
+  }
+  if (!confirmed) {
+    return res.status(400).json({ error: 'Konfirmasi wajib: pastikan fisik jenis ini sudah habis' });
+  }
+
+  getProductBookBalance(productName, (balErr, balance) => {
+    if (balErr) {
+      console.error('Error computing book balance for zero-reset:', balErr);
+      return res.status(500).json({ error: balErr.message || 'Error menghitung sisa stok' });
+    }
+
+    const remaining = Number(balance.remaining) || 0;
+    const goodsName = balance.product_name || productName;
+
+    if (Math.abs(remaining) <= 0.001) {
+      return res.json({
+        message: `${goodsName} sudah 0 di buku`,
+        data: {
+          product_name: goodsName,
+          before: remaining,
+          after: 0,
+          action: 'none',
+        },
+      });
+    }
+
+    const today = getJakartaToday();
+    const userId = req.user && req.user.id ? req.user.id : null;
+
+    if (remaining > 0) {
+      const weightNum = Math.round(remaining * 1000) / 1000;
+      const notaUid = `zero-reset:${Date.now().toString(36)}`;
+
+      db.run(
+        `INSERT INTO outgoing_stock
+         (customer_name, customer_address, departure_date, account_name, product_name, supplier_code,
+          nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity,
+          buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
+          information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_uid, bypass_warehouse)
+         VALUES (?, '', ?, ?, ?, NULL, '', '', '', ?, 0, 0, 0, 0, 0, 0, 'paid', ?, ?, 0, 0, 0, 0, ?, 0)`,
+        [
+          ZERO_RESET_CUSTOMER,
+          today,
+          ZERO_RESET_ACCOUNT,
+          goodsName,
+          weightNum,
+          ZERO_RESET_INFO,
+          userId,
+          notaUid,
+        ],
+        function (insErr) {
+          if (insErr) {
+            console.error('Error inserting zero-reset outgoing:', insErr);
+            return res.status(500).json({ error: 'Gagal menyimpan koreksi keluar' });
+          }
+
+          res.json({
+            message: `${goodsName} disetel ke 0 (koreksi keluar ${weightNum} kg)`,
+            data: {
+              product_name: goodsName,
+              before: remaining,
+              after: 0,
+              action: 'outgoing_correction',
+              weight: weightNum,
+              outgoing_id: this.lastID,
+            },
+          });
+        }
+      );
+      return;
+    }
+
+    // remaining < 0 → tambah masuk koreksi
+    const weightNum = Math.round(Math.abs(remaining) * 1000) / 1000;
+    const stamp = Date.now().toString(36).toUpperCase();
+    const code = `ZERO-${stamp}`;
+
+    db.run(
+      `INSERT INTO incoming_stock
+         (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
+          is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
+          dp_awal, sisa_dp, potongan_persen)
+       VALUES (?, ?, ?, 0, 0, ?, ?, ?, 0, '', NULL, 0, ?, 0, 0, 0, 0)`,
+      [
+        ZERO_RESET_SUPPLIER,
+        goodsName,
+        weightNum,
+        code,
+        today,
+        ZERO_RESET_INFO,
+        userId,
+      ],
+      function (insErr) {
+        if (insErr) {
+          console.error('Error inserting zero-reset incoming:', insErr);
+          return res.status(500).json({ error: 'Gagal menyimpan koreksi masuk' });
+        }
+
+        res.json({
+          message: `${goodsName} disetel ke 0 (koreksi masuk ${weightNum} kg)`,
+          data: {
+            product_name: goodsName,
+            before: remaining,
+            after: 0,
+            action: 'incoming_correction',
+            weight: weightNum,
+            incoming_id: this.lastID,
+            code,
+          },
+        });
+      }
+    );
+  });
 });
 
 module.exports = router;

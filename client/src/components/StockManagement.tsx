@@ -48,6 +48,8 @@ const StockManagement: React.FC = () => {
   const [chartDataNewGoods, setChartDataNewGoods] = useState<ChartData[]>([]);
   const [chartDataReturnGoods, setChartDataReturnGoods] = useState<ChartData[]>([]);
   const [productNames, setProductNames] = useState<string[]>([]);
+  const [zeroResetBusy, setZeroResetBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const fetchProductTypes = async () => {
     try {
@@ -215,6 +217,50 @@ const StockManagement: React.FC = () => {
     }
   };
 
+  const refreshAll = async () => {
+    const names = await fetchProductTypes();
+    await Promise.all([
+      fetchSummary(names),
+      fetchSummaryReturn(names),
+      fetchTotal(),
+      fetchTotalReturn(),
+      fetchTotalFactoryReturn(),
+    ]);
+  };
+
+  const handleZeroReset = async (goodsName: string, bookQty: number) => {
+    const qtyLabel = Number(bookQty || 0).toLocaleString('id-ID');
+    const ok = window.confirm(
+      `Pastikan fisik "${goodsName}" sudah HABIS di gudang.\n\n` +
+      `Sisa buku saat ini: ${qtyLabel} kg\n` +
+      `Sistem akan menyesuaikan agar menjadi 0 kg.\n\n` +
+      `Tanpa jurnal akuntansi. Lanjutkan?`
+    );
+    if (!ok) return;
+
+    setZeroResetBusy(goodsName);
+    try {
+      const response = await axios.post('/api/purchasing/stock/zero-reset', {
+        product_name: goodsName,
+        confirm: true,
+      });
+      setToast({
+        message: response.data?.message || `${goodsName} disetel ke 0`,
+        type: 'success',
+      });
+      await refreshAll();
+    } catch (error: any) {
+      console.error('Error zero-reset stock:', error);
+      setToast({
+        message: error.response?.data?.error || `Gagal setel ${goodsName} ke 0`,
+        type: 'error',
+      });
+    } finally {
+      setZeroResetBusy(null);
+      setTimeout(() => setToast(null), 4000);
+    }
+  };
+
   if (loading) {
     return <div className="loading">Memuat data...</div>;
   }
@@ -225,6 +271,21 @@ const StockManagement: React.FC = () => {
         <div className="section-header">
           <h2>Manajemen Stock</h2>
         </div>
+
+        {toast && (
+          <div
+            style={{
+              marginBottom: 16,
+              padding: '10px 14px',
+              borderRadius: 6,
+              background: toast.type === 'success' ? '#ecfdf5' : '#fef2f2',
+              color: toast.type === 'success' ? '#065f46' : '#991b1b',
+              border: `1px solid ${toast.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
+            }}
+          >
+            {toast.message}
+          </div>
+        )}
 
         <div className="stats-grid" style={{ marginBottom: '30px' }}>
           <div className="stat-card">
@@ -248,6 +309,10 @@ const StockManagement: React.FC = () => {
 
         <div className="section-card" style={{ marginBottom: '20px' }}>
           <h3>Summary per Produk (New Goods)</h3>
+          <p style={{ margin: '0 0 12px', fontSize: 13, color: '#4b5563', lineHeight: 1.45 }}>
+            Jika fisik suatu jenis sudah habis, klik <strong>Setel ke 0</strong> agar sisa buku ikut menjadi nol
+            (tanpa jurnal). Hanya lakukan saat gudang benar-benar kosong untuk jenis itu.
+          </p>
           
           {/* Bar Chart for New Goods */}
           {chartDataNewGoods.length === 0 ? (
@@ -315,21 +380,48 @@ const StockManagement: React.FC = () => {
                   <th>Nama Produk</th>
                   <th>Total Quantity</th>
                   <th>Harga</th>
+                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {summary.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="empty-state">Tidak ada data</td>
+                    <td colSpan={4} className="empty-state">Tidak ada data</td>
                   </tr>
                 ) : (
-                  summary.map((item) => (
-                    <tr key={item.goods_name}>
-                      <td>{item.goods_name}</td>
-                      <td>{item.total_quantity.toLocaleString('id-ID')} kg</td>
-                      <td>{item.average_price > 0 ? `Rp ${item.average_price.toLocaleString('id-ID')}` : '-'}</td>
-                    </tr>
-                  ))
+                  summary.map((item) => {
+                    const qty = Number(item.total_quantity) || 0;
+                    const isBusy = zeroResetBusy === item.goods_name;
+                    const canZero = Math.abs(qty) > 0.001;
+                    return (
+                      <tr key={item.goods_name}>
+                        <td>{item.goods_name}</td>
+                        <td style={{ color: qty < -0.001 ? '#b91c1c' : undefined, fontWeight: qty < -0.001 ? 700 : undefined }}>
+                          {qty.toLocaleString('id-ID')} kg
+                        </td>
+                        <td>{item.average_price > 0 ? `Rp ${item.average_price.toLocaleString('id-ID')}` : '-'}</td>
+                        <td>
+                          <button
+                            type="button"
+                            disabled={!canZero || !!zeroResetBusy}
+                            onClick={() => handleZeroReset(item.goods_name, qty)}
+                            style={{
+                              padding: '6px 10px',
+                              fontSize: 12,
+                              borderRadius: 4,
+                              border: '1px solid #9ca3af',
+                              background: canZero ? '#fff7ed' : '#f3f4f6',
+                              color: canZero ? '#9a3412' : '#9ca3af',
+                              cursor: canZero && !zeroResetBusy ? 'pointer' : 'not-allowed',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {isBusy ? 'Menyetel…' : 'Setel ke 0'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

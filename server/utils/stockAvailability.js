@@ -619,6 +619,63 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
     });
 };
 
+/** Marker transaksi koreksi "setel jenis ke 0" (fisik habis). */
+const ZERO_RESET_CUSTOMER = 'KOREKSI SETEL NOL';
+const ZERO_RESET_SUPPLIER = 'KOREKSI SETEL NOL';
+const ZERO_RESET_ACCOUNT = 'KOREKSI STOK';
+const ZERO_RESET_INFO = 'Koreksi stok: setel jenis ke 0 (fisik habis). Tanpa jurnal.';
+
+const isZeroResetCustomer = (name) =>
+  String(name || '').trim().toUpperCase() === ZERO_RESET_CUSTOMER;
+
+/**
+ * Sisa buku per jenis: masuk (bukan retur supplier) − keluar (bukan bypass).
+ * Boleh negatif (rekap minus).
+ */
+const getProductBookBalance = (productName, callback) => {
+  const name = String(productName || '').trim();
+  if (!name) {
+    return callback(new Error('Nama jenis barang wajib diisi'));
+  }
+
+  db.get(
+    `SELECT
+       COALESCE(SUM(weight), 0) AS total_in,
+       MIN(goods_name) AS sample_name
+     FROM incoming_stock
+     WHERE UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
+       AND COALESCE(is_return_goods, 0) = 0
+       AND COALESCE(return_type, '') != 'supplier'`,
+    [name],
+    (inErr, inRow) => {
+      if (inErr) return callback(inErr);
+
+      db.get(
+        `SELECT COALESCE(SUM(weight), 0) AS total_out
+         FROM outgoing_stock
+         WHERE UPPER(TRIM(product_name)) = UPPER(TRIM(?))
+           AND COALESCE(bypass_warehouse, 0) = 0`,
+        [name],
+        (outErr, outRow) => {
+          if (outErr) return callback(outErr);
+
+          const totalIn = toNumber(inRow && inRow.total_in);
+          const totalOut = toNumber(outRow && outRow.total_out);
+          const remaining = Math.round((totalIn - totalOut) * 1000) / 1000;
+          const canonicalName = String((inRow && inRow.sample_name) || name).trim() || name;
+
+          callback(null, {
+            product_name: canonicalName,
+            total_in: totalIn,
+            total_out: totalOut,
+            remaining,
+          });
+        }
+      );
+    }
+  );
+};
+
 module.exports = {
   normalizeCode,
   normalizeName,
@@ -636,4 +693,10 @@ module.exports = {
   loadIncomingAndOutgoing,
   aggregateStockInfoByCode,
   getProductAvailableWeight,
+  getProductBookBalance,
+  isZeroResetCustomer,
+  ZERO_RESET_CUSTOMER,
+  ZERO_RESET_SUPPLIER,
+  ZERO_RESET_ACCOUNT,
+  ZERO_RESET_INFO,
 };

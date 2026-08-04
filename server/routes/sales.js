@@ -866,6 +866,7 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
      LEFT JOIN users u ON o.created_by = u.id 
      WHERE o.departure_date = ?
        AND COALESCE(o.tt_manual, 0) = 0
+       AND o.customer_name <> 'KOREKSI SETEL NOL'
      ORDER BY o.customer_name, o.created_at, o.id`,
     [date],
     (err, rows) => {
@@ -1805,6 +1806,7 @@ router.get('/tagihan-customer', (req, res) => {
      FROM outgoing_stock o
      LEFT JOIN payment_accounts pa ON pa.account_name = o.account_name
      LEFT JOIN barter_transactions bt ON bt.id = o.barter_id
+     WHERE o.customer_name <> 'KOREKSI SETEL NOL'
      GROUP BY o.customer_name, o.departure_date, o.account_name
      ORDER BY o.departure_date DESC, o.customer_name ASC`,
     [],
@@ -2722,6 +2724,7 @@ const fetchRekapPenjualanData = (month, year, callback) => {
     `SELECT *
      FROM outgoing_stock
      WHERE departure_date >= ? AND departure_date < ?
+       AND customer_name <> 'KOREKSI SETEL NOL'
      ORDER BY departure_date ASC, plat_nomor ASC, customer_name ASC, id ASC`,
     [monthStart, nextMonth],
     (err, rows) => {
