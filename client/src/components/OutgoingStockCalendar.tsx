@@ -41,6 +41,7 @@ interface OutgoingStockItem {
   tt_manual?: boolean | number;
   is_barter?: boolean | number;
   barter_id?: number | null;
+  nota_uid?: string | null;
   created_by_name: string;
 }
 
