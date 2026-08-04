@@ -41,14 +41,14 @@ interface OutgoingStockItem {
   tt_manual?: boolean | number;
   is_barter?: boolean | number;
   barter_id?: number | null;
-  nota_key?: string | null;
   created_by_name: string;
 }
 
 interface CustomerGroup {
   customer_name: string;
   account_name: string;
-  nota_key?: string | null;
+  nota_uid?: string | null;
+  legacy_item_ids?: number[];
   items: OutgoingStockItem[];
   total_weight: number;
   total_quantity: number;
@@ -313,7 +313,7 @@ const OutgoingStockCalendar: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [customers, setCustomers] = useState<CustomerGroup[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<string | null>(null);
-  const [selectedNotaKey, setSelectedNotaKey] = useState<string | null>(null);
+  const [selectedNotaGroup, setSelectedNotaGroup] = useState<CustomerGroup | null>(null);
   const [customerItems, setCustomerItems] = useState<OutgoingStockItem[]>([]);
   const [showNewForm, setShowNewForm] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -323,7 +323,7 @@ const OutgoingStockCalendar: React.FC = () => {
     date: string;
     originalCustomerName: string;
     originalItemIds: number[];
-    nota_key?: string | null;
+    nota_uid?: string | null;
   } | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<CustomerGroup | null>(null);
@@ -501,9 +501,9 @@ const OutgoingStockCalendar: React.FC = () => {
 
   useEffect(() => {
     if (selectedDate && selectedCustomer) {
-      fetchCustomerItems(selectedDate, selectedCustomer, selectedNotaKey);
+      fetchCustomerItems(selectedDate, selectedCustomer, selectedNotaGroup || undefined);
     }
-  }, [selectedDate, selectedCustomer, selectedNotaKey]);
+  }, [selectedDate, selectedCustomer, selectedNotaGroup]);
 
   useEffect(() => {
     if (showNewForm || editingItem) {
@@ -632,6 +632,7 @@ const OutgoingStockCalendar: React.FC = () => {
       const response = await axios.get(`/api/sales/outgoing-stock/by-date/${date}`);
       setCustomers(response.data.data || []);
       setSelectedCustomer(null);
+      setSelectedNotaGroup(null);
       setCustomerItems([]);
     } catch (error) {
       console.error('Error fetching customers:', error);
@@ -641,12 +642,12 @@ const OutgoingStockCalendar: React.FC = () => {
     }
   };
 
-  const fetchCustomerItems = async (date: string, customer: string, notaKey?: string | null) => {
+  const fetchCustomerItems = async (date: string, customer: string, group?: CustomerGroup) => {
     setLoading(true);
     try {
-      const params = notaKey ? `?nota_key=${encodeURIComponent(notaKey)}` : '';
+      const query = group ? buildNotaQuery(group) : '';
       const response = await axios.get(
-        `/api/sales/outgoing-stock/by-date-customer/${date}/${encodeURIComponent(customer)}${params}`
+        `/api/sales/outgoing-stock/by-date-customer/${date}/${encodeURIComponent(customer)}${query}`
       );
       setCustomerItems(response.data.data || []);
     } catch (error) {
@@ -660,51 +661,64 @@ const OutgoingStockCalendar: React.FC = () => {
   const handleDateClick = (dateStr: string) => {
     setSelectedDate(dateStr);
     setSelectedCustomer(null);
-    setSelectedNotaKey(null);
+    setSelectedNotaGroup(null);
     setCustomerItems([]);
   };
 
   const handleCustomerClick = (customer: CustomerGroup) => {
     setSelectedCustomer(customer.customer_name);
-    setSelectedNotaKey(customer.nota_key || null);
+    setSelectedNotaGroup(customer);
   };
 
   const handleBackToCalendar = () => {
     setSelectedDate(null);
     setSelectedCustomer(null);
-    setSelectedNotaKey(null);
+    setSelectedNotaGroup(null);
     setCustomerItems([]);
     setCustomers([]);
   };
 
   const handleBackToCustomers = () => {
     setSelectedCustomer(null);
-    setSelectedNotaKey(null);
     setCustomerItems([]);
   };
 
   const getSupplierCodeFromKey = (key: string) => String(key || '').split('@@')[0] || '';
 
   /** Potong teks kode agar muat di slot; jika kepanjangan tambahkan "....." di akhir. */
+  /** Tampilkan kode dipotong hanya di UI; penyimpanan tetap utuh. */
   const truncateSupplierCodeSlot = (value: string, maxLen = 28) => {
     const text = String(value || '').trim();
     if (!text || text.length <= maxLen) return text;
-    const suffix = '.....';
+    const suffix = '…..';
     const keep = Math.max(0, maxLen - suffix.length);
     return `${text.slice(0, keep)}${suffix}`;
   };
 
-  /** Gabung kode untuk disimpan (batas diperlonggar agar BB-31 dll tidak hilang). */
+  /** Gabung semua kode untuk disimpan — jangan potong (kolom TEXT). */
   const joinSupplierCodesForSave = (codes: string[]) => {
-    const joined = codes.map(getSupplierCodeFromKey).filter(Boolean).join(',');
-    return truncateSupplierCodeSlot(joined, 1000);
+    return codes.map(getSupplierCodeFromKey).filter(Boolean).join(',');
   };
 
-  const createNotaKey = () =>
-    `N${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const createNotaUid = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `nota-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  };
 
-  const compactCodeForSearch = (value: string) =>
-    String(value || '').toLowerCase().replace(/-/g, '').trim();
+  const buildNotaQuery = (customer: CustomerGroup) => {
+    const params = new URLSearchParams();
+    if (customer.nota_uid && !String(customer.nota_uid).startsWith('legacy:')) {
+      params.set('nota_uid', String(customer.nota_uid));
+    } else if (customer.legacy_item_ids && customer.legacy_item_ids.length > 0) {
+      params.set('ids', customer.legacy_item_ids.join(','));
+    } else if (customer.items?.length) {
+      params.set('ids', customer.items.map((it) => it.id).filter(Boolean).join(','));
+    }
+    const q = params.toString();
+    return q ? `?${q}` : '';
+  };
 
   /** Kode + lot id: AGS-20 Juli ≠ AGS-20 Agustus. Duplikat kode+tgl digabung di API. */
   const getLotKey = (stock: any) => {
@@ -841,6 +855,13 @@ const OutgoingStockCalendar: React.FC = () => {
       };
     });
 
+    if (items.some((item) => String(item.supplier_code || '').includes('.....'))) {
+      setToast({
+        message: 'Beberapa kode sempat terpotong saat simpan lama. Cek ulang kode (mis. BB-31) lalu Update.',
+        type: 'error',
+      });
+    }
+
     const resolvedSelections = await loadStockOptionsForEditItems(mappedItems);
     const itemsWithResolvedCodes = mappedItems.map((item, index) => {
       const codes = resolvedSelections[index] || item.selected_supplier_codes || [];
@@ -874,11 +895,8 @@ const OutgoingStockCalendar: React.FC = () => {
     if (!selectedDate) return;
 
     try {
-      const params = customer.nota_key
-        ? `?nota_key=${encodeURIComponent(customer.nota_key)}`
-        : '';
       const response = await axios.get(
-        `/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodeURIComponent(customer.customer_name)}${params}`,
+        `/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodeURIComponent(customer.customer_name)}${buildNotaQuery(customer)}`,
       );
       const items: OutgoingStockItem[] = response.data.data || [];
       if (items.length === 0) {
@@ -891,7 +909,9 @@ const OutgoingStockCalendar: React.FC = () => {
         date: selectedDate,
         originalCustomerName: customer.customer_name,
         originalItemIds: items.map((item) => item.id),
-        nota_key: customer.nota_key || items[0]?.nota_key || null,
+        nota_uid: customer.nota_uid && !String(customer.nota_uid).startsWith('legacy:')
+          ? customer.nota_uid
+          : (items.find((it: any) => it.nota_uid)?.nota_uid || null),
       });
       setEditingItem(null);
       setShowNewForm(true);
@@ -911,10 +931,9 @@ const OutgoingStockCalendar: React.FC = () => {
 
     try {
       const encodedCustomer = encodeURIComponent(customerToDelete.customer_name);
-      const params = customerToDelete.nota_key
-        ? `?nota_key=${encodeURIComponent(customerToDelete.nota_key)}`
-        : '';
-      await axios.delete(`/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodedCustomer}${params}`);
+      await axios.delete(
+        `/api/sales/outgoing-stock/by-date-customer/${selectedDate}/${encodedCustomer}${buildNotaQuery(customerToDelete)}`
+      );
 
       await fetchCustomersByDate(selectedDate);
       await fetchDatesWithData();
@@ -1909,7 +1928,7 @@ const OutgoingStockCalendar: React.FC = () => {
           product_name: firstItem.product_name,
           supplier_code: (firstItem.selected_supplier_codes && firstItem.selected_supplier_codes.length > 0)
             ? joinSupplierCodesForSave(firstItem.selected_supplier_codes)
-            : truncateSupplierCodeSlot(firstItem.supplier_code || '', 1000),
+            : String(firstItem.supplier_code || '').trim(),
           weight: parseFloat(firstItem.weight) || 0,
           speleng: parseFloat(firstItem.speleng) || 0,
           quantity: parseFloat(firstItem.quantity) || 0,
@@ -1929,7 +1948,7 @@ const OutgoingStockCalendar: React.FC = () => {
         setEditingItem(null);
         setShowNewForm(false);
         if (selectedDate && selectedCustomer) {
-          fetchCustomerItems(selectedDate, selectedCustomer, selectedNotaKey);
+          fetchCustomerItems(selectedDate, selectedCustomer);
         }
         if (selectedDate) {
           fetchCustomersByDate(selectedDate);
@@ -1959,7 +1978,6 @@ const OutgoingStockCalendar: React.FC = () => {
         const ongkosKirimSave = parseMoneyDisplayToNumber(formData.ongkos_kirim);
         const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
 
-        const notaKeyForSave = editingCustomerContext.nota_key || createNotaKey();
         const itemsToSave = syncedItems
           .filter((item) => item.product_name && item.product_name.trim() !== '')
           .map((item) => ({
@@ -1969,14 +1987,14 @@ const OutgoingStockCalendar: React.FC = () => {
             departure_date: formData.departure_date,
             account_name: formData.account_name,
             is_barter: formData.is_barter,
-            nota_key: notaKeyForSave,
+            nota_uid: editingCustomerContext.nota_uid || null,
             nama_sopir: suratJalanData.nama_sopir || '',
             jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
             plat_nomor: suratJalanData.plat_nomor || '',
             product_name: item.product_name,
             supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
               ? joinSupplierCodesForSave(item.selected_supplier_codes)
-              : truncateSupplierCodeSlot(item.supplier_code || '', 1000),
+              : String(item.supplier_code || '').trim(),
             weight: parseFloat(item.weight) || 0,
             speleng: parseFloat(item.speleng) || 0,
             quantity: parseFloat(item.quantity) || 0,
@@ -1996,6 +2014,12 @@ const OutgoingStockCalendar: React.FC = () => {
           setToast({ message: 'Harap tambahkan minimal satu barang', type: 'error' });
           return;
         }
+
+        // Pastikan semua baris update punya nota_uid yang sama (pisah dari nota lain)
+        const notaUidForUpdate = editingCustomerContext.nota_uid || createNotaUid();
+        itemsToSave.forEach((item) => {
+          (item as any).nota_uid = notaUidForUpdate;
+        });
 
         const keptIds = itemsToSave.filter((item) => item.id).map((item) => item.id as number);
         const idsToDelete = editingCustomerContext.originalItemIds.filter((id) => !keptIds.includes(id));
@@ -2058,7 +2082,7 @@ const OutgoingStockCalendar: React.FC = () => {
       const ongkosKirimSave = parseMoneyDisplayToNumber(formData.ongkos_kirim);
       const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
 
-      const notaKeyForSave = createNotaKey();
+      const notaUid = createNotaUid();
       const itemsToSave = syncedItems
         .filter((item) => item.product_name && item.product_name.trim() !== '')
         .map(item => ({
@@ -2067,14 +2091,14 @@ const OutgoingStockCalendar: React.FC = () => {
         departure_date: formData.departure_date,
         account_name: formData.account_name,
         is_barter: formData.is_barter,
-        nota_key: notaKeyForSave,
+        nota_uid: notaUid,
         nama_sopir: suratJalanData.nama_sopir || '',
         jenis_kendaraan: suratJalanData.jenis_kendaraan || '',
         plat_nomor: suratJalanData.plat_nomor || '',
         product_name: item.product_name,
         supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
           ? joinSupplierCodesForSave(item.selected_supplier_codes)
-          : truncateSupplierCodeSlot(item.supplier_code || '', 1000),
+          : String(item.supplier_code || '').trim(),
         weight: parseFloat(item.weight) || 0,
         speleng: parseFloat(item.speleng) || 0,
         quantity: parseFloat(item.quantity) || 0,
@@ -2223,7 +2247,7 @@ const OutgoingStockCalendar: React.FC = () => {
       await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);
       setEditingItem(null);
       if (selectedDate && selectedCustomer) {
-        fetchCustomerItems(selectedDate, selectedCustomer, selectedNotaKey);
+        fetchCustomerItems(selectedDate, selectedCustomer);
       }
       alert('Data berhasil diupdate!');
     } catch (error: any) {
@@ -2251,7 +2275,7 @@ const OutgoingStockCalendar: React.FC = () => {
     try {
       await axios.delete(`/api/sales/outgoing-stock/${id}`);
       if (selectedDate && selectedCustomer) {
-        fetchCustomerItems(selectedDate, selectedCustomer, selectedNotaKey);
+        fetchCustomerItems(selectedDate, selectedCustomer);
       }
       fetchDatesWithData();
     } catch (error: any) {
@@ -2342,7 +2366,7 @@ const OutgoingStockCalendar: React.FC = () => {
         ) : (
           <div className="customers-list">
             {customers.map((customer, index) => (
-              <div key={`${customer.customer_name}-${customer.nota_key || index}`} className="customer-item">
+              <div key={customer.nota_uid || `${customer.customer_name}-${customer.account_name}-${index}`} className="customer-item">
                 <div
                   className="customer-name"
                   onClick={() => handleCustomerClick(customer)}
@@ -2350,10 +2374,11 @@ const OutgoingStockCalendar: React.FC = () => {
                   title="Klik untuk lihat detail barang"
                 >
                   {customer.customer_name}
-                  {customer.nota_key && (
-                    <span className="barter-badge" style={{ marginLeft: 8, background: '#e0e7ff', color: '#3730a3' }}>
-                      Nota {customer.items?.length || 0} item
-                    </span>
+                  {customer.account_name && (
+                    <div style={{ fontSize: 12, fontWeight: 400, color: '#64748b', marginTop: 2 }}>
+                      {customer.account_name}
+                      {customer.items?.length > 1 ? ` · ${customer.items.length} baris` : ''}
+                    </div>
                   )}
                   {customer.is_barter && (
                     <span className="barter-badge" style={{ marginLeft: 8 }}>
@@ -3003,10 +3028,8 @@ const OutgoingStockCalendar: React.FC = () => {
                             .filter((stock: { supplier_code: string; supplier_name?: string }) => {
                               const q = (supplierSearchByRow[rowIndex] || '').toLowerCase().trim();
                               if (!q) return true;
-                              const qCompact = compactCodeForSearch(q);
                               return (
                                 String(stock.supplier_code || '').toLowerCase().includes(q) ||
-                                compactCodeForSearch(stock.supplier_code || '').includes(qCompact) ||
                                 String(stock.supplier_name || '').toLowerCase().includes(q)
                               );
                             })

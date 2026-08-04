@@ -98,29 +98,13 @@ if (!forceSqlite && hasMySqlEnv) {
           'ALTER TABLE outgoing_stock ADD COLUMN retur_keterangan TEXT NULL',
           'ALTER TABLE outgoing_stock ADD COLUMN bypass_warehouse TINYINT(1) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN source_factory_return_id INT NULL',
+          'ALTER TABLE outgoing_stock ADD COLUMN nota_uid VARCHAR(64) NULL',
+          'ALTER TABLE outgoing_stock MODIFY COLUMN supplier_code TEXT NULL',
         ];
         let i = 0;
         const next = () => {
           if (i >= alters.length) {
             console.log('✅ Kolom Tanda Terima outgoing_stock siap');
-            pool.query(
-              'ALTER TABLE outgoing_stock MODIFY COLUMN supplier_code VARCHAR(1000) NULL',
-              (scErr) => {
-                if (scErr && !/duplicate|check that column/i.test(scErr.message)) {
-                  console.error('outgoing_stock supplier_code widen:', scErr.message);
-                }
-                pool.query(
-                  'ALTER TABLE outgoing_stock ADD COLUMN nota_key VARCHAR(64) NULL',
-                  (nkErr) => {
-                    if (nkErr && !/duplicate column/i.test(nkErr.message)) {
-                      console.error('outgoing_stock nota_key alter:', nkErr.message);
-                    } else if (!nkErr) {
-                      console.log('✅ Kolom nota_key outgoing_stock siap');
-                    }
-                  }
-                );
-              }
-            );
             pool.query(
               'ALTER TABLE incoming_stock ADD COLUMN return_type VARCHAR(20) NULL',
               (rtErr) => {
