@@ -48,18 +48,35 @@ const StockManagement: React.FC = () => {
   const [chartDataNewGoods, setChartDataNewGoods] = useState<ChartData[]>([]);
   const [chartDataReturnGoods, setChartDataReturnGoods] = useState<ChartData[]>([]);
   const [productNames, setProductNames] = useState<string[]>([]);
+  const [productPriceMap, setProductPriceMap] = useState<Record<string, number>>({});
+  const [physicalModal, setPhysicalModal] = useState<{
+    goods_name: string;
+    book_qty: number;
+    physical_qty: string;
+    buy_price: string;
+  } | null>(null);
   const [zeroResetBusy, setZeroResetBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   const fetchProductTypes = async () => {
     try {
       const response = await axios.get('/api/purchasing/product-types');
-      const names = (response.data.data || []).map((item: { name: string }) => item.name);
+      const rows = response.data.data || [];
+      const names = rows.map((item: { name: string }) => item.name);
+      const prices: Record<string, number> = {};
+      rows.forEach((item: { name: string; latest_price?: number | null }) => {
+        const p = Number(item.latest_price);
+        if (Number.isFinite(p) && p > 0) {
+          prices[item.name] = Math.ceil(p);
+        }
+      });
       setProductNames(names);
+      setProductPriceMap(prices);
       return names as string[];
     } catch (error) {
       console.error('Error fetching product types:', error);
       setProductNames([]);
+      setProductPriceMap({});
       return [] as string[];
     }
   };
@@ -228,36 +245,71 @@ const StockManagement: React.FC = () => {
     ]);
   };
 
-  const handleZeroReset = async (goodsName: string, bookQty: number) => {
-    const qtyLabel = Number(bookQty || 0).toLocaleString('id-ID');
+  const openPhysicalModal = (goodsName: string, bookQty: number, avgPrice: number) => {
+    const suggested =
+      (Number.isFinite(avgPrice) && avgPrice > 0 ? Math.ceil(avgPrice) : 0) ||
+      productPriceMap[goodsName] ||
+      0;
+    setPhysicalModal({
+      goods_name: goodsName,
+      book_qty: bookQty,
+      physical_qty: String(Math.max(0, Math.round(bookQty * 1000) / 1000)),
+      buy_price: suggested > 0 ? String(suggested) : '',
+    });
+  };
+
+  const handleSetPhysical = async () => {
+    if (!physicalModal) return;
+    const goodsName = physicalModal.goods_name;
+    const bookQty = Number(physicalModal.book_qty) || 0;
+    const physicalQty = Math.round((parseFloat(physicalModal.physical_qty) || 0) * 1000) / 1000;
+    const buyPrice = Math.ceil(Math.max(0, parseFloat(physicalModal.buy_price) || 0));
+
+    if (isNaN(physicalQty) || physicalQty < 0) {
+      setToast({ message: 'Berat fisik (kg) tidak valid', type: 'error' });
+      return;
+    }
+
+    const needsBuyPrice = physicalQty > bookQty + 0.001;
+    if (needsBuyPrice && buyPrice <= 0) {
+      setToast({
+        message: 'Isi H.Beli (Rp/kg) karena fisik lebih besar dari buku',
+        type: 'error',
+      });
+      return;
+    }
+
     const ok = window.confirm(
-      `Pastikan fisik "${goodsName}" sudah HABIS di gudang.\n\n` +
-      `Sisa buku saat ini: ${qtyLabel} kg\n` +
-      `Sistem akan menyesuaikan agar menjadi 0 kg.\n\n` +
-      `Tanpa jurnal akuntansi. Lanjutkan?`
+      `Samakan "${goodsName}" ke fisik?\n\n` +
+      `Buku: ${bookQty.toLocaleString('id-ID')} kg → Fisik: ${physicalQty.toLocaleString('id-ID')} kg\n` +
+      (needsBuyPrice ? `H.Beli lot penyesuaian: Rp ${buyPrice.toLocaleString('id-ID')}/kg\n` : '') +
+      `\nTanpa jurnal akuntansi. Lanjutkan?`
     );
     if (!ok) return;
 
     setZeroResetBusy(goodsName);
     try {
-      const response = await axios.post('/api/purchasing/stock/zero-reset', {
+      const response = await axios.post('/api/purchasing/stock/set-physical', {
         product_name: goodsName,
+        target_weight: physicalQty,
+        buy_price: needsBuyPrice ? buyPrice : undefined,
         confirm: true,
       });
       setToast({
-        message: response.data?.message || `${goodsName} disetel ke 0`,
+        message: response.data?.message || `${goodsName} disamakan ke fisik`,
         type: 'success',
       });
+      setPhysicalModal(null);
       await refreshAll();
     } catch (error: any) {
-      console.error('Error zero-reset stock:', error);
+      console.error('Error set-physical stock:', error);
       setToast({
-        message: error.response?.data?.error || `Gagal setel ${goodsName} ke 0`,
+        message: error.response?.data?.error || `Gagal samakan ${goodsName}`,
         type: 'error',
       });
     } finally {
       setZeroResetBusy(null);
-      setTimeout(() => setToast(null), 4000);
+      setTimeout(() => setToast(null), 5000);
     }
   };
 
@@ -310,8 +362,9 @@ const StockManagement: React.FC = () => {
         <div className="section-card" style={{ marginBottom: '20px' }}>
           <h3>Summary per Produk (New Goods)</h3>
           <p style={{ margin: '0 0 12px', fontSize: 13, color: '#4b5563', lineHeight: 1.45 }}>
-            Jika fisik suatu jenis sudah habis, klik <strong>Setel ke 0</strong> agar sisa buku ikut menjadi nol
-            (tanpa jurnal). Hanya lakukan saat gudang benar-benar kosong untuk jenis itu.
+            Klik <strong>Samakan ke fisik</strong> setelah menghitung sisa gudang (boleh 0 atau sisa sedikit).
+            Jika fisik lebih besar dari buku, isi <strong>H.Beli</strong> untuk lot penyesuaian.
+            Barang baru dari supplier tetap lewat <strong>Catat Barang Masuk</strong> dengan harga nota supplier.
           </p>
           
           {/* Bar Chart for New Goods */}
@@ -392,7 +445,6 @@ const StockManagement: React.FC = () => {
                   summary.map((item) => {
                     const qty = Number(item.total_quantity) || 0;
                     const isBusy = zeroResetBusy === item.goods_name;
-                    const canZero = Math.abs(qty) > 0.001;
                     return (
                       <tr key={item.goods_name}>
                         <td>{item.goods_name}</td>
@@ -403,20 +455,20 @@ const StockManagement: React.FC = () => {
                         <td>
                           <button
                             type="button"
-                            disabled={!canZero || !!zeroResetBusy}
-                            onClick={() => handleZeroReset(item.goods_name, qty)}
+                            disabled={!!zeroResetBusy}
+                            onClick={() => openPhysicalModal(item.goods_name, qty, Number(item.average_price) || 0)}
                             style={{
                               padding: '6px 10px',
                               fontSize: 12,
                               borderRadius: 4,
                               border: '1px solid #9ca3af',
-                              background: canZero ? '#fff7ed' : '#f3f4f6',
-                              color: canZero ? '#9a3412' : '#9ca3af',
-                              cursor: canZero && !zeroResetBusy ? 'pointer' : 'not-allowed',
+                              background: '#fff7ed',
+                              color: '#9a3412',
+                              cursor: zeroResetBusy ? 'not-allowed' : 'pointer',
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {isBusy ? 'Menyetel…' : 'Setel ke 0'}
+                            {isBusy ? 'Menyetel…' : 'Samakan ke fisik'}
                           </button>
                         </td>
                       </tr>
@@ -499,6 +551,135 @@ const StockManagement: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {physicalModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: 16,
+          }}
+          onClick={() => !zeroResetBusy && setPhysicalModal(null)}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              background: '#fff',
+              borderRadius: 8,
+              padding: 20,
+              boxShadow: '0 10px 30px rgba(0,0,0,0.2)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: 18 }}>Samakan ke fisik</h3>
+            <p style={{ margin: '0 0 16px', fontSize: 13, color: '#4b5563' }}>
+              Jenis: <strong>{physicalModal.goods_name}</strong>
+              <br />
+              Sisa buku: <strong>{physicalModal.book_qty.toLocaleString('id-ID')} kg</strong>
+            </p>
+
+            <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+              Berat fisik hasil hitung (kg)
+            </label>
+            <input
+              type="number"
+              min={0}
+              step="0.001"
+              value={physicalModal.physical_qty}
+              onChange={(e) =>
+                setPhysicalModal((prev) => (prev ? { ...prev, physical_qty: e.target.value } : prev))
+              }
+              style={{
+                width: '100%',
+                padding: '8px 10px',
+                marginBottom: 12,
+                border: '1px solid #d1d5db',
+                borderRadius: 4,
+                boxSizing: 'border-box',
+              }}
+            />
+
+            {(() => {
+              const phys = parseFloat(physicalModal.physical_qty) || 0;
+              const needsBuy = phys > physicalModal.book_qty + 0.001;
+              if (!needsBuy) {
+                return (
+                  <p style={{ margin: '0 0 16px', fontSize: 12, color: '#6b7280' }}>
+                    Fisik ≤ buku: H.Beli tidak perlu (hanya koreksi pengurangan / setel turun).
+                    Isi <strong>0</strong> jika fisik sudah habis.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>
+                    H.Beli lot penyesuaian (Rp/kg) *
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={physicalModal.buy_price}
+                    onChange={(e) =>
+                      setPhysicalModal((prev) => (prev ? { ...prev, buy_price: e.target.value } : prev))
+                    }
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      marginBottom: 8,
+                      border: '1px solid #d1d5db',
+                      borderRadius: 4,
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <p style={{ margin: '0 0 16px', fontSize: 12, color: '#6b7280' }}>
+                    Dipakai hanya untuk selisih penambahan koreksi. Barang baru dari supplier tetap
+                    pakai harga nota di Catat Barang Masuk.
+                  </p>
+                </>
+              );
+            })()}
+
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                disabled={!!zeroResetBusy}
+                onClick={() => setPhysicalModal(null)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 4,
+                  border: '1px solid #d1d5db',
+                  background: '#fff',
+                  cursor: 'pointer',
+                }}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={!!zeroResetBusy}
+                onClick={handleSetPhysical}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 4,
+                  border: 'none',
+                  background: '#ea580c',
+                  color: '#fff',
+                  cursor: zeroResetBusy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {zeroResetBusy ? 'Menyimpan…' : 'Simpan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

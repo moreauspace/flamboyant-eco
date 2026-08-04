@@ -421,37 +421,52 @@ router.get('/stock/month-status', (req, res) => {
 });
 
 /**
- * Setel sisa buku satu jenis barang ke 0 (fisik sudah habis).
- * Sisa + → buat keluar koreksi; sisa − → buat masuk koreksi.
+ * Samakan sisa buku satu jenis ke hasil hitung fisik (target_weight).
+ * - target < buku → koreksi keluar (tanpa H.Beli)
+ * - target > buku → koreksi masuk (wajib H.Beli untuk lot penyesuaian)
+ * - target = 0 → sama seperti setel ke 0
  * Tidak membuat jurnal akuntansi.
+ *
+ * Body: { product_name, target_weight, buy_price?, confirm: true }
+ * Alias lama: POST /stock/zero-reset → target_weight = 0
  */
-router.post('/stock/zero-reset', (req, res) => {
+const applyPhysicalStockMatch = (req, res, forcedTarget = null) => {
   const productName = String(req.body?.product_name || '').trim();
   const confirmed = req.body?.confirm === true || req.body?.confirm === 1 || req.body?.confirm === '1';
+  const targetRaw = forcedTarget != null ? forcedTarget : req.body?.target_weight;
+  const targetWeight = Math.round((parseFloat(targetRaw) || 0) * 1000) / 1000;
+  const buyPriceRaw = req.body?.buy_price;
+  const buyPriceNum = buyPriceRaw === undefined || buyPriceRaw === null || buyPriceRaw === ''
+    ? null
+    : Math.ceil(Math.max(0, parseFloat(buyPriceRaw) || 0));
 
   if (!productName) {
     return res.status(400).json({ error: 'Nama jenis barang wajib diisi' });
   }
   if (!confirmed) {
-    return res.status(400).json({ error: 'Konfirmasi wajib: pastikan fisik jenis ini sudah habis' });
+    return res.status(400).json({ error: 'Konfirmasi wajib sebelum menyamakan stok ke fisik' });
+  }
+  if (isNaN(targetWeight) || targetWeight < 0) {
+    return res.status(400).json({ error: 'Berat fisik (kg) tidak valid' });
   }
 
   getProductBookBalance(productName, (balErr, balance) => {
     if (balErr) {
-      console.error('Error computing book balance for zero-reset:', balErr);
+      console.error('Error computing book balance for physical match:', balErr);
       return res.status(500).json({ error: balErr.message || 'Error menghitung sisa stok' });
     }
 
     const remaining = Number(balance.remaining) || 0;
     const goodsName = balance.product_name || productName;
+    const delta = Math.round((targetWeight - remaining) * 1000) / 1000;
 
-    if (Math.abs(remaining) <= 0.001) {
+    if (Math.abs(delta) <= 0.001) {
       return res.json({
-        message: `${goodsName} sudah 0 di buku`,
+        message: `${goodsName} sudah sama dengan fisik (${targetWeight} kg)`,
         data: {
           product_name: goodsName,
           before: remaining,
-          after: 0,
+          after: targetWeight,
           action: 'none',
         },
       });
@@ -459,10 +474,14 @@ router.post('/stock/zero-reset', (req, res) => {
 
     const today = getJakartaToday();
     const userId = req.user && req.user.id ? req.user.id : null;
+    const infoText = targetWeight === 0
+      ? ZERO_RESET_INFO
+      : `Koreksi stok: samakan ke fisik ${targetWeight} kg. Tanpa jurnal.`;
 
-    if (remaining > 0) {
-      const weightNum = Math.round(remaining * 1000) / 1000;
-      const notaUid = `zero-reset:${Date.now().toString(36)}`;
+    // Buku lebih besar dari fisik → kurangi dengan keluar koreksi
+    if (delta < 0) {
+      const weightNum = Math.round(Math.abs(delta) * 1000) / 1000;
+      const notaUid = `phys-match:${Date.now().toString(36)}`;
 
       db.run(
         `INSERT INTO outgoing_stock
@@ -477,22 +496,22 @@ router.post('/stock/zero-reset', (req, res) => {
           ZERO_RESET_ACCOUNT,
           goodsName,
           weightNum,
-          ZERO_RESET_INFO,
+          infoText,
           userId,
           notaUid,
         ],
         function (insErr) {
           if (insErr) {
-            console.error('Error inserting zero-reset outgoing:', insErr);
+            console.error('Error inserting physical-match outgoing:', insErr);
             return res.status(500).json({ error: 'Gagal menyimpan koreksi keluar' });
           }
 
           res.json({
-            message: `${goodsName} disetel ke 0 (koreksi keluar ${weightNum} kg)`,
+            message: `${goodsName}: buku ${remaining} kg → fisik ${targetWeight} kg (koreksi keluar ${weightNum} kg)`,
             data: {
               product_name: goodsName,
               before: remaining,
-              after: 0,
+              after: targetWeight,
               action: 'outgoing_correction',
               weight: weightNum,
               outgoing_id: this.lastID,
@@ -503,48 +522,111 @@ router.post('/stock/zero-reset', (req, res) => {
       return;
     }
 
-    // remaining < 0 → tambah masuk koreksi
-    const weightNum = Math.round(Math.abs(remaining) * 1000) / 1000;
-    const stamp = Date.now().toString(36).toUpperCase();
-    const code = `ZERO-${stamp}`;
+    // Buku lebih kecil dari fisik → tambah masuk koreksi (perlu H.Beli)
+    const weightNum = Math.round(delta * 1000) / 1000;
 
-    db.run(
-      `INSERT INTO incoming_stock
-         (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
-          is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
-          dp_awal, sisa_dp, potongan_persen)
-       VALUES (?, ?, ?, 0, 0, ?, ?, ?, 0, '', NULL, 0, ?, 0, 0, 0, 0)`,
-      [
-        ZERO_RESET_SUPPLIER,
-        goodsName,
-        weightNum,
-        code,
-        today,
-        ZERO_RESET_INFO,
-        userId,
-      ],
-      function (insErr) {
-        if (insErr) {
-          console.error('Error inserting zero-reset incoming:', insErr);
-          return res.status(500).json({ error: 'Gagal menyimpan koreksi masuk' });
+    const finishIncoming = (pricePerKg) => {
+      const price = Math.ceil(Math.max(0, Number(pricePerKg) || 0));
+      if (price <= 0) {
+        return res.status(400).json({
+          error: 'H.Beli wajib diisi (Rp/kg) karena fisik lebih besar dari buku — dipakai untuk lot penyesuaian',
+        });
+      }
+      const totalPrice = Math.round(weightNum * price * 1000) / 1000;
+      const stamp = Date.now().toString(36).toUpperCase();
+      const code = `PHYS-${stamp}`;
+
+      db.run(
+        `INSERT INTO incoming_stock
+           (supplier_name, goods_name, weight, price_per_kg, total_price, code, arrival_date, information,
+            is_return_goods, return_reason, return_type, jumlah_karung, created_by, price,
+            dp_awal, sisa_dp, potongan_persen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, 0, ?, ?, 0, 0, 0)`,
+        [
+          ZERO_RESET_SUPPLIER,
+          goodsName,
+          weightNum,
+          price,
+          totalPrice,
+          code,
+          today,
+          infoText,
+          userId,
+          price,
+        ],
+        function (insErr) {
+          if (insErr) {
+            console.error('Error inserting physical-match incoming:', insErr);
+            return res.status(500).json({ error: 'Gagal menyimpan koreksi masuk' });
+          }
+
+          res.json({
+            message: `${goodsName}: buku ${remaining} kg → fisik ${targetWeight} kg (koreksi masuk ${weightNum} kg @ Rp ${price})`,
+            data: {
+              product_name: goodsName,
+              before: remaining,
+              after: targetWeight,
+              action: 'incoming_correction',
+              weight: weightNum,
+              buy_price: price,
+              incoming_id: this.lastID,
+              code,
+            },
+          });
+        }
+      );
+    };
+
+    if (buyPriceNum != null && buyPriceNum > 0) {
+      return finishIncoming(buyPriceNum);
+    }
+
+    // Default: harga rata-rata lot yang ada, lalu latest_price jenis barang
+    db.get(
+      `SELECT
+         CASE WHEN SUM(weight) > 0
+           THEN SUM(weight * COALESCE(price_per_kg, 0)) / SUM(weight)
+           ELSE NULL
+         END AS avg_price
+       FROM incoming_stock
+       WHERE UPPER(TRIM(goods_name)) = UPPER(TRIM(?))
+         AND COALESCE(is_return_goods, 0) = 0
+         AND COALESCE(return_type, '') != 'supplier'
+         AND COALESCE(price_per_kg, 0) > 0`,
+      [goodsName],
+      (avgErr, avgRow) => {
+        if (avgErr) {
+          console.error('Error fetching avg buy price:', avgErr);
+        }
+        const avg = avgRow && avgRow.avg_price != null ? Number(avgRow.avg_price) : 0;
+        if (avg > 0) {
+          return finishIncoming(Math.ceil(avg));
         }
 
-        res.json({
-          message: `${goodsName} disetel ke 0 (koreksi masuk ${weightNum} kg)`,
-          data: {
-            product_name: goodsName,
-            before: remaining,
-            after: 0,
-            action: 'incoming_correction',
-            weight: weightNum,
-            incoming_id: this.lastID,
-            code,
-          },
-        });
+        db.get(
+          `SELECT latest_price FROM product_types
+           WHERE UPPER(TRIM(name)) = UPPER(TRIM(?))
+           LIMIT 1`,
+          [goodsName],
+          (ptErr, ptRow) => {
+            if (ptErr) {
+              console.error('Error fetching product type price:', ptErr);
+            }
+            const latest = ptRow && ptRow.latest_price != null ? Number(ptRow.latest_price) : 0;
+            if (latest > 0) {
+              return finishIncoming(Math.ceil(latest));
+            }
+            finishIncoming(0);
+          }
+        );
       }
     );
   });
-});
+};
+
+router.post('/stock/set-physical', (req, res) => applyPhysicalStockMatch(req, res, null));
+
+router.post('/stock/zero-reset', (req, res) => applyPhysicalStockMatch(req, res, 0));
 
 module.exports = router;
 
