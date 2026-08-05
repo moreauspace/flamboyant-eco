@@ -85,6 +85,7 @@ interface ReturnItem {
   weight: string;
   jumlah_karung: string;
   price_per_kg: string;
+  potongan: string;
   return_reason: string;
 }
 
@@ -154,6 +155,7 @@ const dedupeReturnItems = <T extends ReturnItem>(items: T[]): T[] => {
       parseKgNumber(item.weight),
       parseThousandsInteger(item.jumlah_karung),
       parseThousandsNumber(item.price_per_kg),
+      parseDecimalPercent(item.potongan || '0'),
       String(item.return_reason || '').trim().toLowerCase(),
     ].join('|');
     if (seen.has(key)) return false;
@@ -311,6 +313,7 @@ const IncomingStockCalendar: React.FC = () => {
     weight: '',
     jumlah_karung: '',
     price_per_kg: '',
+    potongan: '',
     return_reason: '',
   });
 
@@ -775,6 +778,7 @@ const IncomingStockCalendar: React.FC = () => {
         weight: formatKgInput(String(item.weight)),
         jumlah_karung: formatThousandsInput(String(item.jumlah_karung || 0)),
         price_per_kg: formatPricePerKgInput(String(parseThousandsNumber(item.price_per_kg))),
+        potongan: item.potongan_persen ? String(item.potongan_persen) : '',
         return_reason: item.return_reason || item.information || '',
       })),
     });
@@ -1118,7 +1122,9 @@ const IncomingStockCalendar: React.FC = () => {
     const item = formData.return_items[index];
     const weight = parseKgNumber(item.weight);
     const pricePerKg = parseThousandsNumber(item.price_per_kg);
-    return weight * pricePerKg;
+    const subtotal = weight * pricePerKg;
+    const potongan = parsePotonganPercent(item.potongan || '0');
+    return subtotal * (1 - potongan / 100);
   };
 
   const parsePotonganPercent = (value: string): number => parseDecimalPercent(value);
@@ -1483,6 +1489,7 @@ const IncomingStockCalendar: React.FC = () => {
           is_return_goods: true,
           return_type: 'factory',
           return_reason: item.return_reason || '',
+          potongan_persen: parsePotonganPercent(item.potongan || '0'),
           dp_awal: dpAwalSave,
           sisa_dp: sisaDpSave,
           ongkos_mode: ongkosModeSave,
@@ -1833,7 +1840,7 @@ const IncomingStockCalendar: React.FC = () => {
                   onChange={(e) => setEditFormData({ ...editFormData, price_per_kg: formatPricePerKgInput(e.target.value) })}
                 />
               </div>
-              {!editingItem.is_return_goods && (
+              {editingItem.return_type !== 'supplier' && (
                 <div className="form-group">
                   <label>Potongan %</label>
                   <input
@@ -1849,8 +1856,8 @@ const IncomingStockCalendar: React.FC = () => {
                 <label>Total Harga</label>
                 <input
                   type="text"
-                  value={`Rp ${(editingItem.is_return_goods
-                    ? parseKgNumber(editFormData.weight) * parseThousandsNumber(editFormData.price_per_kg)
+                  value={`Rp ${(editingItem.return_type === 'supplier'
+                    ? 0
                     : calculateEditItemTotal()
                   ).toLocaleString('id-ID')}`}
                   readOnly
@@ -1963,20 +1970,21 @@ const IncomingStockCalendar: React.FC = () => {
         {factoryReturnItems.length > 0 && (
           <div className="items-table-container">
             <h3>Barang Retur Pabrik ({factoryReturnItems.length})</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>No</th>
-                  <th>Nama Barang</th>
-                  <th>Berat (kg)</th>
-                  <th>Jumlah Karung</th>
-                  <th>Harga per kg</th>
-                  <th>Total Harga</th>
-                  <th>Alasan Retur</th>
-                  <th>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Nama Barang</th>
+                      <th>Berat (kg)</th>
+                      <th>Jumlah Karung</th>
+                      <th>Harga per kg</th>
+                      <th>Potongan %</th>
+                      <th>Total Harga</th>
+                      <th>Alasan Retur</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
                 {factoryReturnItems.map((item, index) => (
                   <tr key={item.id}>
                     <td>{index + 1}</td>
@@ -1984,6 +1992,7 @@ const IncomingStockCalendar: React.FC = () => {
                     <td>{item.weight}</td>
                     <td>{item.jumlah_karung || 0}</td>
                     <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
+                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
                     <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
                     <td>{item.return_reason || '-'}</td>
                     <td>
@@ -2034,7 +2043,7 @@ const IncomingStockCalendar: React.FC = () => {
         is_return_goods: editingItem.is_return_goods || false,
         return_reason: editingItem.is_return_goods ? (editFormData.return_reason || '') : (editingItem.return_reason || ''),
         jumlah_karung: parseThousandsInteger(editFormData.jumlah_karung),
-        potongan_persen: editingItem.is_return_goods ? 0 : parsePotonganPercent(editFormData.potongan || '0'),
+        potongan_persen: editingItem.return_type === 'supplier' ? 0 : parsePotonganPercent(editFormData.potongan || '0'),
         dp_awal: editingItem.dp_awal ?? 0,
         sisa_dp: editingItem.sisa_dp ?? 0,
         ongkos_mode: editingItem.ongkos_mode || 'none',
@@ -2613,6 +2622,7 @@ const IncomingStockCalendar: React.FC = () => {
                       <th>Berat (kg)</th>
                       <th>Jumlah Karung</th>
                       <th>Harga per kg</th>
+                      <th>Potongan %</th>
                       <th>Harga Total</th>
                       <th>Alasan Retur</th>
                       <th>Aksi</th>
@@ -2621,7 +2631,7 @@ const IncomingStockCalendar: React.FC = () => {
                   <tbody>
                     {formData.return_items.length === 0 ? (
                       <tr>
-                        <td colSpan={8} style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
+                        <td colSpan={9} style={{ textAlign: 'center', padding: '20px', color: '#999' }}>
                           Tidak ada barang retur. Klik "+ Add Row" untuk menambahkan barang retur.
                         </td>
                       </tr>
@@ -2670,6 +2680,21 @@ const IncomingStockCalendar: React.FC = () => {
                               inputMode="numeric"
                               value={item.price_per_kg}
                               onChange={(e) => handleReturnItemNumericChange(index, 'price_per_kg', e.target.value)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={item.potongan}
+                              onChange={(e) =>
+                                handleReturnItemChange(
+                                  index,
+                                  'potongan',
+                                  e.target.value.replace(/[^\d.,]/g, '').replace(',', '.')
+                                )
+                              }
+                              placeholder="0"
                             />
                           </td>
                           <td>Rp {calculateReturnItemTotal(index).toLocaleString('id-ID')}</td>
