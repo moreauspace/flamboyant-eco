@@ -218,17 +218,24 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   groups.forEach((lots, key) => {
     const [, codePart] = key.split('|');
     const productName = lots[0]?.goods_name || '';
-    const sold = soldForLotCode(soldMap, productName, codePart);
-    // Also include uncoded product sales proportionally later via product remaining in fetch
+    // Keluar tanpa kode tidak dipotong di sini — ditangani FIFO di bawah (agar Koreksi Setel Nol
+    // juga mengurangi sisa lot ber-kode, dan tidak double-count lot tanpa kode).
+    const sold = codePart
+      ? soldForLotCode(soldMap, productName, codePart)
+      : { weight: 0, karung: 0 };
     const withRemaining = applySoldFifoToLots(lots, sold.weight, sold.karung);
     result.push(...withRemaining);
   });
 
-  // Uncoded sales: subtract remaining FIFO across all product lots that still have remainder
+  // Uncoded sales (tanpa kode supplier, mis. koreksi Samakan ke fisik):
+  // potong sisa lot FIFO per produk. Jangan hitung kunci kode kosong sebagai "coded".
   const soldByProduct = buildSoldByProduct(outgoingRows);
   const codedSoldByProduct = new Map();
   soldMap.forEach((value, key) => {
-    const product = key.split('|')[0];
+    const sep = key.indexOf('|');
+    const product = sep >= 0 ? key.slice(0, sep) : key;
+    const codePart = sep >= 0 ? key.slice(sep + 1) : '';
+    if (!codePart) return;
     const prev = codedSoldByProduct.get(product) || { weight: 0, karung: 0 };
     prev.weight += value.weight;
     prev.karung += value.karung;
@@ -246,22 +253,35 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   byProduct.forEach((lots, product) => {
     const totalSold = soldByProduct.get(product) || { weight: 0, karung: 0 };
     const codedSold = codedSoldByProduct.get(product) || { weight: 0, karung: 0 };
-    const uncodedWeight = Math.max(0, totalSold.weight - codedSold.weight);
-    const uncodedKarung = Math.max(0, totalSold.karung - codedSold.karung);
-    if (uncodedWeight < 0.0001 && uncodedKarung < 0.0001) {
-      adjusted.push(...lots);
+    // Koreksi Samakan ke fisik = keluar tanpa kode → kunci product|''
+    const emptyKeySold = soldMap.get(productCodeKey(product, '')) || { weight: 0, karung: 0 };
+    const useWeight = emptyKeySold.weight > 0.0001
+      ? emptyKeySold.weight
+      : Math.max(0, totalSold.weight - codedSold.weight);
+    const useKarung = emptyKeySold.weight > 0.0001
+      ? emptyKeySold.karung
+      : Math.max(0, totalSold.karung - codedSold.karung);
+
+    const ordered = [...lots].sort((a, b) => {
+      const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return (toNumber(a.id) || 0) - (toNumber(b.id) || 0);
+    });
+
+    if (useWeight < 0.0001 && useKarung < 0.0001) {
+      adjusted.push(...ordered);
       return;
     }
-    // Apply uncoded sold against remaining capacity FIFO
-    let remW = uncodedWeight;
-    let remK = uncodedKarung;
-    lots.forEach((lot) => {
+
+    let remW = useWeight;
+    let remK = useKarung;
+    ordered.forEach((lot) => {
       const cutW = Math.min(toNumber(lot.remaining_weight), remW);
-      remW -= cutW;
+      remW = Math.max(0, remW - cutW);
       const cutK = toNumber(lot.remaining_karung) > 0
         ? Math.min(toNumber(lot.remaining_karung), Math.round(remK))
         : 0;
-      remK -= cutK;
+      remK = Math.max(0, remK - cutK);
       adjusted.push({
         ...lot,
         remaining_weight: Math.max(0, Math.round((toNumber(lot.remaining_weight) - cutW) * 1000) / 1000),
