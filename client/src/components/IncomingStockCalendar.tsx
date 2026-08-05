@@ -861,12 +861,14 @@ const IncomingStockCalendar: React.FC = () => {
     resetStockForm();
   };
 
-  const makeFactoryReturnCode = (name: string) =>
-    String(name || '')
+  const makeFactoryReturnCode = (name: string) => {
+    const base = String(name || '')
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '')
-      .slice(0, 12);
+      .slice(0, 10);
+    return base ? `R-${base}` : 'R-RETUR';
+  };
 
   const handleSupplierSelection = async (supplierIdOrName: string) => {
     // Mode retur pabrik: pilihan dari Daftar Retur Pabrik (bukan Daftar Supplier)

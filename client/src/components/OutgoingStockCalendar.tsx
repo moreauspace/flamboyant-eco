@@ -3042,7 +3042,7 @@ const OutgoingStockCalendar: React.FC = () => {
                       <input
                         type="text"
                         className="multi-supplier-search"
-                        placeholder="Cari kode / nama supplier..."
+                        placeholder="Cari kode / retur / supplier..."
                         value={supplierSearchByRow[rowIndex] || ''}
                         onChange={(e) => setSupplierSearchByRow({ ...supplierSearchByRow, [rowIndex]: e.target.value })}
                       />
@@ -3064,21 +3064,42 @@ const OutgoingStockCalendar: React.FC = () => {
                         </thead>
                         <tbody>
                           {availableOptions
-                            .filter((stock: { supplier_code: string; supplier_name?: string }) => {
+                            .filter((stock: {
+                              supplier_code: string;
+                              display_code?: string;
+                              supplier_name?: string;
+                              return_origin?: string;
+                            }) => {
                               const q = (supplierSearchByRow[rowIndex] || '').toLowerCase().trim();
                               if (!q) return true;
                               return (
+                                String(stock.display_code || stock.supplier_code || '').toLowerCase().includes(q) ||
                                 String(stock.supplier_code || '').toLowerCase().includes(q) ||
-                                String(stock.supplier_name || '').toLowerCase().includes(q)
+                                String(stock.supplier_name || '').toLowerCase().includes(q) ||
+                                String(stock.return_origin || '').toLowerCase().includes(q)
                               );
                             })
-                            .map((stock: { supplier_code: string; supplier_name?: string; arrival_date?: string; weight?: number; jumlah_karung?: number; incoming_stock_id?: number }, stockIndex: number) => {
+                            .map((stock: {
+                              supplier_code: string;
+                              display_code?: string;
+                              supplier_name?: string;
+                              arrival_date?: string;
+                              weight?: number;
+                              jumlah_karung?: number;
+                              incoming_stock_id?: number;
+                              is_return_goods?: boolean;
+                              return_origin?: string;
+                            }, stockIndex: number) => {
                               const lotKey = getLotKey(stock);
                               const isSelected = isCodeSelected(currentItem.selected_supplier_codes || [], stock);
                               const alloc = currentItem.code_allocations?.[lotKey]
                                 || currentItem.code_allocations?.[stock.supplier_code];
+                              const codeLabel = stock.display_code || stock.supplier_code;
                               return (
-                                <tr key={stockIndex} className={isSelected ? 'is-selected' : ''}>
+                                <tr
+                                  key={stockIndex}
+                                  className={`${isSelected ? 'is-selected' : ''}${stock.is_return_goods ? ' is-return-lot' : ''}`}
+                                >
                                   <td className="col-check">
                                     <input
                                       type="checkbox"
@@ -3086,8 +3107,25 @@ const OutgoingStockCalendar: React.FC = () => {
                                       onChange={(e) => handleSupplierCodeToggle(rowIndex, lotKey, e.target.checked)}
                                     />
                                   </td>
-                                  <td className="col-code" title={stock.supplier_code}>{stock.supplier_code}</td>
-                                  <td className="col-supplier" title={stock.supplier_name || ''}>
+                                  <td className="col-code" title={codeLabel}>
+                                    {codeLabel}
+                                    {stock.is_return_goods ? (
+                                      <span
+                                        style={{
+                                          marginLeft: 6,
+                                          fontSize: 10,
+                                          fontWeight: 700,
+                                          color: '#9a3412',
+                                          background: '#ffedd5',
+                                          borderRadius: 3,
+                                          padding: '1px 4px',
+                                        }}
+                                      >
+                                        RETUR
+                                      </span>
+                                    ) : null}
+                                  </td>
+                                  <td className="col-supplier" title={stock.supplier_name || stock.return_origin || ''}>
                                     {stock.supplier_name || '-'}
                                   </td>
                                   <td>{stock.arrival_date ? formatDateDisplayId(stock.arrival_date) : '-'}</td>

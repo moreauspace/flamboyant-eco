@@ -345,11 +345,11 @@ const StockManagement: React.FC = () => {
             <p className="stat-value">{typeof totalWarehouse === 'number' && !isNaN(totalWarehouse) ? totalWarehouse.toLocaleString('id-ID') : '0'} kg</p>
           </div>
           <div className="stat-card">
-            <h3>Total Stock Warehouse (Return Goods)</h3>
+            <h3>Total Stok Retur di Gudang</h3>
             <p className="stat-value">{typeof totalReturn === 'number' && !isNaN(totalReturn) ? totalReturn.toLocaleString('id-ID') : '0'} kg</p>
           </div>
           <div className="stat-card">
-            <h3>Total Stok Retur di Pabrik</h3>
+            <h3>Stok Retur menunggu dari Pabrik</h3>
             <p className="stat-value">
               {typeof totalFactoryReturn === 'number' && !isNaN(totalFactoryReturn)
                 ? totalFactoryReturn.toLocaleString('id-ID')
@@ -481,7 +481,7 @@ const StockManagement: React.FC = () => {
         </div>
 
         <div className="section-card" style={{ marginBottom: '20px' }}>
-          <h3>Summary per Produk (Return Goods)</h3>
+          <h3>Summary Stok Retur di Gudang</h3>
           
           {/* Bar Chart for Return Goods (Normal Bar Chart) */}
           {chartDataReturnGoods.length === 0 ? (

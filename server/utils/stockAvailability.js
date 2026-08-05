@@ -38,20 +38,41 @@ const codesMatch = (a, b) => {
   if (!left || !right) return false;
   if (left === right) return true;
 
+  // R-KRIAN-05 ≡ KRIAN-05 (kode retur gudang)
+  const stripReturn = (value) => value.replace(/^R-/, '');
+  const leftCore = stripReturn(left);
+  const rightCore = stripReturn(right);
+  if (leftCore && leftCore === rightCore) return true;
+
   // BB31 ≡ BB-31 (penulisan dengan/tanpa strip)
-  const leftCompact = left.replace(/-/g, '');
-  const rightCompact = right.replace(/-/g, '');
+  const leftCompact = leftCore.replace(/-/g, '');
+  const rightCompact = rightCore.replace(/-/g, '');
   if (leftCompact && leftCompact === rightCompact) return true;
 
-  const leftBase = baseCode(left);
-  const rightBase = baseCode(right);
-  const leftHasDay = hasDaySuffix(left);
-  const rightHasDay = hasDaySuffix(right);
+  const leftBase = baseCode(leftCore);
+  const rightBase = baseCode(rightCore);
+  const leftHasDay = hasDaySuffix(leftCore);
+  const rightHasDay = hasDaySuffix(rightCore);
 
-  if (!leftHasDay && rightHasDay && left === rightBase) return true;
-  if (leftHasDay && !rightHasDay && right === leftBase) return true;
+  if (!leftHasDay && rightHasDay && leftCore === rightBase) return true;
+  if (leftHasDay && !rightHasDay && rightCore === leftBase) return true;
 
   return false;
+};
+
+/** Kode tampilan untuk lot retur gudang: R-... */
+const formatReturnDisplayCode = (code, isReturn) => {
+  const raw = String(code || '').trim().toUpperCase();
+  if (!isReturn) return raw;
+  if (!raw) return 'R-RETUR';
+  if (raw.startsWith('R-')) return raw;
+  if (raw.startsWith('R') && raw.length > 1 && !/^[A-Z]/.test(raw.slice(1, 2))) return `R-${raw.slice(1)}`;
+  return `R-${raw}`;
+};
+
+const isReturnIncomingLot = (row) => {
+  if (Number(row.is_return_goods) === 1 || row.is_return_goods === true) return true;
+  return String(row.return_type || '').trim().toLowerCase() === 'factory';
 };
 
 /** Aggregate outgoing sales per product+exact code (multi-code rows split equally). */
@@ -565,9 +586,12 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
         incoming_stock_id: incomingId,
         incoming_stock_ids: incomingId > 0 ? [incomingId] : [],
         supplier_code: row.supplier_code || row.code || '',
+        display_code: row.display_code || row.supplier_code || row.code || '',
         supplier_name: row.supplier_name || '',
         goods_name: row.goods_name || '',
         arrival_date: arrival,
+        is_return_goods: Boolean(row.is_return_goods),
+        return_origin: row.return_origin || '',
         weight: 0,
         jumlah_karung: 0,
         original_weight: 0,
@@ -592,6 +616,9 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
     if (!g.goods_name && row.goods_name) g.goods_name = row.goods_name;
     if (!g.arrival_date && arrival) g.arrival_date = arrival;
     if (!g.incoming_stock_id && incomingId > 0) g.incoming_stock_id = incomingId;
+    if (row.is_return_goods) g.is_return_goods = true;
+    if (row.return_origin) g.return_origin = row.return_origin;
+    if (row.display_code) g.display_code = row.display_code;
   });
 
   return Array.from(groups.values())
@@ -601,9 +628,12 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
         incoming_stock_id: g.incoming_stock_id,
         incoming_stock_ids: g.incoming_stock_ids,
         supplier_code: g.supplier_code,
+        display_code: g.display_code || g.supplier_code,
         supplier_name: g.supplier_name,
         goods_name: g.goods_name,
         arrival_date: g.arrival_date,
+        is_return_goods: Boolean(g.is_return_goods),
+        return_origin: g.return_origin || '',
         weight: Math.round(g.weight * 1000) / 1000,
         jumlah_karung: Math.max(0, Math.round(g.jumlah_karung)),
         original_weight: Math.round(g.original_weight * 1000) / 1000,
@@ -613,9 +643,15 @@ const aggregateStockInfoByCode = (stockInfoRows) => {
       };
     })
     .sort((a, b) => {
+      // Retur gudang di atas agar mudah ditemukan
+      if (Boolean(a.is_return_goods) !== Boolean(b.is_return_goods)) {
+        return a.is_return_goods ? -1 : 1;
+      }
       const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
       if (dateCmp !== 0) return dateCmp;
-      return String(a.supplier_code || '').localeCompare(String(b.supplier_code || ''));
+      return String(a.display_code || a.supplier_code || '').localeCompare(
+        String(b.display_code || b.supplier_code || '')
+      );
     });
 };
 
@@ -695,6 +731,8 @@ module.exports = {
   getProductAvailableWeight,
   getProductBookBalance,
   isZeroResetCustomer,
+  formatReturnDisplayCode,
+  isReturnIncomingLot,
   ZERO_RESET_CUSTOMER,
   ZERO_RESET_SUPPLIER,
   ZERO_RESET_ACCOUNT,

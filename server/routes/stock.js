@@ -5,11 +5,16 @@ const { getFactoryReturnPendingSummary } = require('../utils/factoryReturnDirect
 const { getJakartaToday } = require('../utils/dateUtils');
 const {
   getProductBookBalance,
+  loadIncomingAndOutgoing,
+  withRemainingStock,
+  isRegularIncomingLot,
+  isReturnIncomingLot,
   ZERO_RESET_CUSTOMER,
   ZERO_RESET_SUPPLIER,
   ZERO_RESET_ACCOUNT,
   ZERO_RESET_INFO,
 } = require('../utils/stockAvailability');
+const { toNumber } = require('../utils/numberFormat');
 
 const router = express.Router();
 
@@ -202,42 +207,31 @@ router.get('/stock/total', (req, res) => {
   );
 });
 
-// Get total return goods stock
+// Get total return goods stock (sisa retur di gudang)
 router.get('/stock/total-return', (req, res) => {
   console.log('[STOCK/TOTAL-RETURN] Endpoint called');
-  // Calculate from incoming_stock where is_return_goods = 1
-  db.get(
-    `SELECT SUM(weight) as total FROM incoming_stock WHERE is_return_goods = 1`,
-    [],
-    (err, row) => {
-      if (err) {
-        console.error('[STOCK/TOTAL-RETURN] Error fetching return goods total:', err);
-        return res.status(500).json({ error: 'Error mengambil total return goods' });
-      }
-      
-      console.log('[STOCK/TOTAL-RETURN] Return goods row result:', row);
-      
-      // Handle null result from SQLite
-      let total = 0;
-      if (row && row.total !== null && row.total !== undefined) {
-        total = typeof row.total === 'string' 
-          ? parseFloat(row.total) 
-          : Number(row.total);
-        if (isNaN(total)) total = 0;
-      }
-      
-      console.log('[STOCK/TOTAL-RETURN] Total return goods stock:', total);
-      res.json({ total: Math.max(0, total) });
+  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+    if (err) {
+      console.error('[STOCK/TOTAL-RETURN] Error fetching return goods total:', err);
+      return res.status(500).json({ error: 'Error mengambil total return goods' });
     }
-  );
+
+    const total = withRemainingStock(incomingRows || [], outgoingRows || [])
+      .filter((lot) => isRegularIncomingLot(lot) && isReturnIncomingLot(lot))
+      .reduce((sum, lot) => sum + toNumber(lot.remaining_weight), 0);
+
+    const finalTotal = Math.round(Math.max(0, total) * 1000) / 1000;
+    console.log('[STOCK/TOTAL-RETURN] Total return goods stock (remaining):', finalTotal);
+    res.json({ total: finalTotal });
+  });
 });
 
-// Total stok retur di pabrik (belum diambil) — sama dengan Stok Retur Pabrik di akun sales
+// Total stok retur masih di pabrik (belum masuk gudang) — halaman Sales Stok Retur Pabrik
 router.get('/stock/total-factory-return', (req, res) => {
   getFactoryReturnPendingSummary((err, summary) => {
     if (err) {
       console.error('[STOCK/TOTAL-FACTORY-RETURN] Error:', err);
-      return res.status(500).json({ error: 'Error mengambil total stok retur pabrik' });
+      return res.status(500).json({ error: 'Error mengambil total stok retur di gudang' });
     }
     res.json({
       total: summary.total_kg,
@@ -248,45 +242,47 @@ router.get('/stock/total-factory-return', (req, res) => {
   });
 });
 
-// Get summary for return goods
+// Get summary for return goods (sisa di gudang = masuk retur − bagian keluar)
 router.get('/stock/summary-return', (req, res) => {
-  // Calculate summary from incoming_stock where is_return_goods = 1
-  db.all(
-    `SELECT 
-      goods_name,
-      SUM(weight) as total_quantity,
-      SUM(weight * COALESCE(price_per_kg, 0)) as weighted_price_sum
-     FROM incoming_stock
-     WHERE is_return_goods = 1
-     GROUP BY goods_name
-     ORDER BY SUM(weight) DESC`,
-    [],
-    (err, rows) => {
-      if (err) {
-        console.error('Error fetching return goods summary:', err);
-        return res.status(500).json({ error: 'Error mengambil summary return goods' });
-      }
+  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+    if (err) {
+      console.error('Error fetching return goods summary:', err);
+      return res.status(500).json({ error: 'Error mengambil summary return goods' });
+    }
 
-      // Format the response
-      const summary = rows.map((row) => {
-        const quantity = typeof row.total_quantity === 'string' 
-          ? parseFloat(row.total_quantity) 
-          : (row.total_quantity || 0);
-        const weightedSum = typeof row.weighted_price_sum === 'string'
-          ? parseFloat(row.weighted_price_sum)
-          : (row.weighted_price_sum || 0);
-        const averagePrice = quantity > 0 ? weightedSum / quantity : 0;
+    const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
+      .filter((lot) => isRegularIncomingLot(lot) && isReturnIncomingLot(lot));
+
+    const byProduct = new Map();
+    withRemaining.forEach((lot) => {
+      const name = String(lot.goods_name || '').trim();
+      if (!name) return;
+      const remW = toNumber(lot.remaining_weight);
+      const buy = toNumber(lot.price_per_kg);
+      if (!byProduct.has(name)) {
+        byProduct.set(name, { goods_name: name, total_quantity: 0, weighted_price_sum: 0 });
+      }
+      const row = byProduct.get(name);
+      row.total_quantity += remW;
+      row.weighted_price_sum += remW * buy;
+    });
+
+    const summary = Array.from(byProduct.values())
+      .map((row) => {
+        const quantity = Math.round((row.total_quantity || 0) * 1000) / 1000;
+        const averagePrice = quantity > 0.0001 ? row.weighted_price_sum / quantity : 0;
         return {
           goods_name: row.goods_name,
           total_quantity: quantity,
-          average_price: Math.round(averagePrice)
+          average_price: Math.round(averagePrice),
         };
-      });
+      })
+      .filter((row) => Math.abs(row.total_quantity) > 0.0001)
+      .sort((a, b) => b.total_quantity - a.total_quantity);
 
-      console.log(`Return goods summary calculated: ${summary.length} items`);
-      res.json({ data: summary });
-    }
-  );
+    console.log(`Return goods summary (remaining): ${summary.length} items`);
+    res.json({ data: summary });
+  });
 });
 
 // Add stock

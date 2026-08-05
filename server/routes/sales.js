@@ -54,6 +54,8 @@ const {
   aggregateStockInfoByCode,
   parseSupplierCodes,
   getProductAvailableWeight,
+  formatReturnDisplayCode,
+  isReturnIncomingLot,
 } = require('../utils/stockAvailability');
 const {
   customerBillableAmount,
@@ -1152,18 +1154,27 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
             .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0);
 
           const stockInfo = aggregateStockInfoByCode(
-            withRemaining.map((row) => ({
-              incoming_stock_id: row.id,
-              supplier_code: row.code || '',
-              supplier_name: row.supplier_name || '',
-              goods_name: row.goods_name || '',
-              arrival_date: row.arrival_date || '',
-              weight: toNumber(row.remaining_weight),
-              jumlah_karung: toNumber(row.remaining_karung),
-              original_weight: toNumber(row.original_weight ?? row.weight),
-              original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
-              buy_price: toNumber(row.price_per_kg)
-            }))
+            withRemaining.map((row) => {
+              const isReturn = isReturnIncomingLot(row);
+              const origin = String(row.supplier_name || '').trim();
+              return {
+                incoming_stock_id: row.id,
+                supplier_code: row.code || '',
+                display_code: formatReturnDisplayCode(row.code, isReturn),
+                supplier_name: isReturn
+                  ? (origin ? `Retur · ${origin}` : 'Retur Gudang')
+                  : (origin || ''),
+                goods_name: row.goods_name || '',
+                arrival_date: row.arrival_date || '',
+                is_return_goods: isReturn,
+                return_origin: isReturn ? origin : '',
+                weight: toNumber(row.remaining_weight),
+                jumlah_karung: toNumber(row.remaining_karung),
+                original_weight: toNumber(row.original_weight ?? row.weight),
+                original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
+                buy_price: toNumber(row.price_per_kg)
+              };
+            })
           );
 
           res.json({ data: stockInfo });
@@ -1267,18 +1278,27 @@ router.get('/stock-info/:productName', (req, res) => {
     const stockInfo = aggregateStockInfoByCode(
       (allLots || [])
         .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0)
-        .map((lot) => ({
-          incoming_stock_id: lot.id,
-          supplier_code: lot.code || '',
-          supplier_name: lot.supplier_name || '',
-          goods_name: lot.goods_name || '',
-          arrival_date: lot.arrival_date || '',
-          weight: toNumber(lot.remaining_weight),
-          jumlah_karung: toNumber(lot.remaining_karung),
-          original_weight: toNumber(lot.original_weight ?? lot.weight),
-          original_jumlah_karung: toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung),
-          buy_price: toNumber(lot.price_per_kg)
-        }))
+        .map((lot) => {
+          const isReturn = isReturnIncomingLot(lot);
+          const origin = String(lot.supplier_name || '').trim();
+          return {
+            incoming_stock_id: lot.id,
+            supplier_code: lot.code || '',
+            display_code: formatReturnDisplayCode(lot.code, isReturn),
+            supplier_name: isReturn
+              ? (origin ? `Retur · ${origin}` : 'Retur Gudang')
+              : (origin || ''),
+            goods_name: lot.goods_name || '',
+            arrival_date: lot.arrival_date || '',
+            is_return_goods: isReturn,
+            return_origin: isReturn ? origin : '',
+            weight: toNumber(lot.remaining_weight),
+            jumlah_karung: toNumber(lot.remaining_karung),
+            original_weight: toNumber(lot.original_weight ?? lot.weight),
+            original_jumlah_karung: toNumber(lot.original_jumlah_karung ?? lot.jumlah_karung),
+            buy_price: toNumber(lot.price_per_kg)
+          };
+        })
     );
 
     res.json({ data: stockInfo });
