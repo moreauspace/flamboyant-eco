@@ -2479,8 +2479,12 @@ router.get('/print-nota', (req, res) => {
   db.all(
     `SELECT i.* 
      FROM incoming_stock i 
-     WHERE i.arrival_date = ? AND i.supplier_name = ? AND i.is_return_goods = 0
-     ORDER BY CASE WHEN COALESCE(i.return_type, '') = 'supplier' THEN 1 ELSE 0 END, i.created_at`,
+     WHERE i.arrival_date = ? AND i.supplier_name = ?
+     ORDER BY CASE
+       WHEN COALESCE(i.return_type, '') = 'supplier' THEN 2
+       WHEN COALESCE(i.is_return_goods, 0) = 1 OR COALESCE(i.return_type, '') = 'factory' THEN 1
+       ELSE 0
+     END, i.created_at`,
     [date, supplier],
     (err, allRows) => {
       if (err) {
@@ -2502,16 +2506,22 @@ router.get('/print-nota', (req, res) => {
       lookupSupplierAddress(supplier, codeHint, (lookupErr, lookedUpAddress) => {
         // Utamakan alamat dari master yang ter-resolve via kode; fallback override client
         const supplierAddress = lookedUpAddress || addressOverride;
-      
-      const regularRows = rows.filter((row) => row.return_type !== 'supplier');
-      const supplierReturnRows = rows.filter((row) => row.return_type === 'supplier');
 
-      // Calculate totals (hanya barang baru)
+      const isFactoryRow = (row) =>
+        Boolean(row.is_return_goods) || String(row.return_type || '').toLowerCase() === 'factory';
+
+      const regularRows = rows.filter((row) => !isFactoryRow(row) && row.return_type !== 'supplier');
+      const factoryReturnRows = rows.filter((row) => isFactoryRow(row));
+      const supplierReturnRows = rows.filter((row) => row.return_type === 'supplier');
+      const useFactoryNota = regularRows.length === 0 && factoryReturnRows.length > 0;
+
+      // Calculate totals
       let totalBal = 0;
       let totalKg = 0;
       let totalAmount = 0;
+      const sourceRows = useFactoryNota ? factoryReturnRows : regularRows;
       
-      const regularItems = regularRows.map((row) => {
+      const mappedItems = sourceRows.map((row) => {
         totalBal += toNumber(row.jumlah_karung);
         totalKg += toNumber(row.weight);
         totalAmount += toNumber(row.total_price);
@@ -2527,43 +2537,48 @@ router.get('/print-nota', (req, res) => {
         };
       });
 
-      const supplierReturnItems = supplierReturnRows.map((row) => ({
-        goods_name: formatSupplierReturnNotaName(row.goods_name, row.jumlah_karung, row.return_reason),
-        bal: 0,
-        kg: 0,
-        potongan: 0,
-        price: 0,
-        total: 0,
-        is_supplier_return: true
-      }));
+      const supplierReturnItems = useFactoryNota
+        ? []
+        : supplierReturnRows.map((row) => ({
+            goods_name: formatSupplierReturnNotaName(row.goods_name, row.jumlah_karung, row.return_reason),
+            bal: 0,
+            kg: 0,
+            potongan: 0,
+            price: 0,
+            total: 0,
+            is_supplier_return: true
+          }));
 
-      const items = [...regularItems, ...supplierReturnItems];
-      const firstRow = regularRows[0] || rows[0];
+      const items = [...mappedItems, ...supplierReturnItems];
+      const firstRow = sourceRows[0] || rows[0];
       const dpAwalFromRows = rows.reduce((m, r) => Math.max(m, Number(r.dp_awal) || 0), 0);
       const sisaDpFromRows = rows.reduce((m, r) => Math.max(m, Number(r.sisa_dp) || 0), 0);
-      const ongkos_lines = buildOngkosLines({
-        ongkos_mode: firstRow.ongkos_mode,
-        ongkos_harga_tonase: firstRow.ongkos_harga_tonase,
-        ongkos_harga_non_tonase: firstRow.ongkos_harga_non_tonase,
-        ongkos_keterangan: firstRow.ongkos_keterangan,
-        ongkos_keterangan_non_tonase: firstRow.ongkos_keterangan_non_tonase,
-        total_berat: firstRow.ongkos_total_berat,
-        ongkos_ditanggung: firstRow.ongkos_ditanggung,
-        ongkos_ditanggung_tonase: firstRow.ongkos_ditanggung_tonase,
-        ongkos_ditanggung_non_tonase: firstRow.ongkos_ditanggung_non_tonase
-      });
+      const ongkos_lines = useFactoryNota
+        ? []
+        : buildOngkosLines({
+            ongkos_mode: firstRow.ongkos_mode,
+            ongkos_harga_tonase: firstRow.ongkos_harga_tonase,
+            ongkos_harga_non_tonase: firstRow.ongkos_harga_non_tonase,
+            ongkos_keterangan: firstRow.ongkos_keterangan,
+            ongkos_keterangan_non_tonase: firstRow.ongkos_keterangan_non_tonase,
+            total_berat: firstRow.ongkos_total_berat,
+            ongkos_ditanggung: firstRow.ongkos_ditanggung,
+            ongkos_ditanggung_tonase: firstRow.ongkos_ditanggung_tonase,
+            ongkos_ditanggung_non_tonase: firstRow.ongkos_ditanggung_non_tonase
+          });
 
       resolveDpFieldsForSupplier(supplier, dpAwalFromRows, sisaDpFromRows, (dpErr, dpFields) => {
         if (dpErr) {
           console.error('Error resolving DP for nota:', dpErr);
         }
-        const dpAwal = dpFields?.dp_awal ?? dpAwalFromRows;
-        const sisaDp = dpFields?.sisa_dp ?? sisaDpFromRows;
+        const dpAwal = useFactoryNota ? 0 : (dpFields?.dp_awal ?? dpAwalFromRows);
+        const sisaDp = useFactoryNota ? 0 : (dpFields?.sisa_dp ?? sisaDpFromRows);
         // Transfer: total - (DP - sisa) - ongkos supplier + ongkos perusahaan
         const finalTransfer = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkos_lines);
 
       const renderNotaHTML = (notaOrder) => {
         const html = buildNotaPembelianHtml({
+          title: useFactoryNota ? 'NOTA RETUR PABRIK' : 'NOTA PEMBELIAN',
           supplier_name: supplier,
           supplier_address: supplierAddress,
           date,
@@ -2596,8 +2611,7 @@ router.get('/print-nota', (req, res) => {
         `SELECT MIN(created_at) as supplier_first_created
          FROM incoming_stock
          WHERE arrival_date = ? 
-         AND supplier_name = ? 
-         AND is_return_goods = 0`,
+         AND supplier_name = ?`,
         [date, supplier],
         (supplierErr, supplierResult) => {
           if (supplierErr || !supplierResult || !supplierResult.supplier_first_created) {
@@ -2615,7 +2629,7 @@ router.get('/print-nota', (req, res) => {
              FROM (
                SELECT supplier_name, MIN(created_at) as first_created_at
                FROM incoming_stock
-               WHERE arrival_date = ? AND is_return_goods = 0
+               WHERE arrival_date = ?
                GROUP BY supplier_name
              ) as supplier_notas
              WHERE first_created_at <= ?`,
@@ -2634,7 +2648,7 @@ router.get('/print-nota', (req, res) => {
               // Ensure notaOrder is between 1 and 99
               const finalOrder = Math.max(1, Math.min(99, notaOrder));
               
-              console.log(`[PRINT-NOTA] Supplier: ${supplier}, Date: ${date}, First Created: ${supplierFirstCreated}, Order: ${finalOrder}`);
+              console.log(`[PRINT-NOTA] Supplier: ${supplier}, Date: ${date}, First Created: ${supplierFirstCreated}, Order: ${finalOrder}, Factory: ${useFactoryNota}`);
               renderNotaHTML(finalOrder);
             }
           );

@@ -960,6 +960,24 @@ const IncomingStockCalendar: React.FC = () => {
     setSupplierItems([]);
   };
 
+  const parseApiErrorMessage = (error: any, fallback: string) => {
+    const data = error?.response?.data;
+    if (typeof data === 'string') {
+      try {
+        const parsed = JSON.parse(data);
+        if (parsed?.error) return String(parsed.error);
+      } catch {
+        const trimmed = data.trim();
+        if (trimmed && !trimmed.startsWith('<')) return trimmed;
+      }
+    }
+    if (data && typeof data === 'object' && data.error) {
+      return String(data.error);
+    }
+    if (error?.message) return String(error.message);
+    return fallback;
+  };
+
   const handlePrintNota = async (supplier: SupplierGroup) => {
     try {
       const code = groupSupplierCode(supplier);
@@ -973,11 +991,12 @@ const IncomingStockCalendar: React.FC = () => {
         responseType: 'text'
       });
 
-      const filename = `nota-pembelian-${selectedDate || 'tanggal'}-${supplier.supplier_name}${code ? `-${code}` : ''}`;
+      const filenamePrefix = supplier.is_factory_return ? 'nota-retur-pabrik' : 'nota-pembelian';
+      const filename = `${filenamePrefix}-${selectedDate || 'tanggal'}-${supplier.supplier_name}${code ? `-${code}` : ''}`;
       await exportHtmlAsImage(response.data, filename, { download: false });
     } catch (error: any) {
       console.error('Error exporting nota:', error);
-      alert(error.response?.data?.error || 'Error menampilkan nota sebagai gambar');
+      alert(parseApiErrorMessage(error, 'Error menampilkan nota sebagai gambar'));
     }
   };
 
@@ -1285,30 +1304,55 @@ const IncomingStockCalendar: React.FC = () => {
   };
 
   const buildNotaPrintData = (notaOrder: number) => {
+    const isFactoryReturnNota = entryMode === 'return';
     let totalBal = 0;
     let totalKg = 0;
     let totalAmount = 0;
 
-    formData.items.forEach((item, index) => {
-      totalBal += parseThousandsInteger(item.jumlah_karung);
-      totalKg += parseKgNumber(item.weight);
-      totalAmount += calculateItemTotal(index);
-    });
+    if (isFactoryReturnNota) {
+      formData.return_items.forEach((item, index) => {
+        if (!item.goods_name) return;
+        totalBal += parseThousandsInteger(item.jumlah_karung);
+        totalKg += parseKgNumber(item.weight);
+        totalAmount += calculateReturnItemTotal(index);
+      });
+    } else {
+      formData.items.forEach((item, index) => {
+        totalBal += parseThousandsInteger(item.jumlah_karung);
+        totalKg += parseKgNumber(item.weight);
+        totalAmount += calculateItemTotal(index);
+      });
+    }
 
-    const dpAwal = parseMoneyDisplayToNumber(formData.dp_awal);
-    const sisaDp = parseMoneyDisplayToNumber(formData.sisa_dp);
+    const dpAwal = isFactoryReturnNota ? 0 : parseMoneyDisplayToNumber(formData.dp_awal);
+    const sisaDp = isFactoryReturnNota ? 0 : parseMoneyDisplayToNumber(formData.sisa_dp);
 
-    const ongkos_lines = buildOngkosLines({
-      ongkos_mode: formData.ongkos_mode,
-      ongkos_harga_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || ''),
-      ongkos_harga_non_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || ''),
-      ongkos_keterangan: formData.ongkos_keterangan,
-      ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
-      total_berat: calculateTotalWeight(),
-      ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
-      ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
-    });
+    const ongkos_lines = isFactoryReturnNota
+      ? []
+      : buildOngkosLines({
+          ongkos_mode: formData.ongkos_mode,
+          ongkos_harga_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_tonase || ''),
+          ongkos_harga_non_tonase: parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || ''),
+          ongkos_keterangan: formData.ongkos_keterangan,
+          ongkos_keterangan_non_tonase: formData.ongkos_keterangan_non_tonase,
+          total_berat: calculateTotalWeight(),
+          ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
+          ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
+        });
     const finalPayment = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkos_lines);
+
+    const factoryReturnNotaItems = formData.return_items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.goods_name)
+      .map(({ item, index }) => ({
+        goods_name: item.goods_name,
+        bal: parseThousandsInteger(item.jumlah_karung),
+        kg: parseKgNumber(item.weight),
+        potongan: parsePotonganPercent(item.potongan || '0'),
+        price: parseThousandsNumber(item.price_per_kg),
+        total: calculateReturnItemTotal(index),
+        is_supplier_return: false,
+      }));
 
     const regularNotaItems = formData.items
       .map((item, index) => ({ item, index }))
@@ -1340,11 +1384,14 @@ const IncomingStockCalendar: React.FC = () => {
       }));
 
     return {
+      title: isFactoryReturnNota ? 'NOTA RETUR PABRIK' : 'NOTA PEMBELIAN',
       supplier_name: formData.supplier_name,
       supplier_address: getSupplierAddress(formData.supplier_name, formData.supplier_code),
       date: formData.arrival_date,
       notaOrder,
-      items: [...regularNotaItems, ...supplierReturnNotaItems],
+      items: isFactoryReturnNota
+        ? factoryReturnNotaItems
+        : [...regularNotaItems, ...supplierReturnNotaItems],
       total_bal: totalBal,
       total_kg: totalKg,
       total_amount: totalAmount,
@@ -1595,7 +1642,7 @@ const IncomingStockCalendar: React.FC = () => {
 
       await exportHtmlAsImage(
         buildNotaPembelianHtml(printData),
-        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`,
+        `${entryMode === 'return' ? 'nota-retur-pabrik' : 'nota-pembelian'}-${formData.arrival_date}-${formData.supplier_name}`,
         { download: false },
       );
     } catch (error: any) {
@@ -1604,7 +1651,7 @@ const IncomingStockCalendar: React.FC = () => {
 
       await exportHtmlAsImage(
         buildNotaPembelianHtml(printData),
-        `nota-pembelian-${formData.arrival_date}-${formData.supplier_name}`,
+        `${entryMode === 'return' ? 'nota-retur-pabrik' : 'nota-pembelian'}-${formData.arrival_date}-${formData.supplier_name}`,
         { download: false },
       );
     }
@@ -1740,7 +1787,7 @@ const IncomingStockCalendar: React.FC = () => {
                       e.stopPropagation();
                       handlePrintNota(supplier);
                     }}
-                    title="Lihat Nota (PNG)"
+                    title={supplier.is_factory_return ? 'Lihat Nota Retur (PNG)' : 'Lihat Nota (PNG)'}
                   >
                     🖨️
                   </button>

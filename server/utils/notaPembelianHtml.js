@@ -121,8 +121,8 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-name">${formatSupplierReturnNotaNameHtml(item.goods_name)}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
-        <td class="col-pot"></td>
         <td class="col-money"></td>
+        <td class="col-pot"></td>
         <td class="col-money">-</td>
       </tr>`;
       }
@@ -133,8 +133,8 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-name">${item.goods_name}</td>
         <td class="col-bal">${item.bal || ''}</td>
         <td class="col-kg">${formatQty(item.kg)}</td>
-        <td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
+        <td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
       </tr>`;
     })
@@ -148,8 +148,8 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-name">${line.label}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
-        <td class="col-pot"></td>
         <td class="col-money">${line.harga != null && line.harga > 0 ? line.harga.toLocaleString('id-ID') : ''}</td>
+        <td class="col-pot"></td>
         <td class="col-money">-${formatRupiah(line.total)}</td>
       </tr>`
     ),
@@ -160,8 +160,8 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-name">${line.label ? `${line.label} (DITANGGUNG PERUSAHAAN)` : '(DITANGGUNG PERUSAHAAN)'}</td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
-        <td class="col-pot"></td>
         <td class="col-money">${line.harga != null && line.harga > 0 ? line.harga.toLocaleString('id-ID') : ''}</td>
+        <td class="col-pot"></td>
         <td class="col-money">${formatRupiah(line.total)}</td>
       </tr>`
     ),
@@ -178,18 +178,20 @@ const buildNotaPembelianHtml = (data) => {
         <td class="col-name"></td>
         <td class="col-bal"></td>
         <td class="col-kg"></td>
-        <td class="col-pot"></td>
         <td class="col-money"></td>
+        <td class="col-pot"></td>
         <td class="col-money"></td>
       </tr>`
     )
     .join('');
 
+  const docTitle = String(data.title || 'NOTA PEMBELIAN').trim() || 'NOTA PEMBELIAN';
+
   return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>NOTA PEMBELIAN</title>
+  <title>${docTitle}</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -332,7 +334,7 @@ const buildNotaPembelianHtml = (data) => {
     </div>
   </div>
   <div class="header">
-    <h1>NOTA PEMBELIAN</h1>
+    <h1>${docTitle}</h1>
     <div class="no-nota">No.${noNota}</div>
   </div>
   <div class="date-line">${formattedDate}</div>
@@ -342,8 +344,8 @@ const buildNotaPembelianHtml = (data) => {
       <col class="c-name" />
       <col class="c-bal" />
       <col class="c-kg" />
-      <col class="c-pot" />
       <col class="c-harga" />
+      <col class="c-pot" />
       <col class="c-jumlah" />
     </colgroup>
     <thead>
@@ -351,8 +353,8 @@ const buildNotaPembelianHtml = (data) => {
         <th rowspan="2" class="col-no">NO</th>
         <th rowspan="2" class="col-name">Nama Barang</th>
         <th colspan="2">Volume</th>
-        <th rowspan="2" class="col-pot">Pot %</th>
         <th rowspan="2" class="col-money">Harga</th>
+        <th rowspan="2" class="col-pot">Pot %</th>
         <th rowspan="2" class="col-money">Jumlah</th>
       </tr>
       <tr>
@@ -368,8 +370,8 @@ const buildNotaPembelianHtml = (data) => {
         <td colspan="2">Jumlah</td>
         <td class="col-bal">${data.total_bal}</td>
         <td class="col-kg">${formatQty(data.total_kg)}</td>
-        <td class="col-pot"></td>
         <td></td>
+        <td class="col-pot"></td>
         <td class="col-money">${formatRupiah(netJumlah)}</td>
       </tr>
     </tbody>
