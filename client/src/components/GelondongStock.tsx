@@ -561,46 +561,50 @@ const GelondongStock: React.FC = () => {
   })();
 
   return (
-    <div className="dashboard">
-      <div className="dashboard-content">
-        <div className="section-header">
-          <div>
+    <div className="dashboard gelondong-page">
+      <div className="dashboard-content gelondong-page-inner">
+        <header className="gd-hero">
+          <div className="gd-hero-text">
             <h2>Stok Gelondong</h2>
-            <p className="section-desc">
-              Catat gelondong masuk dari supplier · Setelah digiling, hasil masuk stok gudang (susut hangus) · Nota otomatis
+            <p>
+              Catat masuk dari supplier, giling, lalu masuk gudang. Nota otomatis.
             </p>
           </div>
-          <div className="section-actions">
-            <Link to="/purchasing/gelondong-suppliers" className="btn-secondary">
-              List Supplier Gelondong
-            </Link>
-            <Link to="/purchasing/jasa-giling" className="btn-secondary">
-              List Jasa Giling
-            </Link>
-            <button type="button" className="btn-primary" onClick={openMasukModal}>
+          <div className="gd-hero-actions">
+            <div className="gd-hero-links">
+              <Link to="/purchasing/gelondong-suppliers" className="gd-link-btn">
+                Supplier Gelondong
+              </Link>
+              <Link to="/purchasing/jasa-giling" className="gd-link-btn">
+                Jasa Giling
+              </Link>
+            </div>
+            <button type="button" className="gd-primary-btn" onClick={openMasukModal}>
               + Barang Masuk
             </button>
           </div>
-        </div>
+        </header>
 
         {summary.length > 0 && (
-          <div className="stats-grid" style={{ marginBottom: 16 }}>
-            {summary.map((row) => (
-              <div className="stat-card" key={row.goods_name}>
-                <div className="stat-info">
-                  <h3>{row.goods_name}</h3>
-                  <p className="stat-value">{formatNumber(Number(row.total_weight))} kg</p>
-                  <small>{formatNumber(Number(row.total_karung))} karung</small>
+          <section className="gd-summary" aria-label="Ringkasan stok di jasa">
+            <div className="gd-summary-label">Belum digiling</div>
+            <div className="gd-summary-row">
+              {summary.map((row) => (
+                <div className="gd-summary-chip" key={row.goods_name}>
+                  <span className="gd-summary-name">{row.goods_name}</span>
+                  <strong>{formatNumber(Number(row.total_weight))} kg</strong>
+                  <span className="gd-summary-meta">{formatNumber(Number(row.total_karung))} karung</span>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </section>
         )}
 
-        <div className="filters">
-          <div className="filter-group">
-            <label>Status</label>
+        <div className="gd-toolbar">
+          <div className="gd-filter">
+            <label htmlFor="gd-status">Status</label>
             <select
+              id="gd-status"
               value={filters.status}
               onChange={(e) => setFilters({ ...filters, status: e.target.value as FilterStatus })}
             >
@@ -609,22 +613,33 @@ const GelondongStock: React.FC = () => {
               <option value="milled">Sudah digiling</option>
             </select>
           </div>
-          <div className="filter-group">
-            <label>Dari</label>
+          <div className="gd-filter">
+            <label htmlFor="gd-from">Dari</label>
             <input
+              id="gd-from"
               type="date"
               value={filters.startDate}
               onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
             />
           </div>
-          <div className="filter-group">
-            <label>Sampai</label>
+          <div className="gd-filter">
+            <label htmlFor="gd-to">Sampai</label>
             <input
+              id="gd-to"
               type="date"
               value={filters.endDate}
               onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
             />
           </div>
+          {(filters.startDate || filters.endDate || filters.status !== 'all') && (
+            <button
+              type="button"
+              className="gd-filter-reset"
+              onClick={() => setFilters({ status: 'all', startDate: '', endDate: '' })}
+            >
+              Reset
+            </button>
+          )}
         </div>
 
         {showMasuk && (
@@ -754,17 +769,17 @@ const GelondongStock: React.FC = () => {
           </div>
         )}
 
-        <div className="table-container">
-          <table>
+        <div className="gd-table-card">
+          <table className="gd-table">
             <thead>
               <tr>
                 <th>Tanggal</th>
-                <th>Arah</th>
+                <th>Status</th>
                 <th>Supplier / Jasa</th>
                 <th>Jenis Barang</th>
-                <th>Tonase</th>
-                <th>Karung</th>
-                <th>Harga</th>
+                <th className="num">Tonase</th>
+                <th className="num">Karung</th>
+                <th className="num">Harga</th>
                 <th>Keterangan</th>
                 <th>Aksi</th>
               </tr>
@@ -772,13 +787,13 @@ const GelondongStock: React.FC = () => {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="empty-state">
+                  <td colSpan={9} className="gd-empty">
                     Memuat...
                   </td>
                 </tr>
               ) : notaGroups.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="empty-state">
+                  <td colSpan={9} className="gd-empty">
                     Belum ada mutasi gelondong
                   </td>
                 </tr>
@@ -790,80 +805,98 @@ const GelondongStock: React.FC = () => {
                     const price = group.phase === 'masuk'
                       ? Number(item.buy_price_per_kg) || 0
                       : Number(item.ongkos_giling_per_kg) || 0;
+                    const tonase = Number(
+                      group.phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
+                    );
 
                     return (
-                      <tr key={item.id} className={isFirst ? 'gelondong-nota-group-start' : undefined}>
+                      <tr
+                        key={item.id}
+                        className={[
+                          isFirst ? 'gd-group-start' : 'gd-group-cont',
+                          group.phase === 'milled' ? 'gd-row-milled' : 'gd-row-masuk',
+                        ].join(' ')}
+                      >
                         {isFirst && (
                           <>
-                            <td rowSpan={rowSpan}>{formatDateId(group.dateShown)}</td>
+                            <td rowSpan={rowSpan} className="gd-cell-date">
+                              {formatDateId(group.dateShown)}
+                            </td>
                             <td rowSpan={rowSpan}>
-                              <span className={`type-badge ${group.phase === 'masuk' ? 'income' : 'milled'}`}>
+                              <span className={`gd-badge gd-badge-${group.phase}`}>
                                 {group.phase === 'masuk' ? 'Masuk' : 'Digiling'}
                               </span>
                               {rowSpan > 1 && (
-                                <div>
-                                  <small className="gelondong-stock-muted">{rowSpan} item · 1 nota</small>
-                                </div>
+                                <div className="gd-nota-hint">{rowSpan} item · 1 nota</div>
                               )}
                             </td>
-                            <td rowSpan={rowSpan} className="gelondong-stock-strong">{group.party}</td>
+                            <td rowSpan={rowSpan} className="gd-cell-party">{group.party}</td>
                           </>
                         )}
                         <td>
-                          {item.goods_name}
+                          <div className="gd-goods">{item.goods_name}</div>
                           {group.phase === 'milled' && item.milled_goods_name && (
-                            <div>
-                              <small>→ {item.milled_goods_name} ({GELONDONG_MILLED_WAREHOUSE_CODE})</small>
+                            <div className="gd-goods-sub">
+                              → {item.milled_goods_name} · {GELONDONG_MILLED_WAREHOUSE_CODE}
                             </div>
                           )}
                         </td>
-                        <td className={group.phase === 'masuk' ? 'amount-income' : 'amount-outcome'}>
-                          {group.phase === 'masuk' ? '+' : '-'}{' '}
-                          {formatNumber(Number(
-                            group.phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
-                          ))}{' '}
-                          kg
+                        <td className={`num gd-tonase gd-tonase-${group.phase}`}>
+                          {group.phase === 'masuk' ? '+' : '−'}
+                          {formatNumber(tonase)} kg
                         </td>
-                        <td>{formatNumber(Number(item.jumlah_karung))}</td>
-                        <td>{formatRp(price)}/kg</td>
-                        <td>{item.information || '-'}</td>
-                        <td>
-                          <div className="gelondong-mutasi-actions">
-                            {isFirst && group.phase === 'masuk' && (
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                onClick={() => printNotaSupplier(group.items)}
-                                title="Cetak satu nota untuk semua item supplier ini"
-                              >
-                                Nota Masuk
-                              </button>
-                            )}
-                            {isFirst && group.phase === 'milled' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  onClick={() => printNotaSupplier(group.items)}
-                                  title="Cetak nota beli supplier (semua item di nota ini)"
-                                >
-                                  Nota Beli
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  onClick={() => printNotaJasa(group.items)}
-                                  title="Cetak satu nota jasa giling"
-                                >
-                                  Nota Giling
-                                </button>
-                              </>
+                        <td className="num">{formatNumber(Number(item.jumlah_karung))}</td>
+                        <td className="num gd-price">{formatRp(price)}/kg</td>
+                        <td className="gd-info">{item.information || '—'}</td>
+                        <td className="gd-actions-cell">
+                          <div className="gd-actions">
+                            {isFirst && (
+                              <div className="gd-actions-docs">
+                                {group.phase === 'masuk' && (
+                                  <button
+                                    type="button"
+                                    className="gd-btn gd-btn-ghost"
+                                    onClick={() => printNotaSupplier(group.items)}
+                                    title="Cetak nota masuk"
+                                  >
+                                    Nota
+                                  </button>
+                                )}
+                                {group.phase === 'milled' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="gd-btn gd-btn-ghost"
+                                      onClick={() => printNotaSupplier(group.items)}
+                                      title="Cetak nota beli supplier"
+                                    >
+                                      Nota beli
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="gd-btn gd-btn-ghost"
+                                      onClick={() => printNotaJasa(group.items)}
+                                      title="Cetak nota jasa giling"
+                                    >
+                                      Nota giling
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             )}
                             {group.phase === 'masuk' && (
-                              <>
+                              <div className="gd-actions-main">
                                 <button
                                   type="button"
-                                  className="btn-edit"
+                                  className="gd-btn gd-btn-accent"
+                                  onClick={() => openMillModal(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  Digiling
+                                </button>
+                                <button
+                                  type="button"
+                                  className="gd-btn gd-btn-quiet"
                                   onClick={() => openEditModal(item)}
                                   disabled={busyId === item.id}
                                 >
@@ -871,31 +904,25 @@ const GelondongStock: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn-primary"
-                                  onClick={() => openMillModal(item)}
-                                  disabled={busyId === item.id}
-                                >
-                                  Sudah Digiling
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-delete"
+                                  className="gd-btn gd-btn-danger"
                                   onClick={() => handleDelete(item)}
                                   disabled={busyId === item.id}
                                 >
                                   Hapus
                                 </button>
-                              </>
+                              </div>
                             )}
                             {group.phase === 'milled' && (
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                onClick={() => handleRestore(item)}
-                                disabled={busyId === item.id}
-                              >
-                                {busyId === item.id ? 'Menyimpan...' : 'Kembalikan'}
-                              </button>
+                              <div className="gd-actions-main">
+                                <button
+                                  type="button"
+                                  className="gd-btn gd-btn-quiet"
+                                  onClick={() => handleRestore(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  {busyId === item.id ? '…' : 'Kembalikan'}
+                                </button>
+                              </div>
                             )}
                           </div>
                         </td>

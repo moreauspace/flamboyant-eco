@@ -4,10 +4,11 @@
 }
 
 .gelondong-party-card {
-  padding: 20px;
+  padding: 22px 24px;
   background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .gelondong-party-header {
@@ -16,6 +17,8 @@
   justify-content: space-between;
   gap: 20px;
   margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .gelondong-party-back {
@@ -33,8 +36,9 @@
 
 .gelondong-party-header h1 {
   margin: 0;
-  color: #111827;
+  color: #0f172a;
   font-size: 24px;
+  letter-spacing: -0.02em;
 }
 
 .gelondong-party-header p {
@@ -45,8 +49,8 @@
 
 .gelondong-party-add {
   border: 0;
-  border-radius: 6px;
-  padding: 10px 14px;
+  border-radius: 8px;
+  padding: 10px 16px;
   background: #0f766e;
   color: #fff;
   font-weight: 700;
@@ -70,16 +74,21 @@
 .gelondong-party-table-wrap th,
 .gelondong-party-table-wrap td {
   padding: 10px 12px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid #f1f5f9;
   text-align: left;
   vertical-align: top;
-  font-size: 14px;
+  font-size: 13px;
+  color: #334155;
 }
 
 .gelondong-party-table-wrap th {
   background: #f8fafc;
-  color: #475569;
+  color: #64748b;
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .gelondong-party-table-wrap .empty-state {
@@ -94,29 +103,33 @@
 
 .gelondong-party-table-wrap .btn-edit,
 .gelondong-party-table-wrap .btn-delete {
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 6px;
-  padding: 7px 12px;
-  color: #fff;
+  padding: 5px 10px;
   font-weight: 600;
+  font-size: 12px;
   cursor: pointer;
   margin-right: 6px;
 }
 
 .gelondong-party-table-wrap .btn-edit {
-  background: #3b82f6;
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #334155;
 }
 
 .gelondong-party-table-wrap .btn-edit:hover {
-  background: #2563eb;
+  background: #e2e8f0;
 }
 
 .gelondong-party-table-wrap .btn-delete {
-  background: #ef4444;
+  background: #fff;
+  border-color: #fecaca;
+  color: #dc2626;
 }
 
 .gelondong-party-table-wrap .btn-delete:hover {
-  background: #dc2626;
+  background: #fef2f2;
 }
 
 .gelondong-party-modal-overlay {
@@ -133,7 +146,7 @@
 .gelondong-party-modal {
   width: min(480px, 100%);
   background: #fff;
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 20px;
   box-shadow: 0 12px 40px rgba(15, 23, 42, 0.2);
 }
@@ -148,6 +161,7 @@
 .gelondong-party-modal-header h2 {
   margin: 0;
   font-size: 18px;
+  color: #0f172a;
 }
 
 .gelondong-party-modal .form-group {
@@ -157,9 +171,11 @@
 .gelondong-party-modal .form-group label {
   display: block;
   margin-bottom: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #94a3b8;
 }
 
 .gelondong-party-modal .form-group input,
@@ -167,13 +183,44 @@
   width: 100%;
   box-sizing: border-box;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 9px 11px;
   font-size: 14px;
+}
+
+.gelondong-party-modal .form-group input:focus,
+.gelondong-party-modal .form-group textarea:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
 }
 
 .gelondong-party-modal .form-actions {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+}
+
+.gelondong-party-modal .btn-primary {
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 16px;
+  background: #0f766e;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gelondong-party-modal .btn-primary:hover {
+  background: #0d9488;
+}
+
+.gelondong-party-modal .btn-secondary {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 16px;
+  background: #fff;
+  color: #475569;
+  font-weight: 600;
+  cursor: pointer;
 }
