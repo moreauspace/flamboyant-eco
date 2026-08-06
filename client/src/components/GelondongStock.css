@@ -235,21 +235,33 @@
   border-bottom: 0;
 }
 
+/* Pemisah antar nota / grup transaksi */
 .gd-group-start td {
-  border-top: 1px solid #e2e8f0;
+  border-top: 3px solid #94a3b8;
+  padding-top: 14px;
 }
 
 .gd-group-start:first-child td {
   border-top: 0;
+  padding-top: 10px;
+}
+
+/* Item lanjutan dalam nota yang sama — garis tipis */
+.gd-group-cont td {
+  border-top: 1px dashed #e2e8f0;
+  background: transparent;
 }
 
 .gd-row-masuk.gd-group-start {
   background: #fff;
 }
 
-.gd-row-milled.gd-group-start,
+.gd-row-milled.gd-group-start {
+  background: #f8fafc;
+}
+
 .gd-row-milled.gd-group-cont {
-  background: #fafbff;
+  background: #f8fafc;
 }
 
 .gd-cell-date {
