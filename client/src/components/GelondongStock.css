@@ -1,6 +1,12 @@
-.gelondong-stock-page {
-  max-width: 1280px;
-  margin: 0 auto;
+.section-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.section-actions a.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 .gelondong-stock-card {
@@ -405,6 +411,7 @@
 
 .gelondong-mutasi-actions .btn-primary,
 .gelondong-mutasi-actions .btn-secondary,
+.gelondong-mutasi-actions .btn-edit,
 .gelondong-mutasi-actions .btn-delete {
   padding: 6px 10px;
   font-size: 12px;
@@ -413,7 +420,8 @@
 }
 
 .gelondong-mutasi-actions .btn-primary:hover,
-.gelondong-mutasi-actions .btn-secondary:hover {
+.gelondong-mutasi-actions .btn-secondary:hover,
+.gelondong-mutasi-actions .btn-edit:hover {
   transform: none;
 }
 

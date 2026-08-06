@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
@@ -38,6 +39,11 @@ interface SummaryRow {
   goods_name: string;
   total_weight: number;
   total_karung: number;
+}
+
+interface PartyOption {
+  id: number;
+  name: string;
 }
 
 type FilterStatus = 'all' | 'masuk' | 'milled';
@@ -122,13 +128,22 @@ const emptyMillForm = {
   information: '',
 };
 
+const emptyEditForm = {
+  supplier_gelas_name: '',
+  arrival_date: today(),
+  goods_name: '',
+  weight: '',
+  jumlah_karung: '',
+  buy_price_per_kg: '',
+  information: '',
+};
+
 const GelondongStock: React.FC = () => {
   const [items, setItems] = useState<GelondongItem[]>([]);
   const [summary, setSummary] = useState<SummaryRow[]>([]);
   const [productTypes, setProductTypes] = useState<{ name: string; latest_price?: number | null }[]>([]);
-  const [suppliers, setSuppliers] = useState<
-    { id?: number; supplier_name: string; supplier_code?: string | null }[]
-  >([]);
+  const [gelondongSuppliers, setGelondongSuppliers] = useState<PartyOption[]>([]);
+  const [jasaGilingList, setJasaGilingList] = useState<PartyOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [filters, setFilters] = useState({ status: 'all' as FilterStatus, startDate: '', endDate: '' });
@@ -139,6 +154,8 @@ const GelondongStock: React.FC = () => {
   const [masukItems, setMasukItems] = useState<MasukItem[]>([newMasukItem()]);
   const [millItem, setMillItem] = useState<GelondongItem | null>(null);
   const [millForm, setMillForm] = useState(emptyMillForm);
+  const [editItem, setEditItem] = useState<GelondongItem | null>(null);
+  const [editForm, setEditForm] = useState(emptyEditForm);
 
   const gelondongOptions = useMemo(() => {
     const names = productTypes
@@ -158,18 +175,26 @@ const GelondongStock: React.FC = () => {
 
   const supplierOptions = useMemo(
     () =>
-      suppliers
-        .filter((s) => String(s.supplier_name || '').trim())
-        .map((s) => {
-          const name = String(s.supplier_name || '').trim();
-          const code = String(s.supplier_code || '').trim();
-          return {
-            value: String(s.id || `${name}__${code}`),
-            label: code ? `${name} [${code}]` : name,
-            name,
-          };
-        }),
-    [suppliers]
+      gelondongSuppliers
+        .filter((s) => String(s.name || '').trim())
+        .map((s) => ({
+          value: String(s.id),
+          label: String(s.name || '').trim(),
+          name: String(s.name || '').trim(),
+        })),
+    [gelondongSuppliers]
+  );
+
+  const jasaOptions = useMemo(
+    () =>
+      jasaGilingList
+        .filter((j) => String(j.name || '').trim())
+        .map((j) => ({
+          value: String(j.id),
+          label: String(j.name || '').trim(),
+          name: String(j.name || '').trim(),
+        })),
+    [jasaGilingList]
   );
 
   const milledOptions = useMemo(
@@ -235,8 +260,12 @@ const GelondongStock: React.FC = () => {
       .then((res) => setProductTypes(res.data.data || []))
       .catch(console.error);
     axios
-      .get('/api/purchasing/suppliers')
-      .then((res) => setSuppliers(res.data.data || []))
+      .get('/api/purchasing/gelondong-suppliers')
+      .then((res) => setGelondongSuppliers(res.data.data || []))
+      .catch(console.error);
+    axios
+      .get('/api/purchasing/jasa-giling')
+      .then((res) => setJasaGilingList(res.data.data || []))
       .catch(console.error);
   }, []);
 
@@ -463,6 +492,50 @@ const GelondongStock: React.FC = () => {
     }
   };
 
+  const openEditModal = (item: GelondongItem) => {
+    setEditItem(item);
+    setEditForm({
+      supplier_gelas_name: String(item.supplier_gelas_name || ''),
+      arrival_date: String(item.arrival_date || '').slice(0, 10) || today(),
+      goods_name: String(item.goods_name || ''),
+      weight: String(item.weight ?? ''),
+      jumlah_karung: String(item.jumlah_karung ?? ''),
+      buy_price_per_kg: String(item.buy_price_per_kg ?? ''),
+      information: String(item.information || ''),
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editItem) return;
+    if (!editForm.supplier_gelas_name.trim() || !editForm.arrival_date || !editForm.goods_name.trim()) {
+      alert('Supplier, tanggal, dan jenis barang wajib diisi');
+      return;
+    }
+    if (!(parseFloat(editForm.weight) > 0)) {
+      alert('Tonase harus lebih dari 0');
+      return;
+    }
+    try {
+      setBusyId(editItem.id);
+      await axios.put(`/api/purchasing/gelondong-stock/${editItem.id}`, {
+        supplier_gelas_name: editForm.supplier_gelas_name.trim(),
+        arrival_date: editForm.arrival_date,
+        goods_name: editForm.goods_name.trim(),
+        weight: parseFloat(editForm.weight) || 0,
+        jumlah_karung: parseInt(editForm.jumlah_karung, 10) || 0,
+        buy_price_per_kg: parseFloat(editForm.buy_price_per_kg) || 0,
+        information: editForm.information.trim(),
+      });
+      setEditItem(null);
+      await fetchItems();
+    } catch (error: any) {
+      alert(getApiErrorMessage(error, 'Gagal mengubah data gelondong'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const millCostPreview = (() => {
     if (!millItem) {
       return { susut: 0, buyTotal: 0, ongkosTotal: 0, hppTotal: 0, hppPerKg: 0, outWeight: 0 };
@@ -498,6 +571,12 @@ const GelondongStock: React.FC = () => {
             </p>
           </div>
           <div className="section-actions">
+            <Link to="/purchasing/gelondong-suppliers" className="btn-secondary">
+              List Supplier Gelondong
+            </Link>
+            <Link to="/purchasing/jasa-giling" className="btn-secondary">
+              List Jasa Giling
+            </Link>
             <button type="button" className="btn-primary" onClick={openMasukModal}>
               + Barang Masuk
             </button>
@@ -576,21 +655,27 @@ const GelondongStock: React.FC = () => {
                     <SearchableSelect
                       value={
                         (() => {
-                          const match = suppliers.find(
-                            (s) => String(s.supplier_name || '').trim() === masukSupplier.trim()
+                          const match = gelondongSuppliers.find(
+                            (s) => String(s.name || '').trim() === masukSupplier.trim()
                           );
-                          return match ? String(match.id || match.supplier_name) : '';
+                          return match ? String(match.id) : '';
                         })()
                       }
                       onChange={(value) => {
-                        const selected = suppliers.find((s) => String(s.id) === String(value));
-                        setMasukSupplier(selected?.supplier_name || value);
+                        const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
+                        setMasukSupplier(selected?.name || value);
                       }}
                       options={supplierOptions}
-                      placeholder="Pilih supplier"
+                      placeholder="Pilih supplier gelondong"
                       searchPlaceholder="Cari supplier..."
                       required
                     />
+                    {supplierOptions.length === 0 && (
+                      <small className="field-hint">
+                        Belum ada master. Tambah dulu di{' '}
+                        <Link to="/purchasing/gelondong-suppliers">List Supplier Gelondong</Link>.
+                      </small>
+                    )}
                   </div>
                 </div>
 
@@ -778,6 +863,14 @@ const GelondongStock: React.FC = () => {
                               <>
                                 <button
                                   type="button"
+                                  className="btn-edit"
+                                  onClick={() => openEditModal(item)}
+                                  disabled={busyId === item.id}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
                                   className="btn-primary"
                                   onClick={() => openMillModal(item)}
                                   disabled={busyId === item.id}
@@ -840,13 +933,35 @@ const GelondongStock: React.FC = () => {
               <div className="form-row">
                 <div className="form-group">
                   <label>Jasa Giling *</label>
-                  <input
-                    type="text"
-                    value={millForm.jasa_giling_name}
-                    onChange={(e) => setMillForm({ ...millForm, jasa_giling_name: e.target.value.toUpperCase() })}
-                    placeholder="Nama jasa giling"
+                  <SearchableSelect
+                    value={
+                      (() => {
+                        const match = jasaGilingList.find(
+                          (j) =>
+                            String(j.name || '').trim() ===
+                            String(millForm.jasa_giling_name || '').trim()
+                        );
+                        return match ? String(match.id) : '';
+                      })()
+                    }
+                    onChange={(value) => {
+                      const selected = jasaGilingList.find((j) => String(j.id) === String(value));
+                      setMillForm({
+                        ...millForm,
+                        jasa_giling_name: selected?.name || value,
+                      });
+                    }}
+                    options={jasaOptions}
+                    placeholder="Pilih jasa giling"
+                    searchPlaceholder="Cari jasa giling..."
                     required
                   />
+                  {jasaOptions.length === 0 && (
+                    <small className="field-hint">
+                      Belum ada master. Tambah dulu di{' '}
+                      <Link to="/purchasing/jasa-giling">List Jasa Giling</Link>.
+                    </small>
+                  )}
                 </div>
                 <div className="form-group">
                   <label>Nama Barang Hasil Giling *</label>
@@ -945,6 +1060,138 @@ const GelondongStock: React.FC = () => {
                   {busyId === millItem.id ? 'Menyimpan...' : 'Masukkan ke Stok Gudang'}
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => setMillItem(null)}>
+                  Batal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editItem && (
+        <div className="acct-modal-overlay" onClick={() => setEditItem(null)}>
+          <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="acct-modal-header">
+              <h3>Edit Barang Masuk</h3>
+              <button
+                type="button"
+                className="acct-modal-close"
+                onClick={() => setEditItem(null)}
+                aria-label="Tutup"
+              >
+                ×
+              </button>
+            </div>
+            <p className="acct-modal-hint">
+              Ubah data gelondong sebelum digiling. Data yang sudah digiling harus dikembalikan dulu.
+            </p>
+            <form onSubmit={handleSaveEdit}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Tanggal Masuk *</label>
+                  <input
+                    type="date"
+                    value={editForm.arrival_date}
+                    onChange={(e) => setEditForm({ ...editForm, arrival_date: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Supplier *</label>
+                  <SearchableSelect
+                    value={
+                      (() => {
+                        const match = gelondongSuppliers.find(
+                          (s) =>
+                            String(s.name || '').trim() ===
+                            String(editForm.supplier_gelas_name || '').trim()
+                        );
+                        return match ? String(match.id) : '';
+                      })()
+                    }
+                    onChange={(value) => {
+                      const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
+                      setEditForm({
+                        ...editForm,
+                        supplier_gelas_name: selected?.name || value,
+                      });
+                    }}
+                    options={supplierOptions}
+                    placeholder="Pilih supplier gelondong"
+                    searchPlaceholder="Cari supplier..."
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Jenis Barang *</label>
+                  <SearchableSelect
+                    value={editForm.goods_name}
+                    onChange={(value) => {
+                      const latest = getLatestPriceForGoods(value);
+                      setEditForm({
+                        ...editForm,
+                        goods_name: value,
+                        buy_price_per_kg:
+                          latest != null && !editForm.buy_price_per_kg
+                            ? String(latest)
+                            : editForm.buy_price_per_kg,
+                      });
+                    }}
+                    options={gelondongOptions.map((name) => ({ value: name, label: name }))}
+                    placeholder="Pilih jenis gelondong"
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Harga Beli / kg</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editForm.buy_price_per_kg}
+                    onChange={(e) => setEditForm({ ...editForm, buy_price_per_kg: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Tonase (kg) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={editForm.weight}
+                    onChange={(e) => setEditForm({ ...editForm, weight: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Karung</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editForm.jumlah_karung}
+                    onChange={(e) => setEditForm({ ...editForm, jumlah_karung: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Keterangan</label>
+                <input
+                  type="text"
+                  value={editForm.information}
+                  onChange={(e) => setEditForm({ ...editForm, information: e.target.value })}
+                  placeholder="Opsional"
+                />
+              </div>
+              <div className="form-actions">
+                <button type="submit" className="btn-primary" disabled={busyId === editItem.id}>
+                  {busyId === editItem.id ? 'Menyimpan…' : 'Simpan Perubahan'}
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setEditItem(null)}>
                   Batal
                 </button>
               </div>

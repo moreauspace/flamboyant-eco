@@ -2793,6 +2793,126 @@ router.get('/rekap-stok', (req, res) => {
 // ---------------------------------------------------------------------------
 const { ensureGelondongStockTable } = require('../utils/gelondongStock');
 
+const registerGelondongPartyCrud = (basePath, tableName, label) => {
+  router.get(basePath, (req, res) => {
+    ensureGelondongStockTable((readyErr) => {
+      if (readyErr) {
+        return res.status(500).json({ error: `Tabel ${label} belum siap` });
+      }
+      db.all(
+        `SELECT * FROM ${tableName} ORDER BY name ASC`,
+        [],
+        (err, rows) => {
+          if (err) {
+            console.error(`Error fetching ${tableName}:`, err);
+            return res.status(500).json({ error: `Error mengambil ${label}` });
+          }
+          res.json({ data: rows || [] });
+        }
+      );
+    });
+  });
+
+  router.post(basePath, (req, res) => {
+    ensureGelondongStockTable((readyErr) => {
+      if (readyErr) {
+        return res.status(500).json({ error: `Tabel ${label} belum siap` });
+      }
+      const name = String(req.body?.name || '').trim().toUpperCase();
+      if (!name) {
+        return res.status(400).json({ error: `Nama ${label} wajib diisi` });
+      }
+      const phone = String(req.body?.phone || '').trim().toUpperCase() || null;
+      const address = String(req.body?.address || '').trim().toUpperCase() || null;
+      const information = String(req.body?.information || '').trim().toUpperCase() || null;
+
+      db.run(
+        `INSERT INTO ${tableName} (name, phone, address, information) VALUES (?, ?, ?, ?)`,
+        [name, phone, address, information],
+        function (err) {
+          if (err) {
+            if (isDuplicateError(err)) {
+              return res.status(400).json({ error: `Nama ${label} sudah ada` });
+            }
+            console.error(`Error creating ${tableName}:`, err);
+            return res.status(500).json({ error: `Gagal menambah ${label}` });
+          }
+          const newId = this.lastID;
+          db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [newId], (getErr, row) => {
+            if (getErr) {
+              return res.status(500).json({ error: `Gagal mengambil ${label}` });
+            }
+            res.json({ message: `${label} ditambahkan`, data: row });
+          });
+        }
+      );
+    });
+  });
+
+  router.put(`${basePath}/:id`, (req, res) => {
+    ensureGelondongStockTable((readyErr) => {
+      if (readyErr) {
+        return res.status(500).json({ error: `Tabel ${label} belum siap` });
+      }
+      const { id } = req.params;
+      const name = String(req.body?.name || '').trim().toUpperCase();
+      if (!name) {
+        return res.status(400).json({ error: `Nama ${label} wajib diisi` });
+      }
+      const phone = String(req.body?.phone || '').trim().toUpperCase() || null;
+      const address = String(req.body?.address || '').trim().toUpperCase() || null;
+      const information = String(req.body?.information || '').trim().toUpperCase() || null;
+
+      db.run(
+        `UPDATE ${tableName}
+         SET name = ?, phone = ?, address = ?, information = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [name, phone, address, information, id],
+        function (err) {
+          if (err) {
+            if (isDuplicateError(err)) {
+              return res.status(400).json({ error: `Nama ${label} sudah ada` });
+            }
+            console.error(`Error updating ${tableName}:`, err);
+            return res.status(500).json({ error: `Gagal mengubah ${label}` });
+          }
+          if (this.changes === 0) {
+            return res.status(404).json({ error: `${label} tidak ditemukan` });
+          }
+          db.get(`SELECT * FROM ${tableName} WHERE id = ?`, [id], (getErr, row) => {
+            if (getErr) {
+              return res.status(500).json({ error: `Gagal mengambil ${label}` });
+            }
+            res.json({ message: `${label} diubah`, data: row });
+          });
+        }
+      );
+    });
+  });
+
+  router.delete(`${basePath}/:id`, (req, res) => {
+    ensureGelondongStockTable((readyErr) => {
+      if (readyErr) {
+        return res.status(500).json({ error: `Tabel ${label} belum siap` });
+      }
+      const { id } = req.params;
+      db.run(`DELETE FROM ${tableName} WHERE id = ?`, [id], function (err) {
+        if (err) {
+          console.error(`Error deleting ${tableName}:`, err);
+          return res.status(500).json({ error: `Gagal menghapus ${label}` });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: `${label} tidak ditemukan` });
+        }
+        res.json({ message: `${label} dihapus` });
+      });
+    });
+  });
+};
+
+registerGelondongPartyCrud('/gelondong-suppliers', 'gelondong_suppliers', 'supplier gelondong');
+registerGelondongPartyCrud('/jasa-giling', 'jasa_giling', 'jasa giling');
+
 router.get('/gelondong-stock', (req, res) => {
   ensureGelondongStockTable((readyErr) => {
     if (readyErr) {
@@ -3247,6 +3367,100 @@ router.put('/gelondong-stock/:id/restore', (req, res) => {
           null
         );
       });
+    });
+  });
+});
+
+/** Update barang masuk (hanya status at_mill / belum digiling). */
+router.put('/gelondong-stock/:id', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+
+    const { id } = req.params;
+    const {
+      supplier_gelas_name,
+      arrival_date,
+      goods_name,
+      weight,
+      jumlah_karung,
+      buy_price_per_kg,
+      information,
+    } = req.body || {};
+
+    db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
+      if (findErr) {
+        console.error('Error fetching gelondong row:', findErr);
+        return res.status(500).json({ error: 'Error mengambil data gelondong' });
+      }
+      if (!row) return res.status(404).json({ error: 'Data gelondong tidak ditemukan' });
+      if (String(row.status) === 'milled') {
+        return res.status(400).json({
+          error: 'Data sudah digiling tidak bisa diubah. Kembalikan dulu, lalu edit.',
+        });
+      }
+
+      const supplierStr = isBlank(supplier_gelas_name)
+        ? String(row.supplier_gelas_name || '').trim()
+        : String(supplier_gelas_name).trim();
+      const dateStr = isBlank(arrival_date)
+        ? String(row.arrival_date || '').slice(0, 10)
+        : String(arrival_date).slice(0, 10);
+      const goodsName = isBlank(goods_name)
+        ? String(row.goods_name || '').trim()
+        : String(goods_name).trim();
+      const weightNum =
+        weight === undefined || weight === null || weight === ''
+          ? Math.max(0, parseFloat(row.weight) || 0)
+          : Math.max(0, parseFloat(weight) || 0);
+      const karungNum =
+        jumlah_karung === undefined || jumlah_karung === null || jumlah_karung === ''
+          ? Math.max(0, parseInt(row.jumlah_karung, 10) || 0)
+          : Math.max(0, parseInt(jumlah_karung, 10) || 0);
+      const buyPrice =
+        buy_price_per_kg === undefined || buy_price_per_kg === null || buy_price_per_kg === ''
+          ? Math.max(0, parseFloat(row.buy_price_per_kg) || 0)
+          : Math.max(0, parseFloat(buy_price_per_kg) || 0);
+      const infoStr =
+        information === undefined || information === null
+          ? row.information || null
+          : String(information).trim() || null;
+
+      if (!supplierStr || !dateStr || !goodsName || weightNum <= 0) {
+        return res.status(400).json({
+          error: 'Supplier, tanggal, jenis barang, dan tonase > 0 wajib diisi',
+        });
+      }
+
+      const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+
+      db.run(
+        `UPDATE gelondong_stock
+         SET supplier_gelas_name = ?,
+             arrival_date = ?,
+             goods_name = ?,
+             weight = ?,
+             jumlah_karung = ?,
+             buy_price_per_kg = ?,
+             buy_total = ?,
+             information = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [supplierStr, dateStr, goodsName, weightNum, karungNum, buyPrice, buyTotal, infoStr, id],
+        function (updErr) {
+          if (updErr) {
+            console.error('Error updating gelondong stock:', updErr);
+            return res.status(500).json({ error: 'Gagal mengubah data gelondong' });
+          }
+          db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (getErr, updated) => {
+            if (getErr) {
+              return res.status(500).json({ error: 'Gagal mengambil data gelondong' });
+            }
+            res.json({ message: 'Data gelondong berhasil diubah', data: updated });
+          });
+        }
+      );
     });
   });
 });

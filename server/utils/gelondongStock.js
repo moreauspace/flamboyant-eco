@@ -18,13 +18,100 @@ const finish = (err) => {
   list.forEach((cb) => cb(err));
 };
 
+const isMySqlDb = () => db.adapterInfo?.type === 'mysql';
+
+const createMasterPartyTable = (tableName, callback) => {
+  const isMySql = isMySqlDb();
+  const createSql = isMySql
+    ? `CREATE TABLE IF NOT EXISTS ${tableName} (
+        id INT NOT NULL AUTO_INCREMENT,
+        name VARCHAR(255) NOT NULL,
+        phone VARCHAR(100) NULL,
+        address TEXT NULL,
+        information TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (id),
+        UNIQUE KEY uq_${tableName}_name (name)
+      ) ENGINE=InnoDB`
+    : `CREATE TABLE IF NOT EXISTS ${tableName} (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        phone TEXT,
+        address TEXT,
+        information TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`;
+
+  db.run(createSql, [], (createErr) => {
+    if (createErr) {
+      console.error(`Error creating ${tableName}:`, createErr);
+      return callback(createErr);
+    }
+    callback(null);
+  });
+};
+
+const seedNamesIntoTable = (tableName, names, callback) => {
+  const isMySql = isMySqlDb();
+  const insertSql = isMySql
+    ? `INSERT IGNORE INTO ${tableName} (name) VALUES (?)`
+    : `INSERT OR IGNORE INTO ${tableName} (name) VALUES (?)`;
+
+  let index = 0;
+  const next = () => {
+    if (index >= names.length) return callback(null);
+    const name = String(names[index] || '').trim().toUpperCase();
+    index += 1;
+    if (!name) return next();
+    db.run(insertSql, [name], (err) => {
+      if (err && !/duplicate|unique/i.test(String(err.message || ''))) {
+        console.error(`Error seeding ${tableName}:`, err);
+      }
+      next();
+    });
+  };
+  next();
+};
+
+const seedMastersFromExistingStock = (callback) => {
+  db.all(
+    `SELECT DISTINCT TRIM(supplier_gelas_name) AS name
+     FROM gelondong_stock
+     WHERE supplier_gelas_name IS NOT NULL AND TRIM(supplier_gelas_name) <> ''`,
+    [],
+    (supErr, supplierRows) => {
+      if (supErr) {
+        console.error('Error reading gelondong suppliers for seed:', supErr);
+      }
+      const supplierNames = (supplierRows || []).map((r) => r.name);
+      seedNamesIntoTable('gelondong_suppliers', supplierNames, () => {
+        db.all(
+          `SELECT DISTINCT TRIM(jasa_giling_name) AS name
+           FROM gelondong_stock
+           WHERE jasa_giling_name IS NOT NULL AND TRIM(jasa_giling_name) <> ''`,
+          [],
+          (jasaErr, jasaRows) => {
+            if (jasaErr) {
+              console.error('Error reading jasa giling for seed:', jasaErr);
+            }
+            const jasaNames = (jasaRows || []).map((r) => r.name);
+            seedNamesIntoTable('jasa_giling', jasaNames, () => callback(null));
+          }
+        );
+      });
+    }
+  );
+};
+
 const ensureGelondongStockTable = (callback) => {
   if (ready) return callback(null);
   waiters.push(callback);
   if (initializing) return;
   initializing = true;
 
-  const isMySql = db.adapterInfo?.type === 'mysql';
+  const isMySql = isMySqlDb();
   const createSql = isMySql
     ? `CREATE TABLE IF NOT EXISTS gelondong_stock (
         id INT NOT NULL AUTO_INCREMENT,
@@ -127,7 +214,6 @@ const ensureGelondongStockTable = (callback) => {
     };
 
     const seedProductTypes = () => {
-      // Pastikan jenis barang gelondong ada di product_types
       const insertSql = isMySql
         ? 'INSERT IGNORE INTO product_types (name, sort_order) VALUES (?, ?)'
         : 'INSERT OR IGNORE INTO product_types (name, sort_order) VALUES (?, ?)';
@@ -135,7 +221,7 @@ const ensureGelondongStockTable = (callback) => {
       let index = 0;
       const seedNext = () => {
         if (index >= DEFAULT_GELONDONG_TYPES.length) {
-          return finish(null);
+          return ensureMasterTables();
         }
         const name = DEFAULT_GELONDONG_TYPES[index];
         const sortOrder = 9000 + index;
@@ -149,6 +235,16 @@ const ensureGelondongStockTable = (callback) => {
       };
 
       seedNext();
+    };
+
+    const ensureMasterTables = () => {
+      createMasterPartyTable('gelondong_suppliers', (supErr) => {
+        if (supErr) return finish(supErr);
+        createMasterPartyTable('jasa_giling', (jasaErr) => {
+          if (jasaErr) return finish(jasaErr);
+          seedMastersFromExistingStock(() => finish(null));
+        });
+      });
     };
 
     runAlters();
