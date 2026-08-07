@@ -73,7 +73,7 @@ const SupplierReminder: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [savingConfig, setSavingConfig] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [filter, setFilter] = useState<'all' | 'need' | 'ok' | 'disabled'>('all');
+  const [filter, setFilter] = useState<'all' | 'need' | 'due_soon' | 'ok' | 'disabled'>('all');
   const [editRow, setEditRow] = useState<ReminderRow | null>(null);
   const [editForm, setEditForm] = useState({
     interval_days: '',
@@ -171,7 +171,8 @@ const SupplierReminder: React.FC = () => {
   };
 
   const filtered = rows.filter((row) => {
-    if (filter === 'need') return row.status === 'overdue' || row.status === 'never' || row.status === 'due_soon';
+    if (filter === 'need') return row.status === 'overdue' || row.status === 'never';
+    if (filter === 'due_soon') return row.status === 'due_soon';
     if (filter === 'ok') return row.status === 'ok';
     if (filter === 'disabled') return row.status === 'disabled';
     return true;
@@ -241,6 +242,7 @@ const SupplierReminder: React.FC = () => {
               [
                 ['all', 'Semua'],
                 ['need', 'Perlu diingatkan'],
+                ['due_soon', 'Hampir Jatuh Tempo'],
                 ['ok', 'Aman'],
                 ['disabled', 'Nonaktif'],
               ] as const
