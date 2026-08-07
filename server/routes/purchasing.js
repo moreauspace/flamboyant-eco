@@ -28,6 +28,13 @@ const {
   duplicateSupplierErrorMessage,
   normalizeSupplierCode,
 } = require('../utils/supplierMaster');
+const {
+  DEFAULT_INTERVAL_DAYS,
+  ensureSupplierReminderTables,
+  parseDateOnly,
+  daysBetween,
+  todayLocal,
+} = require('../utils/supplierReminder');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -868,6 +875,268 @@ router.delete('/suppliers/:id', (req, res) => {
       return res.status(404).json({ error: 'Supplier tidak ditemukan' });
     }
     res.json({ message: 'Supplier berhasil dihapus' });
+  });
+});
+
+// =========================
+// Reminder Supplier (kirim barang lagi)
+// =========================
+
+router.get('/supplier-reminders', (req, res) => {
+  ensureSupplierReminderTables((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel reminder supplier belum siap' });
+    }
+
+    db.get(
+      'SELECT default_interval_days FROM supplier_reminder_config WHERE id = 1',
+      [],
+      (cfgErr, cfgRow) => {
+        if (cfgErr) {
+          console.error('Error reading reminder config:', cfgErr);
+          return res.status(500).json({ error: 'Gagal membaca pengaturan reminder' });
+        }
+
+        const defaultInterval = Math.max(
+          1,
+          parseInt(cfgRow?.default_interval_days, 10) || DEFAULT_INTERVAL_DAYS
+        );
+
+        db.all(
+          `SELECT
+             s.id AS supplier_id,
+             s.supplier_name,
+             s.supplier_code,
+             s.phone,
+             s.address,
+             r.interval_days AS custom_interval_days,
+             COALESCE(r.enabled, 1) AS enabled,
+             r.notes,
+             (
+               SELECT MAX(i.arrival_date)
+               FROM incoming_stock i
+               WHERE COALESCE(i.is_return_goods, 0) = 0
+                 AND UPPER(TRIM(i.supplier_name)) = UPPER(TRIM(s.supplier_name))
+             ) AS last_arrival_date
+           FROM suppliers s
+           LEFT JOIN supplier_reminder r ON r.supplier_id = s.id
+           ORDER BY s.supplier_name ASC`,
+          [],
+          (listErr, rows) => {
+            if (listErr) {
+              console.error('Error fetching supplier reminders:', listErr);
+              return res.status(500).json({ error: 'Gagal mengambil reminder supplier' });
+            }
+
+            const today = todayLocal();
+            const data = (rows || []).map((row) => {
+              const enabled = Number(row.enabled) !== 0;
+              const intervalDays = Math.max(
+                1,
+                parseInt(row.custom_interval_days, 10) || defaultInterval
+              );
+              const lastArrival = parseDateOnly(row.last_arrival_date);
+              const daysSince =
+                lastArrival == null ? null : Math.max(0, daysBetween(lastArrival, today) || 0);
+              const overdueDays =
+                daysSince == null ? null : Math.max(0, daysSince - intervalDays);
+
+              let status = 'ok';
+              if (!enabled) status = 'disabled';
+              else if (lastArrival == null) status = 'never';
+              else if (daysSince >= intervalDays) status = 'overdue';
+              else if (daysSince >= Math.max(1, intervalDays - 2)) status = 'due_soon';
+
+              return {
+                supplier_id: row.supplier_id,
+                supplier_name: row.supplier_name,
+                supplier_code: row.supplier_code,
+                phone: row.phone,
+                address: row.address,
+                enabled,
+                notes: row.notes || '',
+                custom_interval_days:
+                  row.custom_interval_days == null || row.custom_interval_days === ''
+                    ? null
+                    : Math.max(1, parseInt(row.custom_interval_days, 10) || intervalDays),
+                interval_days: intervalDays,
+                last_arrival_date: row.last_arrival_date
+                  ? String(row.last_arrival_date).slice(0, 10)
+                  : null,
+                days_since: daysSince,
+                overdue_days: overdueDays,
+                status,
+                sort_key: daysSince == null ? Number.POSITIVE_INFINITY : daysSince,
+              };
+            });
+
+            data.sort((a, b) => {
+              // Nonaktif ke bawah
+              if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+              // Lama tidak kirim → atas; baru kirim → bawah
+              if (b.sort_key !== a.sort_key) return b.sort_key - a.sort_key;
+              return String(a.supplier_name || '').localeCompare(String(b.supplier_name || ''), 'id');
+            });
+
+            const summary = {
+              total: data.length,
+              overdue: data.filter((d) => d.status === 'overdue' || d.status === 'never').length,
+              due_soon: data.filter((d) => d.status === 'due_soon').length,
+              ok: data.filter((d) => d.status === 'ok').length,
+              disabled: data.filter((d) => d.status === 'disabled').length,
+            };
+
+            res.json({
+              default_interval_days: defaultInterval,
+              summary,
+              data,
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+router.put('/supplier-reminders/config', (req, res) => {
+  ensureSupplierReminderTables((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel reminder supplier belum siap' });
+    }
+
+    const days = Math.max(1, parseInt(req.body?.default_interval_days, 10) || 0);
+    if (!days) {
+      return res.status(400).json({ error: 'Interval hari wajib diisi (minimal 1)' });
+    }
+
+    db.run(
+      `UPDATE supplier_reminder_config
+       SET default_interval_days = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = 1`,
+      [days],
+      function (updErr) {
+        if (updErr) {
+          console.error('Error updating reminder config:', updErr);
+          return res.status(500).json({ error: 'Gagal menyimpan interval default' });
+        }
+        if (this.changes === 0) {
+          db.run(
+            `INSERT INTO supplier_reminder_config (id, default_interval_days) VALUES (1, ?)`,
+            [days],
+            (insErr) => {
+              if (insErr) {
+                return res.status(500).json({ error: 'Gagal menyimpan interval default' });
+              }
+              res.json({ message: 'Interval default disimpan', default_interval_days: days });
+            }
+          );
+          return;
+        }
+        res.json({ message: 'Interval default disimpan', default_interval_days: days });
+      }
+    );
+  });
+});
+
+router.put('/supplier-reminders/:supplierId', (req, res) => {
+  ensureSupplierReminderTables((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel reminder supplier belum siap' });
+    }
+
+    const supplierId = parseInt(req.params.supplierId, 10);
+    if (!supplierId) {
+      return res.status(400).json({ error: 'Supplier tidak valid' });
+    }
+
+    db.get('SELECT id FROM suppliers WHERE id = ?', [supplierId], (findErr, supplier) => {
+      if (findErr) {
+        return res.status(500).json({ error: 'Gagal memeriksa supplier' });
+      }
+      if (!supplier) {
+        return res.status(404).json({ error: 'Supplier tidak ditemukan' });
+      }
+
+      const enabled =
+        req.body?.enabled === undefined || req.body?.enabled === null
+          ? 1
+          : req.body.enabled === false || req.body.enabled === 0 || req.body.enabled === '0'
+            ? 0
+            : 1;
+
+      let intervalDays = null;
+      if (
+        req.body?.interval_days !== undefined &&
+        req.body?.interval_days !== null &&
+        String(req.body.interval_days).trim() !== ''
+      ) {
+        intervalDays = Math.max(1, parseInt(req.body.interval_days, 10) || 0);
+        if (!intervalDays) {
+          return res.status(400).json({ error: 'Interval hari minimal 1' });
+        }
+      }
+
+      const useDefault = Boolean(req.body?.use_default_interval);
+      if (useDefault) intervalDays = null;
+
+      const notes =
+        req.body?.notes === undefined || req.body?.notes === null
+          ? null
+          : String(req.body.notes).trim() || null;
+
+      db.get(
+        'SELECT supplier_id FROM supplier_reminder WHERE supplier_id = ?',
+        [supplierId],
+        (getErr, existing) => {
+          if (getErr) {
+            return res.status(500).json({ error: 'Gagal membaca reminder' });
+          }
+
+          const finishSave = (saveErr) => {
+            if (saveErr) {
+              console.error('Error saving supplier reminder:', saveErr);
+              return res.status(500).json({ error: 'Gagal menyimpan reminder supplier' });
+            }
+            res.json({ message: 'Reminder supplier disimpan' });
+          };
+
+          if (existing) {
+            // Preserve notes/interval if not provided
+            db.get(
+              'SELECT * FROM supplier_reminder WHERE supplier_id = ?',
+              [supplierId],
+              (curErr, cur) => {
+                if (curErr) return finishSave(curErr);
+                const nextInterval = useDefault
+                  ? null
+                  : intervalDays != null
+                    ? intervalDays
+                    : cur.interval_days;
+                const nextNotes = notes !== null || req.body?.notes !== undefined ? notes : cur.notes;
+                const nextEnabled =
+                  req.body?.enabled === undefined || req.body?.enabled === null
+                    ? cur.enabled
+                    : enabled;
+                db.run(
+                  `UPDATE supplier_reminder
+                   SET interval_days = ?, enabled = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE supplier_id = ?`,
+                  [nextInterval, nextEnabled, nextNotes, supplierId],
+                  finishSave
+                );
+              }
+            );
+          } else {
+            db.run(
+              `INSERT INTO supplier_reminder (supplier_id, interval_days, enabled, notes)
+               VALUES (?, ?, ?, ?)`,
+              [supplierId, intervalDays, enabled, notes],
+              finishSave
+            );
+          }
+        }
+      );
+    });
   });
 });
 

@@ -11,6 +11,7 @@ import FactoryReturnList from './FactoryReturnList';
 import SupplierReturnStock from './SupplierReturnStock';
 import GelondongStock from './GelondongStock';
 import GelondongPartyList from './GelondongPartyList';
+import SupplierReminder from './SupplierReminder';
 import MixStock from './MixStock';
 import JadwalPengambilan from './jadwalPengambilan/JadwalPengambilan';
 
@@ -21,6 +22,7 @@ const PurchasingDashboard: React.FC = () => {
         <Route path="/" element={<IncomingStockCalendar />} />
         <Route path="/dashboard" element={<PurchasingDashboardMain />} />
         <Route path="/stock" element={<StockManagement />} />
+        <Route path="/reminder-supplier" element={<SupplierReminder />} />
         <Route path="/dp-supplier" element={<SupplierDP />} />
         <Route path="/suppliers" element={<SupplierList />} />
         <Route path="/jadwal-pengambilan" element={<JadwalPengambilan />} />
