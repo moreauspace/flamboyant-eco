@@ -1428,6 +1428,7 @@ const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, ca
   const storedAwal = Number(storedDpAwal) || 0;
   const storedSisa = Number(storedSisaDp) || 0;
 
+  // Hormati nilai tersimpan / isian user. Jangan inject DP dari master jika kosong.
   if (storedAwal > 0) {
     callback(null, {
       dp_awal: storedAwal,
@@ -1436,35 +1437,7 @@ const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, ca
     return;
   }
 
-  resolveSupplierCanonicalName(String(supplierName || '').trim(), (resolveErr, canonicalName) => {
-    if (resolveErr) {
-      callback(resolveErr);
-      return;
-    }
-
-    const name = canonicalName || String(supplierName || '').trim();
-    if (!name) {
-      callback(null, { dp_awal: 0, sisa_dp: 0 });
-      return;
-    }
-
-    getSupplierDpBalance(name, (err, balance) => {
-      if (err) {
-        callback(err);
-        return;
-      }
-
-      const latest = Number(balance.latest_dp_amount) || 0;
-      const remaining = Number(balance.remaining) || 0;
-      if (latest <= 0 && remaining <= 0) {
-        callback(null, { dp_awal: 0, sisa_dp: 0 });
-        return;
-      }
-
-      const dpAwal = latest > 0 ? latest : remaining;
-      callback(null, { dp_awal: dpAwal, sisa_dp: 0 });
-    });
-  });
+  callback(null, { dp_awal: 0, sisa_dp: storedSisa > 0 ? 0 : storedSisa });
 };
 
 router.get('/supplier-dp', (req, res) => {
@@ -1607,8 +1580,9 @@ router.get('/supplier-dp/total/:supplier', (req, res) => {
           total_used: balance.total_used,
           remaining: balance.remaining,
           status: balance.status,
-          dp_awal_for_nota: balance.latest_dp_amount,
-          sisa_dp_for_nota: balance.remaining,
+          // Untuk form/nota: hanya sisa DP yang belum terpakai (bukan nominal batch awal)
+          dp_awal_for_nota: balance.remaining > 0 ? balance.remaining : 0,
+          sisa_dp_for_nota: 0,
         });
       });
     });
@@ -2352,14 +2326,8 @@ router.post('/incoming-stock', (req, res) => {
     return;
   }
 
-  resolveDpFieldsForSupplier(supplier_name, dpAwalSafe, sisaDpSafe, (dpErr, dpFields) => {
-    if (dpErr) {
-      console.error('Error resolving supplier DP on save:', dpErr);
-      persistIncomingStock(dpAwalSafe, sisaDpSafe);
-      return;
-    }
-    persistIncomingStock(dpFields.dp_awal, dpFields.sisa_dp);
-  });
+  // DP kosong dari form = benar-benar tanpa DP (jangan inject dari master)
+  persistIncomingStock(0, sisaDpSafe);
 });
 
 // Update incoming stock
@@ -2572,12 +2540,8 @@ router.put('/incoming-stock/:id', (req, res) => {
       return;
     }
 
-    resolveDpFieldsForSupplier(supplier_name, 0, mergedSisaDp, (dpResolveErr, dpFields) => {
-      if (dpResolveErr) {
-        console.error('Error resolving DP for update:', dpResolveErr);
-      }
-      persistUpdate(dpFields?.dp_awal ?? 0, dpFields?.sisa_dp ?? mergedSisaDp);
-    });
+    // Tidak ada isian DP di request dan data lama tanpa DP → tetap 0
+    persistUpdate(0, mergedSisaDp);
   });
 });
 

@@ -219,20 +219,17 @@ const fetchSupplierDpFields = async (supplierName: string) => {
     const response = await axios.get(
       `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}`,
     );
-    const latestAmount =
-      Number(response.data.dp_awal_for_nota ?? response.data.latest_dp_amount) || 0;
+    // Hanya sisa DP yang belum terpakai — jangan pakai nominal batch awal
     const remaining =
-      Number(response.data.sisa_dp_for_nota ?? response.data.remaining ?? response.data.total_dp) ||
+      Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) ||
       0;
 
-    const dpAwalNum = latestAmount > 0 ? latestAmount : remaining > 0 ? remaining : 0;
-
-    if (dpAwalNum <= 0) return empty;
+    if (remaining <= 0) return empty;
 
     return {
-      dpAwal: formatIntegerRupiahInput(String(Math.round(dpAwalNum))),
+      dpAwal: formatIntegerRupiahInput(String(Math.round(remaining))),
       sisaDp: '0',
-      latestAmount: dpAwalNum,
+      latestAmount: remaining,
       remaining,
     };
   } catch (error) {
@@ -720,16 +717,8 @@ const IncomingStockCalendar: React.FC = () => {
     const savedSisaDp = Number(firstItem?.sisa_dp);
     let sisaDpNum = Number.isFinite(savedSisaDp) ? savedSisaDp : 0;
 
-    try {
-      if (dpAwalNum <= 0) {
-        const dpFields = await fetchSupplierDpFields(supplierName);
-        if (dpFields.latestAmount > 0) {
-          dpAwalNum = dpFields.latestAmount;
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching supplier DP for edit form:', error);
-    }
+    // Edit: pakai DP tersimpan di nota. Jangan auto-isi ulang dari master DP
+    // (bisa menempelkan DP supplier/batch lain ke nota yang memang tanpa DP).
 
     setFormData({
       supplier_name: supplierName,
