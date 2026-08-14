@@ -214,33 +214,52 @@ const Tagihan: React.FC = () => {
         bank_name: notaFromApi.bank_name || item.bank_name || '',
         account_number: notaFromApi.account_number || item.account_number || '',
       });
-      setTtItems(
-        rows.map((row) => {
-          const receivedWeightNum =
-            row.received_weight != null ? Number(row.received_weight) : Number(row.weight) || 0;
-          const brutoNum =
-            row.tt_bruto != null ? Number(row.tt_bruto) : Number(row.weight) || receivedWeightNum;
-          return {
-            id: row.id,
-            product_name: row.product_name,
-            weight: Number(row.weight) || 0,
-            quantity: Number(row.quantity) || 0,
-            sell_price: String(row.sell_price ?? ''),
-            received_weight: formatKgFromNumber(receivedWeightNum),
-            received_quantity:
-              row.received_quantity != null
-                ? String(row.received_quantity)
-                : String(row.quantity ?? ''),
-            tt_bruto: formatKgFromNumber(brutoNum),
-            tt_potongan_persen: String(row.tt_potongan_persen ?? 0),
-            tt_disc_persen: '0',
-            retur_amount: Number(row.retur_amount) || 0,
-            retur_keterangan: row.retur_keterangan || '',
-            tt_manual: Boolean(row.tt_manual),
-            isNew: false,
-          };
-        })
-      );
+      const mapped = rows.map((row) => {
+        const receivedWeightNum =
+          row.received_weight != null ? Number(row.received_weight) : Number(row.weight) || 0;
+        const brutoNum =
+          row.tt_bruto != null ? Number(row.tt_bruto) : Number(row.weight) || receivedWeightNum;
+        const brutoStr = formatKgFromNumber(brutoNum);
+        const kgStr = formatKgFromNumber(receivedWeightNum);
+        return {
+          id: Number(row.id),
+          product_name: row.product_name,
+          weight: Number(row.weight) || 0,
+          quantity: Number(row.quantity) || 0,
+          sell_price: String(row.sell_price ?? ''),
+          received_weight: kgStr,
+          received_quantity:
+            row.received_quantity != null
+              ? String(row.received_quantity)
+              : String(row.quantity ?? ''),
+          tt_bruto: brutoStr,
+          tt_potongan_persen: formatPotonganDisplay(calcPotonganFromBrutoKg(brutoStr, kgStr)),
+          tt_disc_persen: '0',
+          retur_amount: Number(row.retur_amount) || 0,
+          retur_keterangan: row.retur_keterangan || '',
+          tt_manual: Boolean(row.tt_manual),
+          isNew: false,
+        };
+      });
+
+      // Sembunyikan duplikat manual yang meniru baris SJ / baris manual lain
+      const seenSj = new Set<string>();
+      const seenManual = new Set<string>();
+      const deduped = mapped.filter((row) => {
+        const name = String(row.product_name || '').trim().toUpperCase();
+        const kg = Math.round((parseTtNumber(row.received_weight) || 0) * 1000) / 1000;
+        const qty = parseInt(String(row.received_quantity).replace(/\./g, ''), 10) || 0;
+        const bruto = Math.round((parseTtNumber(row.tt_bruto) || 0) * 1000) / 1000;
+        const sig = `${name}|${kg}|${qty}|${bruto}`;
+        if (!row.tt_manual) {
+          seenSj.add(sig);
+          return true;
+        }
+        if (seenSj.has(sig) || seenManual.has(sig)) return false;
+        seenManual.add(sig);
+        return true;
+      });
+      setTtItems(deduped);
     } catch (error: any) {
       setTtError(error.response?.data?.error || 'Gagal memuat data Tanda Terima');
     } finally {
@@ -288,12 +307,19 @@ const Tagihan: React.FC = () => {
     return kg * getTtHargaAkhir(row);
   };
 
-  const calcNetFromBruto = (brutoStr: string, potonganStr: string) => {
+  /** % potongan = (Bruto − KG) / Bruto × 100 */
+  const calcPotonganFromBrutoKg = (brutoStr: string, kgStr: string) => {
     const bruto = parseTtNumber(brutoStr);
-    const potongan = parseTtNumber(potonganStr);
-    if (Number.isNaN(bruto) || bruto < 0) return null;
-    const pct = Number.isNaN(potongan) ? 0 : Math.min(100, Math.max(0, potongan));
-    return Math.round(bruto * (1 - pct / 100) * 1000) / 1000;
+    const kg = parseTtNumber(kgStr);
+    if (Number.isNaN(bruto) || bruto <= 0 || Number.isNaN(kg) || kg < 0) return 0;
+    const pct = ((bruto - kg) / bruto) * 100;
+    if (!Number.isFinite(pct)) return 0;
+    return Math.round(Math.min(100, Math.max(0, pct)) * 1000) / 1000;
+  };
+
+  const formatPotonganDisplay = (value: number) => {
+    if (!Number.isFinite(value) || value === 0) return '0';
+    return String(value);
   };
 
   const recomputeReturAmount = (row: TtFormRow, receivedWeight: number) => {
@@ -305,10 +331,12 @@ const Tagihan: React.FC = () => {
   const handleReturSemua = (row: TtFormRow) => {
     const harga = getTtSellPrice(row);
     const returAmount = Math.round(row.weight * harga);
+    const kgStr = formatKgFromNumber(0);
     applyTtRowUpdate(row.id, {
-      received_weight: formatKgFromNumber(0),
+      received_weight: kgStr,
       received_quantity: '0',
       retur_amount: returAmount,
+      tt_potongan_persen: formatPotonganDisplay(calcPotonganFromBrutoKg(row.tt_bruto, kgStr)),
     });
     setOpenReturMenuId(null);
     setReturPartialRow(null);
@@ -355,11 +383,15 @@ const Tagihan: React.FC = () => {
     const receivedWeight = Math.max(0, returPartialRow.weight - returKg);
     const receivedQuantity = Math.max(0, returPartialRow.quantity - returBall);
     const returAmount = Math.round(returKg * harga);
+    const kgStr = formatKgFromNumber(receivedWeight);
 
     applyTtRowUpdate(returPartialRow.id, {
-      received_weight: formatKgFromNumber(receivedWeight),
+      received_weight: kgStr,
       received_quantity: String(receivedQuantity),
       retur_amount: returAmount,
+      tt_potongan_persen: formatPotonganDisplay(
+        calcPotonganFromBrutoKg(returPartialRow.tt_bruto, kgStr)
+      ),
     });
     closeReturSebagian();
   };
@@ -372,7 +404,6 @@ const Tagihan: React.FC = () => {
       | 'product_name'
       | 'sell_price'
       | 'tt_bruto'
-      | 'tt_potongan_persen'
       | 'retur_keterangan',
     value: string
   ) => {
@@ -387,17 +418,11 @@ const Tagihan: React.FC = () => {
 
         const next: TtFormRow = { ...row, [field]: nextValue };
 
-        if (field === 'tt_bruto' || field === 'tt_potongan_persen') {
-          const net = calcNetFromBruto(
-            field === 'tt_bruto' ? nextValue : row.tt_bruto,
-            field === 'tt_potongan_persen' ? value : row.tt_potongan_persen
-          );
-          if (net != null) {
-            next.received_weight = formatKgFromNumber(net);
-            next.retur_amount = recomputeReturAmount(next, net);
-          }
-        } else if (field === 'received_weight') {
-          const kg = parseTtNumber(nextValue);
+        if (field === 'tt_bruto' || field === 'received_weight') {
+          const brutoStr = field === 'tt_bruto' ? nextValue : row.tt_bruto;
+          const kgStr = field === 'received_weight' ? nextValue : row.received_weight;
+          next.tt_potongan_persen = formatPotonganDisplay(calcPotonganFromBrutoKg(brutoStr, kgStr));
+          const kg = parseTtNumber(kgStr);
           if (!Number.isNaN(kg)) {
             next.retur_amount = recomputeReturAmount(next, kg);
           }
@@ -518,7 +543,6 @@ const Tagihan: React.FC = () => {
       const receivedQuantity = parseInt(String(row.received_quantity).replace(/\./g, ''), 10);
       const sellPrice = parseTtNumber(row.sell_price);
       const bruto = parseTtNumber(row.tt_bruto);
-      const potongan = parseTtNumber(row.tt_potongan_persen);
       if (Number.isNaN(receivedWeight) || receivedWeight < 0) {
         setTtError(`KG tidak valid untuk ${productName}`);
         return;
@@ -531,17 +555,20 @@ const Tagihan: React.FC = () => {
         setTtError(`Harga tidak valid untuk ${productName}`);
         return;
       }
+      const brutoVal = Number.isNaN(bruto) ? receivedWeight : bruto;
+      const rowId = Number(row.id);
       payloadItems.push({
-        id: row.isNew || row.id <= 0 ? undefined : row.id,
+        id: row.isNew || !Number.isInteger(rowId) || rowId <= 0 ? undefined : rowId,
         product_name: productName,
         received_weight: receivedWeight,
         received_quantity: receivedQuantity,
         sell_price: sellPrice,
         retur_amount: Number(row.retur_amount) || 0,
-        tt_bruto: Number.isNaN(bruto) ? receivedWeight : bruto,
-        tt_potongan_persen: Number.isNaN(potongan) ? 0 : potongan,
+        tt_bruto: brutoVal,
+        tt_potongan_persen: calcPotonganFromBrutoKg(String(brutoVal), String(receivedWeight)),
         tt_disc_persen: 0,
         retur_keterangan: String(row.retur_keterangan || '').trim(),
+        tt_manual: Boolean(row.isNew || row.tt_manual),
       });
     }
 
@@ -1089,8 +1116,9 @@ const Tagihan: React.FC = () => {
                                       inputMode="decimal"
                                       className="tt-input tt-input-pct"
                                       value={row.tt_potongan_persen}
-                                      onChange={(e) => updateTtField(row.id, 'tt_potongan_persen', e.target.value)}
-                                      disabled={ttSaving || !ttEditMode}
+                                      readOnly
+                                      title="Otomatis dari Bruto dan KG: (Bruto − KG) / Bruto × 100"
+                                      disabled
                                       placeholder="%"
                                     />
                                     <span className="tt-bruto-sep">%</span>

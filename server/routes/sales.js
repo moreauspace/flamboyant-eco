@@ -1984,9 +1984,19 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
     return res.status(400).json({ error: 'Daftar barang Tanda Terima diperlukan' });
   }
 
+  const calcPotonganPct = (bruto, kg) => {
+    const b = Number(bruto);
+    const k = Number(kg);
+    if (!Number.isFinite(b) || b <= 0 || !Number.isFinite(k) || k < 0) return 0;
+    const pct = ((b - k) / b) * 100;
+    if (!Number.isFinite(pct)) return 0;
+    return Math.round(Math.min(100, Math.max(0, pct)) * 1000) / 1000;
+  };
+
   db.all(
     `SELECT id, weight, quantity, sell_price, customer_address, dp_awal, sisa_dp,
-            nama_sopir, jenis_kendaraan, plat_nomor, payment_status
+            nama_sopir, jenis_kendaraan, plat_nomor, payment_status,
+            COALESCE(tt_manual, 0) AS tt_manual
      FROM outgoing_stock
      WHERE customer_name = ? AND departure_date = ? AND account_name = ?`,
     [customer_name, departure_date, account_name],
@@ -2001,12 +2011,16 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
 
       const allowedIds = new Set(notaRows.map((r) => Number(r.id)));
       const template = notaRows[0];
+      const keepIds = new Set();
 
       for (const item of items) {
         const id = Number(item.id);
         const isNew = !Number.isInteger(id) || id <= 0;
-        if (!isNew && !allowedIds.has(id)) {
-          return res.status(400).json({ error: `Barang #${item.id} tidak termasuk nota ini` });
+        if (!isNew) {
+          if (!allowedIds.has(id)) {
+            return res.status(400).json({ error: `Barang #${item.id} tidak termasuk nota ini` });
+          }
+          keepIds.add(id);
         }
         const productName = String(item.product_name || '').trim();
         if (!productName) {
@@ -2019,8 +2033,6 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
         const bruto = item.tt_bruto == null || item.tt_bruto === ''
           ? NaN
           : parseFloat(item.tt_bruto);
-        const potongan = Math.max(0, parseFloat(item.tt_potongan_persen) || 0);
-        const disc = Math.max(0, parseFloat(item.tt_disc_persen) || 0);
         if (Number.isNaN(rw) || rw < 0) {
           return res.status(400).json({ error: `Berat (KG) tidak valid untuk ${productName}` });
         }
@@ -2033,9 +2045,6 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
         if (!Number.isNaN(bruto) && bruto < 0) {
           return res.status(400).json({ error: `Bruto tidak valid untuk ${productName}` });
         }
-        if (potongan > 100 || disc > 100) {
-          return res.status(400).json({ error: `Potongan/DISC% tidak boleh lebih dari 100 untuk ${productName}` });
-        }
         if (Number.isNaN(returAmount) || returAmount < 0) {
           return res.status(400).json({ error: 'Nilai retur tidak valid' });
         }
@@ -2044,7 +2053,7 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
       const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
       let index = 0;
 
-      const finishSave = () => {
+      const respondSaved = () => {
         fetchNotaTagihanSummary(customer_name, departure_date, account_name, (sumErr, summary) => {
           if (sumErr) {
             return res.json({ message: 'Tanda Terima berhasil disimpan' });
@@ -2061,6 +2070,100 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
               : null,
           });
         });
+      };
+
+      const ttRowSignature = (r) => {
+        const name = String(r.product_name || '').trim().toUpperCase();
+        const kg = Math.round((Number(r.received_weight) || 0) * 1000) / 1000;
+        const qty = parseInt(r.received_quantity, 10) || 0;
+        const bruto = Math.round((Number(r.tt_bruto) || Number(r.received_weight) || 0) * 1000) / 1000;
+        return `${name}|${kg}|${qty}|${bruto}`;
+      };
+
+      const finishSave = () => {
+        // 1) Hapus baris TT manual yang tidak ikut tersimpan (orphan)
+        const manualOrphans = (notaRows || []).filter(
+          (r) => Number(r.tt_manual) === 1 && !keepIds.has(Number(r.id))
+        );
+        let delIndex = 0;
+        const deleteNextOrphan = () => {
+          if (delIndex >= manualOrphans.length) {
+            return cleanupShadowDuplicates();
+          }
+          const orphan = manualOrphans[delIndex++];
+          db.run(
+            `DELETE FROM outgoing_stock
+             WHERE id = ? AND customer_name = ? AND departure_date = ? AND account_name = ?
+               AND COALESCE(tt_manual, 0) = 1`,
+            [orphan.id, customer_name, departure_date, account_name],
+            (delErr) => {
+              if (delErr) {
+                console.error('Error deleting orphan tanda terima row:', delErr);
+              }
+              deleteNextOrphan();
+            }
+          );
+        };
+
+        // 2) Hapus duplikat tt_manual yang meniru baris SJ / manual lain (bug edit tanpa %)
+        const cleanupShadowDuplicates = () => {
+          db.all(
+            `SELECT id, product_name, received_weight, received_quantity, tt_bruto,
+                    COALESCE(tt_manual, 0) AS tt_manual
+             FROM outgoing_stock
+             WHERE customer_name = ? AND departure_date = ? AND account_name = ?
+             ORDER BY id ASC`,
+            [customer_name, departure_date, account_name],
+            (loadErr, allRows) => {
+              if (loadErr || !allRows) {
+                if (loadErr) console.error('Error loading rows for TT duplicate cleanup:', loadErr);
+                return respondSaved();
+              }
+
+              const seenSj = new Set();
+              const seenManual = new Set();
+              const shadowIds = [];
+
+              for (const row of allRows) {
+                const sig = ttRowSignature(row);
+                const isManual = Number(row.tt_manual) === 1;
+                if (!isManual) {
+                  seenSj.add(sig);
+                  continue;
+                }
+                // Manual yang sama persis dengan baris SJ, atau manual kedua dengan signature sama
+                if (seenSj.has(sig) || seenManual.has(sig)) {
+                  shadowIds.push(Number(row.id));
+                } else {
+                  seenManual.add(sig);
+                }
+              }
+
+              let shadowIndex = 0;
+              const deleteNextShadow = () => {
+                if (shadowIndex >= shadowIds.length) {
+                  return respondSaved();
+                }
+                const shadowId = shadowIds[shadowIndex++];
+                db.run(
+                  `DELETE FROM outgoing_stock
+                   WHERE id = ? AND customer_name = ? AND departure_date = ? AND account_name = ?
+                     AND COALESCE(tt_manual, 0) = 1`,
+                  [shadowId, customer_name, departure_date, account_name],
+                  (delErr) => {
+                    if (delErr) {
+                      console.error('Error deleting duplicate tanda terima row:', delErr);
+                    }
+                    deleteNextShadow();
+                  }
+                );
+              };
+              deleteNextShadow();
+            }
+          );
+        };
+
+        deleteNextOrphan();
       };
 
       const saveNext = () => {
@@ -2080,7 +2183,7 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
           ? null
           : parseFloat(item.tt_bruto);
         const bruto = brutoRaw == null || Number.isNaN(brutoRaw) ? receivedWeight : brutoRaw;
-        const potongan = Math.max(0, parseFloat(item.tt_potongan_persen) || 0);
+        const potongan = calcPotonganPct(bruto, receivedWeight);
         const disc = Math.max(0, parseFloat(item.tt_disc_persen) || 0);
         const hargaAkhir = sellPrice * (1 - disc / 100);
         const revenue = Math.round(receivedWeight * hargaAkhir * 1000) / 1000;
@@ -2130,11 +2233,12 @@ router.put('/tagihan-customer/tanda-terima', (req, res) => {
               disc,
               returKet,
             ],
-            (insErr) => {
+            function (insErr) {
               if (insErr) {
                 console.error('Error inserting tanda terima row:', insErr);
                 return res.status(500).json({ error: 'Error menambah baris Tanda Terima' });
               }
+              if (this.lastID) keepIds.add(Number(this.lastID));
               saveNext();
             }
           );
