@@ -141,6 +141,7 @@ const DemandForecast: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [importUnit, setImportUnit] = useState<'ton' | 'kg'>('ton');
   const [importing, setImporting] = useState(false);
+  const [syncingOutgoing, setSyncingOutgoing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // --- Forecast
@@ -309,6 +310,19 @@ const DemandForecast: React.FC = () => {
     }
   };
 
+  const handleSyncFromOutgoing = async () => {
+    setSyncingOutgoing(true);
+    try {
+      const response = await axios.post(`${API_BASE}/sync-from-outgoing`);
+      notify('success', response.data.message || 'Sinkronisasi dari stok keluar selesai');
+      await fetchDemand();
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal sinkronisasi dari stok keluar'));
+    } finally {
+      setSyncingOutgoing(false);
+    }
+  };
+
   const handleRunForecast = async (save: boolean) => {
     if (!forecastProduct) {
       notify('error', 'Pilih jenis barang terlebih dahulu');
@@ -471,6 +485,25 @@ const DemandForecast: React.FC = () => {
           </div>
         </div>
         {importing && <p className="df-hint" style={{ marginTop: 12 }}>Mengunggah dan memproses file...</p>}
+      </div>
+
+      <div className="df-card">
+        <h3>Sinkron dari Stok Keluar</h3>
+        <p className="df-card-subtitle">
+          Demand bulanan dihitung otomatis dari total barang keluar (kg → ton). Setiap catatan barang
+          keluar baru/ubah/hapus akan memperbarui demand. Gunakan tombol ini untuk menyelaraskan ulang
+          semua data historis.
+        </p>
+        <div className="df-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleSyncFromOutgoing}
+            disabled={syncingOutgoing}
+          >
+            {syncingOutgoing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+          </button>
+        </div>
       </div>
 
       <div className="stats-grid">

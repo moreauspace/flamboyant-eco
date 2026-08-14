@@ -8,6 +8,7 @@ const {
   subtractStockQuantity,
 } = require('../utils/barterHelpers');
 const accountingPost = require('../utils/accountingPost');
+const { syncDemandAfterOutgoingChange } = require('../utils/syncDemandFromOutgoing');
 
 const router = express.Router();
 
@@ -392,6 +393,15 @@ router.post('/barter', (req, res) => {
                     }
                   );
 
+                  syncDemandAfterOutgoingChange(
+                    itemsOut.map((item) => ({
+                      product_name: item.product_name,
+                      departure_date: barter_date,
+                      customer_name,
+                      account_name,
+                    }))
+                  );
+
                   res.status(201).json({
                     message: 'Barter berhasil dicatat',
                     data: {
@@ -495,6 +505,16 @@ router.delete('/barter/:id', (req, res) => {
                   )
                   .catch(() => {});
                 db.run('DELETE FROM outgoing_stock WHERE barter_id = ?', [id], () => {
+                  syncDemandAfterOutgoingChange(
+                    (items || [])
+                      .filter((it) => it.direction === 'out')
+                      .map((it) => ({
+                        product_name: it.product_name,
+                        departure_date: header.barter_date,
+                        customer_name: header.customer_name,
+                        account_name: header.account_name,
+                      }))
+                  );
                   db.run('DELETE FROM incoming_stock WHERE barter_id = ?', [id], () => {
                     db.run('DELETE FROM barter_items WHERE barter_id = ?', [id], () => {
                       db.run('DELETE FROM barter_transactions WHERE id = ?', [id], (delErr) => {

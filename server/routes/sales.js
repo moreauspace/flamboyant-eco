@@ -27,6 +27,7 @@ const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat')
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
 const { listProductTypes } = require('../utils/productTypes');
+const { syncDemandAfterOutgoingChange } = require('../utils/syncDemandFromOutgoing');
 
 const router = express.Router();
 
@@ -346,6 +347,12 @@ router.post('/outgoing-stock', (req, res) => {
           .catch((jErr) => console.error('Jurnal penjualan gagal:', jErr.message));
 
         const finishResponse = () => {
+          syncDemandAfterOutgoingChange({
+            product_name,
+            departure_date,
+            customer_name,
+            account_name,
+          });
           reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
             if (dpErr) {
               console.error('Warning: Error reconciling customer DP:', dpErr);
@@ -536,6 +543,21 @@ router.put('/outgoing-stock/:id', (req, res) => {
                 )
                 .catch((jErr) => console.error('Jurnal update penjualan gagal:', jErr.message));
 
+              syncDemandAfterOutgoingChange([
+                {
+                  product_name: oldData.product_name,
+                  departure_date: oldData.departure_date,
+                  customer_name,
+                  account_name,
+                },
+                {
+                  product_name,
+                  departure_date,
+                  customer_name,
+                  account_name,
+                },
+              ]);
+
               reconcileCustomerDpAfterNota(customer_name, departure_date, (dpErr) => {
                 if (dpErr) {
                   console.error('Warning: Error reconciling customer DP:', dpErr);
@@ -598,6 +620,11 @@ router.delete('/outgoing-stock/:id', (req, res) => {
 
         const afterDelete = () => {
           accountingPost.removeSaleOutgoing(id).catch(() => {});
+          syncDemandAfterOutgoingChange({
+            product_name: data.product_name,
+            departure_date: data.departure_date,
+            customer_name: data.customer_name,
+          });
 
           reconcileCustomerDpRecords(data.customer_name, (dpErr) => {
             if (dpErr) {
@@ -1058,6 +1085,7 @@ router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => 
           if (errors > 0) {
             return res.status(500).json({ error: `Error menghapus ${errors} dari ${items.length} data` });
           }
+          syncDemandAfterOutgoingChange(items);
           reconcileCustomerDpRecords(decodedCustomer, (dpErr) => {
             if (dpErr) {
               console.error('Warning: Error reconciling customer DP after bulk delete:', dpErr);

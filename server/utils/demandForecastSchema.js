@@ -89,6 +89,20 @@ const ensureDemandForecastTables = (callback) => {
 ensureDemandForecastTables((err) => {
   if (err) {
     console.error('❌ Gagal menyiapkan tabel forecast demand:', err.message);
+    return;
+  }
+  // Sinkronkan demand historis dari stok keluar (sekali per start server).
+  try {
+    const { backfillDemandFromOutgoing } = require('./syncDemandFromOutgoing');
+    backfillDemandFromOutgoing((backfillErr) => {
+      if (backfillErr) {
+        console.error('⚠️ Gagal backfill demand dari stok keluar:', backfillErr.message || backfillErr);
+      } else {
+        console.log('✅ Demand forecast disinkronkan dari stok keluar');
+      }
+    });
+  } catch (requireErr) {
+    console.error('⚠️ Modul syncDemandFromOutgoing tidak tersedia:', requireErr.message);
   }
 });
 

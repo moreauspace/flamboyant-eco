@@ -5,6 +5,7 @@ const { authenticateToken, checkRole } = require('../middleware/auth');
 const { listProductTypes } = require('../utils/productTypes');
 const { ensureDemandForecastTables } = require('../utils/demandForecastSchema');
 const { normalizeMonthDate, parseQuantity, parseDemandWorkbook } = require('../utils/demandImport');
+const { backfillDemandFromOutgoing } = require('../utils/syncDemandFromOutgoing');
 const {
   METHOD_LABELS,
   FORECAST_METHODS,
@@ -407,6 +408,19 @@ router.post('/import', (req, res) => {
       saved,
       skipped: errors.length,
       warnings
+    });
+  });
+});
+
+/** Hitung ulang seluruh demand dari total stok keluar (kg → ton / bulan). */
+router.post('/sync-from-outgoing', (req, res) => {
+  backfillDemandFromOutgoing((err) => {
+    if (err) {
+      console.error('Error syncing demand from outgoing:', err);
+      return res.status(500).json({ error: 'Gagal sinkronisasi demand dari stok keluar' });
+    }
+    res.json({
+      message: 'Demand berhasil disinkronkan dari stok keluar (otomatis per bulan, satuan ton)',
     });
   });
 });

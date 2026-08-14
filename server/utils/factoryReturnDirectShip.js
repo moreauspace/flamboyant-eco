@@ -4,6 +4,7 @@
 const db = require('../database/db');
 const { toNumber, normalizeOutgoingStockRow } = require('./numberFormat');
 const accountingPost = require('./accountingPost');
+const { syncDemandAfterOutgoingChange } = require('./syncDemandFromOutgoing');
 
 const listFactoryReturns = (status, callback) => {
   const normalizedStatus = String(status || 'pending').toLowerCase();
@@ -278,6 +279,13 @@ const attachFactoryReturnRoutes = (router) => {
                   skipInventory: true,
                 })
                 .catch((jErr) => console.error('Jurnal kirim langsung gagal:', jErr.message));
+
+              syncDemandAfterOutgoingChange({
+                product_name: src.product_name,
+                departure_date: String(departure_date).slice(0, 10),
+                customer_name,
+                account_name,
+              });
 
               src.shipped_kg = toNumber(src.shipped_kg) + item.weight;
               src.shipped_qty = toNumber(src.shipped_qty) + item.quantity;
