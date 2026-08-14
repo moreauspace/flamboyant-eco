@@ -76,6 +76,7 @@ const accountingRoutes = require('./routes/accounting');
 const accountingFormalRoutes = require('./routes/accountingFormal');
 const managerRoutes = require('./routes/manager');
 const stockRoutes = require('./routes/stock');
+const demandForecastRoutes = require('./routes/demandForecast');
 const db = require('./database/db');
 const { ensurePasswordPlainColumn } = require('./utils/passwordVisible');
 const { ensureProductTypesTable } = require('./utils/productTypes');
@@ -123,6 +124,7 @@ ensureAccountingTables((err) => {
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/purchasing', purchasingRoutes);
+app.use('/api/sales/demand-forecast', demandForecastRoutes);
 app.use('/api/sales', salesRoutes);
 app.use('/api/accounting', accountingRoutes);
 app.use('/api/accounting', accountingFormalRoutes);

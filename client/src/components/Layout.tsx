@@ -173,12 +173,21 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     !location.pathname.includes('/customers') &&
                     !location.pathname.includes('/payment-accounts') &&
                     !location.pathname.includes('/customer-dp') &&
+                    !location.pathname.includes('/demand-forecast') &&
                     !location.pathname.includes('/stok-retur-pabrik')
                       ? 'active'
                       : ''
                   }
                 >
                   📤 Stok Keluar
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to={`${basePath}/demand-forecast`}
+                  className={isActive(`${basePath}/demand-forecast`) ? 'active' : ''}
+                >
+                  📈 Forecast Demand
                 </Link>
               </li>
               <li>

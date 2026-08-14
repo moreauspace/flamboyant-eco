@@ -9,6 +9,7 @@ import PaymentAccountList from './PaymentAccountList';
 import CustomerDP from './CustomerDP';
 import FactoryReturnStock from './FactoryReturnStock';
 import BarterPage from './BarterPage';
+import DemandForecast from './DemandForecast';
 
 const SalesDashboard: React.FC = () => {
   return (
@@ -22,6 +23,7 @@ const SalesDashboard: React.FC = () => {
         <Route path="/customers" element={<CustomerList />} />
         <Route path="/payment-accounts" element={<PaymentAccountList />} />
         <Route path="/customer-dp" element={<CustomerDP />} />
+        <Route path="/demand-forecast" element={<DemandForecast />} />
       </Routes>
     </Layout>
   );

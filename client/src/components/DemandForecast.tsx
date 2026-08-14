@@ -1,0 +1,850 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import axios from 'axios';
+import {
+  ComposedChart,
+  Area,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer
+} from 'recharts';
+import './DemandForecast.css';
+
+const API_BASE = '/api/sales/demand-forecast';
+
+const METHOD_OPTIONS = [
+  { value: 'auto', label: 'Auto (error terendah)' },
+  { value: 'sma', label: 'Simple Moving Average' },
+  { value: 'ema', label: 'Exponential Moving Average' },
+  { value: 'linear', label: 'Regresi Linear' },
+  { value: 'holt', label: 'Holt Linear Trend' }
+];
+
+const METHOD_LABELS: Record<string, string> = METHOD_OPTIONS.reduce(
+  (acc, option) => ({ ...acc, [option.value]: option.label }),
+  {}
+);
+
+interface ProductType {
+  id: number;
+  name: string;
+}
+
+interface DemandRecord {
+  id: number;
+  product_name: string;
+  record_date: string;
+  quantity: number;
+  unit: string;
+  notes?: string | null;
+}
+
+interface SeriesPoint {
+  date: string;
+  value: number;
+}
+
+interface ForecastPoint {
+  date: string;
+  value: number;
+  lower: number;
+  upper: number;
+}
+
+interface MethodComparison {
+  method: string;
+  mape: number | null;
+  mse: number | null;
+}
+
+interface ForecastResult {
+  id?: number;
+  product_name: string;
+  method: string;
+  method_label: string;
+  horizon_months: number;
+  history: SeriesPoint[];
+  points: ForecastPoint[];
+  mape: number | null;
+  mse: number | null;
+  comparison: MethodComparison[];
+}
+
+interface SavedForecast {
+  id: number;
+  product_name: string;
+  method: string;
+  method_label: string;
+  horizon_months: number;
+  forecast_date: string;
+  mape: number | null;
+  mse: number | null;
+  created_at: string;
+  result: ForecastResult | null;
+}
+
+const numberFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+
+const formatNumber = (value: number | null | undefined) =>
+  (value === null || value === undefined || !Number.isFinite(value) ? '-' : numberFormatter.format(value));
+
+const formatMonthLabel = (dateStr: string) => {
+  const date = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return dateStr;
+  return new Intl.DateTimeFormat('id-ID', { year: 'numeric', month: 'short' }).format(date);
+};
+
+const currentMonthValue = () => new Date().toISOString().slice(0, 7);
+
+const mapeClass = (value: number | null) => {
+  if (value === null || !Number.isFinite(value)) return '';
+  if (value <= 10) return 'good';
+  if (value <= 25) return 'warn';
+  return 'bad';
+};
+
+const readFileAsBase64 = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').split(',').pop() || '');
+    reader.onerror = () => reject(new Error('Gagal membaca file'));
+    reader.readAsDataURL(file);
+  });
+
+const extractErrorMessage = (error: unknown, fallback: string) => {
+  const axiosError = error as { response?: { data?: { error?: string } } };
+  return axiosError?.response?.data?.error || fallback;
+};
+
+const emptyForm = {
+  product_name: '',
+  record_month: currentMonthValue(),
+  quantity: '',
+  notes: ''
+};
+
+const DemandForecast: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<'data' | 'forecast'>('data');
+  const [products, setProducts] = useState<ProductType[]>([]);
+  const [message, setMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  // --- Data Demand
+  const [demandFilter, setDemandFilter] = useState('');
+  const [demandRows, setDemandRows] = useState<DemandRecord[]>([]);
+  const [loadingDemand, setLoadingDemand] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [importUnit, setImportUnit] = useState<'ton' | 'kg'>('ton');
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // --- Forecast
+  const [forecastProduct, setForecastProduct] = useState('');
+  const [method, setMethod] = useState('auto');
+  const [horizon, setHorizon] = useState(3);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<ForecastResult | null>(null);
+  const [savedForecasts, setSavedForecasts] = useState<SavedForecast[]>([]);
+
+  const notify = useCallback((type: 'error' | 'success', text: string) => {
+    setMessage({ type, text });
+  }, []);
+
+  const fetchProducts = useCallback(async () => {
+    try {
+      const response = await axios.get(`${API_BASE}/products`);
+      setProducts(response.data.data || []);
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal memuat jenis barang'));
+    }
+  }, [notify]);
+
+  const fetchDemand = useCallback(async () => {
+    setLoadingDemand(true);
+    try {
+      const response = await axios.get(`${API_BASE}/demand`, {
+        params: demandFilter ? { product_name: demandFilter } : {}
+      });
+      setDemandRows(response.data.data || []);
+      setSelectedIds([]);
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal memuat data demand'));
+    } finally {
+      setLoadingDemand(false);
+    }
+  }, [demandFilter, notify]);
+
+  const fetchSavedForecasts = useCallback(async () => {
+    try {
+      const response = await axios.get(`${API_BASE}/saved`);
+      setSavedForecasts(response.data.data || []);
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal memuat forecast tersimpan'));
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    fetchProducts();
+    fetchSavedForecasts();
+  }, [fetchProducts, fetchSavedForecasts]);
+
+  useEffect(() => {
+    fetchDemand();
+  }, [fetchDemand]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  const productOptions = useMemo(() => {
+    const names = new Set(products.map((product) => product.name));
+    demandRows.forEach((row) => names.add(row.product_name));
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [products, demandRows]);
+
+  const totalQuantity = useMemo(
+    () => demandRows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+    [demandRows]
+  );
+
+  const resetForm = () => {
+    setForm(emptyForm);
+    setEditingId(null);
+  };
+
+  const handleSubmitDemand = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!form.product_name || !form.record_month || form.quantity === '') {
+      notify('error', 'Jenis barang, periode, dan jumlah wajib diisi');
+      return;
+    }
+
+    setSaving(true);
+    const payload = {
+      product_name: form.product_name,
+      record_date: form.record_month,
+      quantity: form.quantity,
+      unit: 'ton',
+      notes: form.notes
+    };
+
+    try {
+      if (editingId) {
+        await axios.put(`${API_BASE}/demand/${editingId}`, payload);
+        notify('success', 'Data demand diperbarui');
+      } else {
+        await axios.post(`${API_BASE}/demand`, { items: [payload] });
+        notify('success', 'Data demand tersimpan');
+      }
+      resetForm();
+      await fetchDemand();
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal menyimpan data demand'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEdit = (row: DemandRecord) => {
+    setEditingId(row.id);
+    setForm({
+      product_name: row.product_name,
+      record_month: row.record_date.slice(0, 7),
+      quantity: String(row.quantity),
+      notes: row.notes || ''
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDelete = async (ids: number[]) => {
+    if (!ids.length) return;
+    const confirmed = window.confirm(
+      ids.length === 1 ? 'Hapus data demand ini?' : `Hapus ${ids.length} data demand terpilih?`
+    );
+    if (!confirmed) return;
+
+    try {
+      await axios.delete(`${API_BASE}/demand`, { params: { ids: ids.join(',') } });
+      notify('success', 'Data demand dihapus');
+      if (editingId && ids.includes(editingId)) resetForm();
+      await fetchDemand();
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal menghapus data demand'));
+    }
+  };
+
+  const toggleSelected = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => (prev.length === demandRows.length ? [] : demandRows.map((row) => row.id)));
+  };
+
+  const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setImporting(true);
+    try {
+      const fileBase64 = await readFileAsBase64(file);
+      const response = await axios.post(`${API_BASE}/import`, {
+        file_base64: fileBase64,
+        unit: importUnit
+      });
+      notify('success', response.data.message || 'Import selesai');
+      await fetchDemand();
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal import file'));
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleRunForecast = async (save: boolean) => {
+    if (!forecastProduct) {
+      notify('error', 'Pilih jenis barang terlebih dahulu');
+      return;
+    }
+
+    setRunning(true);
+    try {
+      const response = await axios.post(`${API_BASE}/run`, {
+        product_name: forecastProduct,
+        method,
+        horizon_months: horizon,
+        save
+      });
+      setResult(response.data.data);
+      notify('success', save ? 'Forecast dijalankan dan disimpan' : 'Forecast berhasil dijalankan');
+      if (save) await fetchSavedForecasts();
+    } catch (error) {
+      setResult(null);
+      notify('error', extractErrorMessage(error, 'Gagal menjalankan forecast'));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleDeleteSaved = async (id: number) => {
+    if (!window.confirm('Hapus forecast tersimpan ini?')) return;
+    try {
+      await axios.delete(`${API_BASE}/saved`, { params: { ids: String(id) } });
+      notify('success', 'Forecast dihapus');
+      await fetchSavedForecasts();
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal menghapus forecast'));
+    }
+  };
+
+  const chartData = useMemo(() => {
+    if (!result) return [];
+    const history = result.history || [];
+    const points = result.points || [];
+
+    const rows: Array<{
+      label: string;
+      aktual: number | null;
+      forecast: number | null;
+      range: [number, number] | null;
+    }> = history.map((point, index) => ({
+      label: formatMonthLabel(point.date),
+      aktual: point.value,
+      // Sambungkan garis forecast mulai dari titik historis terakhir
+      forecast: index === history.length - 1 ? point.value : null,
+      range: null
+    }));
+
+    points.forEach((point) => {
+      rows.push({
+        label: formatMonthLabel(point.date),
+        aktual: null,
+        forecast: point.value,
+        range: [point.lower, point.upper]
+      });
+    });
+
+    return rows;
+  }, [result]);
+
+  const forecastTotal = useMemo(
+    () => (result?.points || []).reduce((sum, point) => sum + (Number(point.value) || 0), 0),
+    [result]
+  );
+
+  const renderDataTab = () => (
+    <>
+      <div className="df-card">
+        <h3>{editingId ? 'Ubah Data Demand' : 'Tambah Data Demand'}</h3>
+        <p className="df-card-subtitle">
+          Data demand dicatat per bulan dalam satuan ton. Menyimpan periode yang sama akan menimpa data lama.
+        </p>
+        <form onSubmit={handleSubmitDemand}>
+          <div className="df-form-grid">
+            <div className="form-group">
+              <label>Jenis Barang</label>
+              <select
+                value={form.product_name}
+                onChange={(e) => setForm({ ...form, product_name: e.target.value })}
+              >
+                <option value="">-- Pilih Jenis Barang --</option>
+                {productOptions.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Periode (Bulan)</label>
+              <input
+                type="month"
+                value={form.record_month}
+                onChange={(e) => setForm({ ...form, record_month: e.target.value })}
+              />
+            </div>
+            <div className="form-group">
+              <label>Jumlah (ton)</label>
+              <input
+                type="number"
+                step="0.001"
+                min="0"
+                value={form.quantity}
+                onChange={(e) => setForm({ ...form, quantity: e.target.value })}
+                placeholder="0"
+              />
+            </div>
+            <div className="form-group">
+              <label>Keterangan</label>
+              <input
+                type="text"
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                placeholder="Opsional"
+              />
+            </div>
+          </div>
+          <div className="df-actions" style={{ marginTop: 18 }}>
+            <button type="submit" className="btn-primary" disabled={saving}>
+              {saving ? 'Menyimpan...' : editingId ? 'Simpan Perubahan' : 'Tambah Data'}
+            </button>
+            {editingId && (
+              <button type="button" className="btn-secondary" onClick={resetForm}>
+                Batal
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+
+      <div className="df-card">
+        <h3>Import Data</h3>
+        <p className="df-card-subtitle">
+          Mendukung file .xlsx, .xls, dan .csv. Format bulanan: kolom jenis barang + kolom per bulan
+          ("Januari 2025", "Februari 2025", ...), atau format baris: Jenis Barang, Tanggal, Jumlah.
+          Pilih satuan Kg bila file memakai kilogram (otomatis dibagi 1.000 menjadi ton).
+        </p>
+        <div className="df-form-grid">
+          <div className="form-group">
+            <label>Satuan pada File</label>
+            <select value={importUnit} onChange={(e) => setImportUnit(e.target.value as 'ton' | 'kg')}>
+              <option value="ton">Ton</option>
+              <option value="kg">Kg (dikonversi ke ton)</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Pilih File</label>
+            <input
+              ref={fileInputRef}
+              className="df-file-input"
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImport}
+              disabled={importing}
+            />
+          </div>
+        </div>
+        {importing && <p className="df-hint" style={{ marginTop: 12 }}>Mengunggah dan memproses file...</p>}
+      </div>
+
+      <div className="stats-grid">
+        <div className="stat-card">
+          <h3>Jumlah Baris</h3>
+          <div className="stat-value">{demandRows.length}</div>
+        </div>
+        <div className="stat-card">
+          <h3>Total Demand</h3>
+          <div className="stat-value">{formatNumber(totalQuantity)}</div>
+          <div className="stat-hint">ton</div>
+        </div>
+        <div className="stat-card">
+          <h3>Jenis Barang Tercatat</h3>
+          <div className="stat-value">{new Set(demandRows.map((row) => row.product_name)).size}</div>
+        </div>
+      </div>
+
+      <div className="table-container">
+        <div className="df-toolbar">
+          <div className="form-group" style={{ minWidth: 260 }}>
+            <label>Filter Jenis Barang</label>
+            <select value={demandFilter} onChange={(e) => setDemandFilter(e.target.value)}>
+              <option value="">-- Semua Jenis Barang --</option>
+              {productOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="df-actions">
+            <button
+              type="button"
+              className="btn-delete"
+              disabled={!selectedIds.length}
+              onClick={() => handleDelete(selectedIds)}
+            >
+              Hapus Terpilih ({selectedIds.length})
+            </button>
+            <button type="button" className="btn-secondary" onClick={fetchDemand}>
+              Muat Ulang
+            </button>
+          </div>
+        </div>
+
+        {loadingDemand ? (
+          <div className="empty-state">Memuat data...</div>
+        ) : demandRows.length === 0 ? (
+          <div className="empty-state">Belum ada data demand. Tambahkan manual atau import file.</div>
+        ) : (
+          <table className="df-table">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.length === demandRows.length && demandRows.length > 0}
+                    onChange={toggleSelectAll}
+                  />
+                </th>
+                <th>Jenis Barang</th>
+                <th>Periode</th>
+                <th className="num">Jumlah (ton)</th>
+                <th>Keterangan</th>
+                <th style={{ width: 160 }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {demandRows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(row.id)}
+                      onChange={() => toggleSelected(row.id)}
+                    />
+                  </td>
+                  <td>{row.product_name}</td>
+                  <td>{formatMonthLabel(row.record_date)}</td>
+                  <td className="num">{formatNumber(row.quantity)}</td>
+                  <td>{row.notes || '-'}</td>
+                  <td>
+                    <button type="button" className="btn-edit" onClick={() => handleEdit(row)}>
+                      Ubah
+                    </button>
+                    <button type="button" className="btn-delete" onClick={() => handleDelete([row.id])}>
+                      Hapus
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+
+  const renderForecastTab = () => (
+    <>
+      <div className="df-card">
+        <h3>Jalankan Forecast</h3>
+        <p className="df-card-subtitle">
+          Minimal 3 bulan data historis dibutuhkan. Metode Auto membandingkan semua metode dan memilih MAPE terendah.
+        </p>
+        <div className="df-form-grid">
+          <div className="form-group">
+            <label>Jenis Barang</label>
+            <select value={forecastProduct} onChange={(e) => setForecastProduct(e.target.value)}>
+              <option value="">-- Pilih Jenis Barang --</option>
+              {productOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Metode</label>
+            <select value={method} onChange={(e) => setMethod(e.target.value)}>
+              {METHOD_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Horizon (bulan)</label>
+            <input
+              type="number"
+              min="1"
+              max="24"
+              value={horizon}
+              onChange={(e) => setHorizon(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+            />
+          </div>
+        </div>
+        <div className="df-actions" style={{ marginTop: 18 }}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => handleRunForecast(false)}
+            disabled={running}
+          >
+            {running ? 'Memproses...' : 'Jalankan Forecast'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleRunForecast(true)}
+            disabled={running}
+          >
+            Jalankan &amp; Simpan
+          </button>
+        </div>
+      </div>
+
+      {result && (
+        <>
+          <div className="stats-grid">
+            <div className="stat-card">
+              <h3>Metode Terpilih</h3>
+              <div className="stat-value" style={{ fontSize: 20 }}>{result.method_label}</div>
+            </div>
+            <div className="stat-card">
+              <h3>MAPE</h3>
+              <div className={`stat-value ${mapeClass(result.mape)}`}>
+                {result.mape === null ? '-' : `${formatNumber(result.mape)}%`}
+              </div>
+              <div className="stat-hint">Semakin kecil semakin akurat</div>
+            </div>
+            <div className="stat-card">
+              <h3>MSE</h3>
+              <div className="stat-value">{formatNumber(result.mse)}</div>
+            </div>
+            <div className="stat-card">
+              <h3>Total Prediksi {result.horizon_months} Bulan</h3>
+              <div className="stat-value">{formatNumber(forecastTotal)}</div>
+              <div className="stat-hint">ton</div>
+            </div>
+          </div>
+
+          <div className="df-card">
+            <h3>Grafik Demand &amp; Prediksi — {result.product_name}</h3>
+            <div className="df-chart-wrapper">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                  <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} />
+                  <Tooltip
+                    formatter={(value: any, name: any) => {
+                      if (Array.isArray(value)) {
+                        return [`${formatNumber(value[0])} - ${formatNumber(value[1])} ton`, name];
+                      }
+                      return [`${formatNumber(Number(value))} ton`, name];
+                    }}
+                  />
+                  <Legend />
+                  <Area
+                    type="monotone"
+                    dataKey="range"
+                    name="Interval Keyakinan"
+                    stroke="none"
+                    fill="#3b82f6"
+                    fillOpacity={0.15}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="aktual"
+                    name="Demand Aktual"
+                    stroke="#1e3a8a"
+                    strokeWidth={2}
+                    dot={{ r: 3 }}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="forecast"
+                    name="Prediksi"
+                    stroke="#f59e0b"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                    dot={{ r: 3 }}
+                    connectNulls
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="df-card">
+            <h3>Detail Prediksi</h3>
+            <table className="df-table">
+              <thead>
+                <tr>
+                  <th>Periode</th>
+                  <th className="num">Prediksi (ton)</th>
+                  <th className="num">Batas Bawah</th>
+                  <th className="num">Batas Atas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.points.map((point) => (
+                  <tr key={point.date}>
+                    <td>
+                      {formatMonthLabel(point.date)} <span className="badge forecast">prediksi</span>
+                    </td>
+                    <td className="num">{formatNumber(point.value)}</td>
+                    <td className="num">{formatNumber(point.lower)}</td>
+                    <td className="num">{formatNumber(point.upper)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {result.comparison && result.comparison.length > 0 && (
+            <div className="df-card">
+              <h3>Perbandingan Metode</h3>
+              <table className="df-table">
+                <thead>
+                  <tr>
+                    <th>Metode</th>
+                    <th className="num">MAPE (%)</th>
+                    <th className="num">MSE</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.comparison.map((item) => (
+                    <tr key={item.method} className={item.method === result.method ? 'is-best' : ''}>
+                      <td>
+                        {METHOD_LABELS[item.method] || item.method}
+                        {item.method === result.method && <span className="badge" style={{ marginLeft: 8 }}>terpilih</span>}
+                      </td>
+                      <td className="num">{formatNumber(item.mape)}</td>
+                      <td className="num">{formatNumber(item.mse)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      <div className="table-container">
+        <div className="df-toolbar">
+          <h3 style={{ margin: 0 }}>Forecast Tersimpan</h3>
+          <button type="button" className="btn-secondary" onClick={fetchSavedForecasts}>
+            Muat Ulang
+          </button>
+        </div>
+        {savedForecasts.length === 0 ? (
+          <div className="empty-state">Belum ada forecast tersimpan.</div>
+        ) : (
+          <table className="df-table">
+            <thead>
+              <tr>
+                <th>Tanggal</th>
+                <th>Jenis Barang</th>
+                <th>Metode</th>
+                <th className="num">Horizon</th>
+                <th className="num">MAPE (%)</th>
+                <th className="num">MSE</th>
+                <th style={{ width: 180 }}>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              {savedForecasts.map((item) => (
+                <tr key={item.id}>
+                  <td>{item.forecast_date}</td>
+                  <td>{item.product_name}</td>
+                  <td>{item.method_label}</td>
+                  <td className="num">{item.horizon_months} bulan</td>
+                  <td className="num">{formatNumber(item.mape)}</td>
+                  <td className="num">{formatNumber(item.mse)}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn-edit"
+                      disabled={!item.result}
+                      onClick={() => {
+                        if (!item.result) return;
+                        setResult(item.result);
+                        setForecastProduct(item.product_name);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      Lihat
+                    </button>
+                    <button type="button" className="btn-delete" onClick={() => handleDeleteSaved(item.id)}>
+                      Hapus
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="dashboard">
+      <div className="dashboard-content">
+        <div className="section-header">
+          <div>
+            <h2>📈 Forecast Demand</h2>
+            <p>Perencanaan permintaan barang berdasarkan data demand bulanan (satuan ton).</p>
+          </div>
+        </div>
+
+        {message && <div className={`df-alert ${message.type}`}>{message.text}</div>}
+
+        <div className="df-tabs">
+          <button
+            type="button"
+            className={`df-tab ${activeTab === 'data' ? 'active' : ''}`}
+            onClick={() => setActiveTab('data')}
+          >
+            📋 Data Demand
+          </button>
+          <button
+            type="button"
+            className={`df-tab ${activeTab === 'forecast' ? 'active' : ''}`}
+            onClick={() => setActiveTab('forecast')}
+          >
+            📈 Forecast
+          </button>
+        </div>
+
+        {activeTab === 'data' ? renderDataTab() : renderForecastTab()}
+      </div>
+    </div>
+  );
+};
+
+export default DemandForecast;
