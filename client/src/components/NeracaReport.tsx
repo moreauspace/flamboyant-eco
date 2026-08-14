@@ -14,6 +14,8 @@ interface OperasionalSnapshot {
   as_of_date: string;
   kas: number;
   bank: number;
+  piutang_usaha: number;
+  piutang_karyawan: number;
   um_gilingan: number;
   persediaan: number;
   stok_retur_pabrik: number;
@@ -55,8 +57,8 @@ interface LineDef {
 const LINE_DEFS: LineDef[] = [
   { key: 'kas', label: 'Kas', auto: true, section: 'aktiva_lancar' },
   { key: 'bank', label: 'Bank', auto: true, section: 'aktiva_lancar' },
-  { key: 'piutang_usaha', label: 'Piutang Usaha', section: 'aktiva_lancar' },
-  { key: 'piutang_karyawan', label: 'Piutang Kary.', section: 'aktiva_lancar' },
+  { key: 'piutang_usaha', label: 'Piutang Usaha', auto: true, section: 'aktiva_lancar' },
+  { key: 'piutang_karyawan', label: 'Piutang Kary.', auto: true, section: 'aktiva_lancar' },
   { key: 'piutang_lain', label: 'Piutang Lain-lain', section: 'aktiva_lancar' },
   { key: 'um_gilingan', label: 'UM Gilingan', auto: true, section: 'aktiva_lancar' },
   { key: 'persediaan', label: 'Persediaan', auto: true, section: 'aktiva_lancar' },
@@ -79,7 +81,15 @@ const LINE_DEFS: LineDef[] = [
   { key: 'laba_bulan_berjalan', label: 'LABA/RUGI BULAN BERJALAN', section: 'modal' },
 ];
 
-const AUTO_KEYS: LineKey[] = ['kas', 'bank', 'um_gilingan', 'persediaan', 'stok_retur_pabrik'];
+const AUTO_KEYS: LineKey[] = [
+  'kas',
+  'bank',
+  'piutang_usaha',
+  'piutang_karyawan',
+  'um_gilingan',
+  'persediaan',
+  'stok_retur_pabrik',
+];
 const MANUAL_STORAGE_KEY = 'flamboyant-neraca-manual-v1';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -188,6 +198,8 @@ const NeracaReport: React.FC = () => {
       if (!snap) return 0;
       if (key === 'kas') return Number(snap.kas) || 0;
       if (key === 'bank') return Number(snap.bank) || 0;
+      if (key === 'piutang_usaha') return Number(snap.piutang_usaha) || 0;
+      if (key === 'piutang_karyawan') return Number(snap.piutang_karyawan) || 0;
       if (key === 'um_gilingan') return Number(snap.um_gilingan) || 0;
       if (key === 'persediaan') return Number(snap.persediaan) || 0;
       if (key === 'stok_retur_pabrik') return Number(snap.stok_retur_pabrik) || 0;
@@ -330,8 +342,8 @@ const NeracaReport: React.FC = () => {
         <div>
           <h2>Laporan Neraca</h2>
           <p className="section-desc">
-            Kas, Bank, UM Gilingan, Persediaan, dan Stok Retur diisi otomatis dari sistem.
-            Baris lain diisi manual (klik angka).
+            Kas, Bank, Piutang Usaha, Piutang Karyawan, UM Gilingan, Persediaan, dan Stok Retur
+            diisi otomatis dari sistem. Baris lain diisi manual (klik angka).
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>

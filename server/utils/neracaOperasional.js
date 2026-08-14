@@ -1,5 +1,5 @@
 /**
- * Snapshot operasional untuk Neraca (Kas, Bank, UM, Persediaan, Stok Retur Pabrik).
+ * Snapshot operasional untuk Neraca (Kas, Bank, Piutang, UM, Persediaan, Stok Retur Pabrik).
  */
 const db = require('../database/db');
 const { toNumber } = require('./numberFormat');
@@ -7,6 +7,8 @@ const {
   getAccountBalanceAsOf,
   getOperationalAccount,
 } = require('./moneyMutation');
+const { computeNotaPayment } = require('./notaPayment');
+const { customerBillableAmount } = require('./barterHelpers');
 
 const round0 = (n) => Math.round(Number(n) || 0);
 
@@ -18,11 +20,6 @@ const promisify = (fn) =>
 
 const getBalanceAsOfP = promisify(getAccountBalanceAsOf);
 const getOperationalAccountP = promisify(getOperationalAccount);
-
-const dbGet = (sql, params = []) =>
-  new Promise((resolve, reject) => {
-    db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
-  });
 
 const dbAll = (sql, params = []) =>
   new Promise((resolve, reject) => {
@@ -210,19 +207,114 @@ async function getStokReturPabrikAsOf(asOfDate) {
   return round0(total);
 }
 
+/**
+ * Piutang Usaha = total sisa Tagihan Customer (Sales) s/d tanggal.
+ * Sumber sama dengan menu Tagihan: nota belum lunas (nominal sisa).
+ */
+async function getPiutangUsahaAsOf(asOfDate) {
+  const date = String(asOfDate || '').slice(0, 10);
+  const dateFilter = date ? ' AND o.departure_date <= ?' : '';
+  const params = date ? [date] : [];
+
+  const rows = await dbAll(
+    `SELECT
+       o.customer_name,
+       o.departure_date,
+       o.account_name,
+       SUM(COALESCE(o.revenue_before_fee, 0)) AS total_amount,
+       MAX(COALESCE(o.dp_awal, 0)) AS dp_awal,
+       MAX(COALESCE(o.sisa_dp, 0)) AS sisa_dp,
+       MAX(COALESCE(o.payment_paid_amount, 0)) AS payment_paid_amount,
+       MAX(COALESCE(o.potongan_kualitas, 0)) AS potongan_kualitas,
+       MAX(o.barter_id) AS barter_id,
+       MAX(bt.selisih) AS barter_selisih
+     FROM outgoing_stock o
+     LEFT JOIN barter_transactions bt ON bt.id = o.barter_id
+     WHERE o.customer_name <> 'KOREKSI SETEL NOL'
+       ${dateFilter}
+     GROUP BY o.customer_name, o.departure_date, o.account_name`,
+    params
+  );
+
+  let total = 0;
+  (rows || []).forEach((row) => {
+    const hasBarterTxn = Boolean(row.barter_id);
+    const totalAmount = hasBarterTxn
+      ? customerBillableAmount(row.barter_selisih)
+      : Number(row.total_amount) || 0;
+    const dpAwal = hasBarterTxn ? 0 : Number(row.dp_awal) || 0;
+    const sisaDp = hasBarterTxn ? 0 : Number(row.sisa_dp) || 0;
+    const potonganKualitas = hasBarterTxn ? 0 : Number(row.potongan_kualitas) || 0;
+    const paymentInfo = computeNotaPayment(
+      totalAmount,
+      dpAwal,
+      sisaDp,
+      row.payment_paid_amount,
+      potonganKualitas
+    );
+    if (paymentInfo.payment_status === 'paid') return;
+    total += Number(paymentInfo.nominal) || 0;
+  });
+
+  return round0(total);
+}
+
+/**
+ * Piutang Karyawan = Total Utang Karyawan (Accounting) s/d tanggal.
+ * = jumlah utang s/d tanggal − pembayaran s/d tanggal.
+ */
+async function getPiutangKaryawanAsOf(asOfDate) {
+  const date = String(asOfDate || '').slice(0, 10);
+  const params = date ? [date, date] : [];
+
+  const rows = await dbAll(
+    date
+      ? `SELECT d.amount,
+                COALESCE((
+                  SELECT SUM(p.amount)
+                  FROM employee_debt_payments p
+                  WHERE p.debt_id = d.id
+                    AND p.payment_date <= ?
+                ), 0) AS paid_as_of
+         FROM employee_debts d
+         WHERE d.debt_date <= ?`
+      : `SELECT d.amount,
+                COALESCE((
+                  SELECT SUM(p.amount)
+                  FROM employee_debt_payments p
+                  WHERE p.debt_id = d.id
+                ), 0) AS paid_as_of
+         FROM employee_debts d`,
+    params
+  );
+
+  let total = 0;
+  (rows || []).forEach((row) => {
+    const amount = Number(row.amount) || 0;
+    const paid = Number(row.paid_as_of) || 0;
+    total += Math.max(0, amount - paid);
+  });
+  return round0(total);
+}
+
 async function getNeracaOperasionalSnapshot(asOfDate) {
   const date = String(asOfDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
-  const [kasBank, um_gilingan, persediaan, stok_retur_pabrik] = await Promise.all([
-    getKasBankAsOf(date),
-    getUmGilinganAsOf(date),
-    getPersediaanAsOf(date),
-    getStokReturPabrikAsOf(date),
-  ]);
+  const [kasBank, um_gilingan, persediaan, stok_retur_pabrik, piutang_usaha, piutang_karyawan] =
+    await Promise.all([
+      getKasBankAsOf(date),
+      getUmGilinganAsOf(date),
+      getPersediaanAsOf(date),
+      getStokReturPabrikAsOf(date),
+      getPiutangUsahaAsOf(date),
+      getPiutangKaryawanAsOf(date),
+    ]);
 
   return {
     as_of_date: date,
     kas: kasBank.kas,
     bank: kasBank.bank,
+    piutang_usaha,
+    piutang_karyawan,
     um_gilingan,
     persediaan,
     stok_retur_pabrik,
@@ -236,4 +328,6 @@ module.exports = {
   getUmGilinganAsOf,
   getPersediaanAsOf,
   getStokReturPabrikAsOf,
+  getPiutangUsahaAsOf,
+  getPiutangKaryawanAsOf,
 };
