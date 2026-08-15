@@ -13,6 +13,7 @@ interface SupplierTagihan {
   supplier_name: string;
   arrival_date: string;
   code: string;
+  supplier_code?: string;
   nama_rekening: string;
   nama_bank: string;
   nomor_rekening: string;
@@ -153,6 +154,7 @@ const TagihanSupplier: React.FC = () => {
         params: {
           supplier_name: item.supplier_name,
           arrival_date: item.arrival_date,
+          supplier_code: item.supplier_code || item.code || '',
         },
       });
       setNotaDetail(response.data);
@@ -210,6 +212,7 @@ const TagihanSupplier: React.FC = () => {
         await axios.put('/api/manager/tagihan-supplier/lunas', {
           supplier_name: confirmItem.supplier_name,
           arrival_date: confirmItem.arrival_date,
+          supplier_code: confirmItem.supplier_code || confirmItem.code || '',
         });
       } else {
         const amount = parsePartialAmount(partialAmount);
@@ -225,6 +228,7 @@ const TagihanSupplier: React.FC = () => {
         await axios.put('/api/manager/tagihan-supplier/bayar-sebagian', {
           supplier_name: confirmItem.supplier_name,
           arrival_date: confirmItem.arrival_date,
+          supplier_code: confirmItem.supplier_code || confirmItem.code || '',
           amount,
         });
       }
@@ -467,7 +471,7 @@ const TagihanSupplier: React.FC = () => {
             ) : (
               filteredList.map((item, index) => (
                 <tr
-                  key={`${item.supplier_name}_${item.arrival_date}`}
+                  key={`${item.supplier_name}_${item.arrival_date}_${item.supplier_code || item.code || ''}`}
                   className="tagihan-row-clickable"
                   onClick={() => openNotaDetail(item)}
                 >
