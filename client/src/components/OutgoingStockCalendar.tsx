@@ -308,6 +308,13 @@ const emptyFormItem = () => ({
   stock_cut: false
 });
 
+const emptyBarterInItem = () => ({
+  product_name: '',
+  weight: '',
+  quantity: '',
+  price: '',
+});
+
 const OutgoingStockCalendar: React.FC = () => {
   const { t } = useLanguage();
   const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
@@ -481,6 +488,8 @@ const OutgoingStockCalendar: React.FC = () => {
     ongkos_kirim: '',
     items: [emptyFormItem()]
   });
+  const [barterInItems, setBarterInItems] = useState([emptyBarterInItem()]);
+  const [linkedBarterId, setLinkedBarterId] = useState<number | null>(null);
 
   useEffect(() => {
     fetchDatesWithData();
@@ -719,7 +728,10 @@ const OutgoingStockCalendar: React.FC = () => {
 
   const buildNotaQuery = (customer: CustomerGroup) => {
     const params = new URLSearchParams();
-    if (customer.nota_uid && !String(customer.nota_uid).startsWith('legacy:')) {
+    // Kunci sama Tagihan: customer + tanggal + akun
+    if (customer.account_name) {
+      params.set('account_name', String(customer.account_name));
+    } else if (customer.nota_uid && !String(customer.nota_uid).startsWith('legacy:')) {
       params.set('nota_uid', String(customer.nota_uid));
     } else if (customer.legacy_item_ids && customer.legacy_item_ids.length > 0) {
       params.set('ids', customer.legacy_item_ids.join(','));
@@ -901,6 +913,42 @@ const OutgoingStockCalendar: React.FC = () => {
       jenis_kendaraan: firstItem.jenis_kendaraan || '',
       plat_nomor: firstItem.plat_nomor || '',
     });
+
+    const barterId =
+      Number(firstItem.barter_id) ||
+      items.map((it) => Number(it.barter_id)).find((id) => Number.isFinite(id) && id > 0) ||
+      null;
+    setLinkedBarterId(barterId || null);
+    if (barterId) {
+      try {
+        const barterRes = await axios.get(`/api/sales/barter/${barterId}`);
+        const inRows = (barterRes.data?.data?.items || []).filter(
+          (it: any) => String(it.direction) === 'in'
+        );
+        if (inRows.length > 0) {
+          setBarterInItems(
+            inRows.map((it: any) => ({
+              product_name: String(it.product_name || ''),
+              weight: String(it.weight ?? ''),
+              quantity: String(it.quantity ?? ''),
+              price: String(it.price ?? ''),
+            }))
+          );
+        } else {
+          setBarterInItems([emptyBarterInItem()]);
+        }
+      } catch (error) {
+        console.error('Error loading barter in items:', error);
+        setBarterInItems([emptyBarterInItem()]);
+      }
+    } else if (
+      Boolean(firstItem.is_barter) ||
+      items.some((it) => it.is_barter)
+    ) {
+      setBarterInItems([emptyBarterInItem()]);
+    } else {
+      setBarterInItems([emptyBarterInItem()]);
+    }
   };
 
   const handleEditCustomer = async (customer: CustomerGroup, e: React.MouseEvent) => {
@@ -2078,6 +2126,8 @@ const OutgoingStockCalendar: React.FC = () => {
         setToast({ message: 'Data berhasil diupdate!', type: 'success' });
         setEditingCustomerContext(null);
         setShowNewForm(false);
+        setLinkedBarterId(null);
+        setBarterInItems([emptyBarterInItem()]);
         setSuratJalanData({ nama_sopir: '', jenis_kendaraan: '', plat_nomor: '' });
         setFormData({
           customer_name: '',
@@ -2105,6 +2155,71 @@ const OutgoingStockCalendar: React.FC = () => {
 
     try {
       const itemsWithProduct = formData.items.filter((item) => item.product_name && item.product_name.trim() !== '');
+      const barterInFilled = barterInItems.filter((row) => {
+        const name = String(row.product_name || '').trim();
+        const weight = parseFloat(String(row.weight).replace(',', '.')) || 0;
+        return name && weight > 0;
+      });
+
+      // Catatan baru + barter + isi tabel masuk → simpan sebagai transaksi barter lengkap
+      if (formData.is_barter && barterInFilled.length > 0) {
+        if (itemsWithProduct.length === 0) {
+          setToast({ message: 'Harap tambahkan minimal satu barang keluar', type: 'error' });
+          return;
+        }
+        try {
+          await axios.post('/api/sales/barter', {
+            customer_name: formData.customer_name,
+            customer_address: formData.customer_address || '',
+            barter_date: formData.departure_date,
+            account_name: formData.account_name,
+            notes: 'Dicatat dari Stok Keluar (barter)',
+            items_out: itemsWithProduct.map((item) => ({
+              product_name: item.product_name,
+              weight: parseFloat(item.weight) || 0,
+              quantity: parseFloat(item.quantity) || 0,
+              price: parseFloat(item.sell_price) || 0,
+              supplier_code: (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
+                ? joinSupplierCodesForSave(item.selected_supplier_codes)
+                : String(item.supplier_code || '').trim() || null,
+            })),
+            items_in: barterInFilled.map((row) => ({
+              product_name: String(row.product_name).trim(),
+              weight: parseFloat(String(row.weight).replace(',', '.')) || 0,
+              quantity: parseFloat(String(row.quantity).replace(',', '.')) || 0,
+              price: parseFloat(String(row.price).replace(',', '.')) || 0,
+            })),
+          });
+          setToast({ message: 'Transaksi barter berhasil disimpan!', type: 'success' });
+          setShowNewForm(false);
+          setEditingCustomerContext(null);
+          setLinkedBarterId(null);
+          setBarterInItems([emptyBarterInItem()]);
+          setSuratJalanData({ nama_sopir: '', jenis_kendaraan: '', plat_nomor: '' });
+          setFormData({
+            customer_name: '',
+            customer_address: '',
+            departure_date: '',
+            account_name: '',
+            is_barter: false,
+            dp_awal: '',
+            sisa_dp: '',
+            ongkos_kirim: '',
+            items: [emptyFormItem()],
+          });
+          setStockOptions({});
+          fetchDatesWithData();
+          const refreshedDate = formData.departure_date || selectedDate;
+          if (refreshedDate) {
+            setSelectedDate(refreshedDate);
+            fetchCustomersByDate(refreshedDate);
+          }
+        } catch (error: any) {
+          setToast({ message: error.response?.data?.error || 'Error menyimpan barter', type: 'error' });
+        }
+        return;
+      }
+
       for (const item of itemsWithProduct) {
         const codes = (item.selected_supplier_codes && item.selected_supplier_codes.length > 0)
           ? item.selected_supplier_codes
@@ -2165,6 +2280,8 @@ const OutgoingStockCalendar: React.FC = () => {
       incrementSavedNoteNumber(formData.departure_date);
       setToast({ message: 'Data berhasil disimpan!', type: 'success' });
       setShowNewForm(false);
+      setLinkedBarterId(null);
+      setBarterInItems([emptyBarterInItem()]);
       setSuratJalanData({
         nama_sopir: '',
         jenis_kendaraan: '',
@@ -2249,6 +2366,30 @@ const OutgoingStockCalendar: React.FC = () => {
         stock_cut: true
       }]
     });
+    setLinkedBarterId(Number(item.barter_id) || null);
+    setBarterInItems([emptyBarterInItem()]);
+    if (item.barter_id) {
+      try {
+        const barterRes = await axios.get(`/api/sales/barter/${item.barter_id}`);
+        const inRows = (barterRes.data?.data?.items || []).filter(
+          (it: any) => String(it.direction) === 'in'
+        );
+        if (inRows.length > 0) {
+          setBarterInItems(
+            inRows.map((it: any) => ({
+              product_name: String(it.product_name || ''),
+              weight: String(it.weight ?? ''),
+              quantity: String(it.quantity ?? ''),
+              price: String(it.price ?? ''),
+            }))
+          );
+        }
+      } catch (error) {
+        console.error('Error loading barter in items for single edit:', error);
+      }
+    } else if (item.is_barter) {
+      setBarterInItems([emptyBarterInItem()]);
+    }
     setSuratJalanData({
       nama_sopir: item.nama_sopir || '',
       jenis_kendaraan: item.jenis_kendaraan || '',
@@ -2404,7 +2545,7 @@ const OutgoingStockCalendar: React.FC = () => {
         ) : (
           <div className="customers-list">
             {customers.map((customer, index) => (
-              <div key={customer.nota_uid || `${customer.customer_name}-${customer.account_name}-${index}`} className="customer-item">
+              <div key={`${customer.customer_name}-${customer.account_name}-${index}`} className="customer-item">
                 <div
                   className="customer-name"
                   onClick={() => handleCustomerClick(customer)}
@@ -2648,6 +2789,8 @@ const OutgoingStockCalendar: React.FC = () => {
             setShowNewForm(false);
             setEditingItem(null);
             setEditingCustomerContext(null);
+            setLinkedBarterId(null);
+            setBarterInItems([emptyBarterInItem()]);
           }}
         >
           ← Kembali
@@ -2729,12 +2872,20 @@ const OutgoingStockCalendar: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={formData.is_barter}
-                    onChange={(e) => setFormData({ ...formData, is_barter: e.target.checked })}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setFormData({ ...formData, is_barter: checked });
+                      if (checked) {
+                        setBarterInItems((prev) =>
+                          prev.length > 0 ? prev : [emptyBarterInItem()]
+                        );
+                      }
+                    }}
                   />
                   <span>Transaksi ini barter</span>
                 </label>
                 <small className="barter-checkbox-hint">
-                  Bisa diubah kapan saja; status ikut tampil di Tagihan.
+                  Centang untuk menandai barter dan mengisi tabel barang diterima dari customer.
                 </small>
               </div>
             </div>
@@ -2984,6 +3135,156 @@ const OutgoingStockCalendar: React.FC = () => {
                 </button>
               </div>
           </div>
+
+          {formData.is_barter && (
+            <div className="form-section barter-in-section">
+              <h3>Tabel Barang Barter (Diterima dari Customer)</h3>
+              <p className="barter-in-hint">
+                Isi barang yang diterima sebagai tukar. Pada catatan baru, isi tabel ini agar sistem
+                menyimpan barter lengkap (keluar + masuk). Status barter juga tampil di Tagihan.
+              </p>
+              <div className="table-container outgoing-form-table-wrap">
+                <table className="outgoing-form-table barter-in-table">
+                  <thead>
+                    <tr>
+                      <th>No</th>
+                      <th>Produk</th>
+                      <th>Berat (kg)</th>
+                      <th>Karung</th>
+                      <th>Harga / kg</th>
+                      <th>Nilai</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {barterInItems.map((row, index) => {
+                      const weight = parseFloat(String(row.weight).replace(',', '.')) || 0;
+                      const price = parseFloat(String(row.price).replace(',', '.')) || 0;
+                      const nilai = weight * price;
+                      return (
+                        <tr key={`barter-in-${index}`}>
+                          <td>{index + 1}</td>
+                          <td>
+                            <SearchableSelect
+                              className="compact"
+                              value={row.product_name}
+                              onChange={(value) => {
+                                setBarterInItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === index ? { ...r, product_name: value } : r
+                                  )
+                                );
+                              }}
+                              placeholder="Pilih Produk"
+                              searchPlaceholder="Cari jenis barang…"
+                              options={[
+                                ...(row.product_name &&
+                                !productTypes.some((p) => p.name === row.product_name)
+                                  ? [{ value: row.product_name, label: row.product_name }]
+                                  : []),
+                                ...productTypes.map((p) => ({
+                                  value: p.name,
+                                  label: p.name,
+                                })),
+                              ]}
+                              disabled={Boolean(linkedBarterId)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={row.weight}
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                setBarterInItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === index ? { ...r, weight: value } : r
+                                  )
+                                );
+                              }}
+                              placeholder="0"
+                              disabled={Boolean(linkedBarterId)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              value={row.quantity}
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                setBarterInItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === index ? { ...r, quantity: value } : r
+                                  )
+                                );
+                              }}
+                              placeholder="0"
+                              disabled={Boolean(linkedBarterId)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={row.price}
+                              onChange={(e) => {
+                                const value = e.target.value;
+                                setBarterInItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === index ? { ...r, price: value } : r
+                                  )
+                                );
+                              }}
+                              placeholder="0"
+                              disabled={Boolean(linkedBarterId)}
+                            />
+                          </td>
+                          <td className="revenue-cell">
+                            Rp {Math.round(nilai).toLocaleString('id-ID')}
+                          </td>
+                          <td>
+                            {!linkedBarterId && (
+                              <button
+                                type="button"
+                                className="btn-remove-row"
+                                onClick={() => {
+                                  setBarterInItems((prev) =>
+                                    prev.length <= 1
+                                      ? [emptyBarterInItem()]
+                                      : prev.filter((_, i) => i !== index)
+                                  );
+                                }}
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {!linkedBarterId && (
+                <button
+                  type="button"
+                  className="btn-add-row"
+                  onClick={() => setBarterInItems((prev) => [...prev, emptyBarterInItem()])}
+                >
+                  + Tambah Barang Barter
+                </button>
+              )}
+              {linkedBarterId && (
+                <small className="barter-in-hint">
+                  Barang masuk dari transaksi barter terkait (ID {linkedBarterId}). Ubah lewat menu Barter.
+                </small>
+              )}
+            </div>
+          )}
 
           {openSupplierDropdown !== null && formData.items[openSupplierDropdown] && (
             (() => {
@@ -3397,6 +3698,8 @@ const OutgoingStockCalendar: React.FC = () => {
   const handleOpenNewForm = () => {
     setEditingItem(null);
     setEditingCustomerContext(null);
+    setLinkedBarterId(null);
+    setBarterInItems([emptyBarterInItem()]);
     setFormData({
       customer_name: '',
       customer_address: '',

@@ -903,60 +903,16 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
         return res.status(500).json({ error: 'Error mengambil data' });
       }
 
-      const toMs = (value) => {
-        const t = new Date(value).getTime();
-        return Number.isFinite(t) ? t : 0;
-      };
-
-      // Satu simpanan form = satu nota (nota_uid). Data lama tanpa uid: cluster per customer+akun+waktu dekat.
+      // Samakan kunci Tagihan: satu kartu = customer + akun (semua nota_uid digabung).
       const groupMap = new Map();
-      const legacyClusters = [];
 
       (rows || []).forEach((row) => {
-        const uid = String(row.nota_uid || '').trim();
-        if (uid) {
-          if (!groupMap.has(uid)) {
-            groupMap.set(uid, {
-              customer_name: row.customer_name,
-              account_name: row.account_name,
-              nota_uid: uid,
-              items: [],
-              total_weight: 0,
-              total_quantity: 0,
-              total_revenue: 0,
-              is_barter: false,
-              barter_id: null,
-              is_direct_return_ship: false,
-            });
-          }
-          const group = groupMap.get(uid);
-          group.items.push(row);
-          if (row.barter_id || toBarterFlag(row.is_barter) === 1) {
-            group.is_barter = true;
-            if (row.barter_id) group.barter_id = row.barter_id;
-          }
-          if (Number(row.bypass_warehouse) === 1 || row.bypass_warehouse === true || row.source_factory_return_id) {
-            group.is_direct_return_ship = true;
-          }
-          group.total_weight += toNumber(row.weight);
-          group.total_quantity += toNumber(row.quantity);
-          group.total_revenue += toNumber(row.revenue_after_fee);
-          return;
-        }
-
-        const createdMs = toMs(row.created_at);
-        let cluster = legacyClusters.find(
-          (c) =>
-            c.customer_name === row.customer_name &&
-            c.account_name === row.account_name &&
-            Math.abs(createdMs - c.anchorMs) <= 120000
-        );
-        if (!cluster) {
-          cluster = {
+        const key = `${row.customer_name}\0${row.account_name || ''}`;
+        if (!groupMap.has(key)) {
+          groupMap.set(key, {
             customer_name: row.customer_name,
             account_name: row.account_name,
             nota_uid: null,
-            anchorMs: createdMs,
             items: [],
             total_weight: 0,
             total_quantity: 0,
@@ -964,45 +920,50 @@ router.get('/outgoing-stock/by-date/:date', (req, res) => {
             is_barter: false,
             barter_id: null,
             is_direct_return_ship: false,
-          };
-          legacyClusters.push(cluster);
+          });
         }
-        cluster.items.push(row);
+        const group = groupMap.get(key);
+        group.items.push(row);
+        const uid = String(row.nota_uid || '').trim();
+        if (uid && !group.nota_uid) {
+          group.nota_uid = uid;
+        } else if (uid && group.nota_uid && group.nota_uid !== uid) {
+          // Beberapa simpanan terpisah — tetap satu kartu; edit memakai account_name
+          group.nota_uid = group.nota_uid;
+        }
         if (row.barter_id || toBarterFlag(row.is_barter) === 1) {
-          cluster.is_barter = true;
-          if (row.barter_id) cluster.barter_id = row.barter_id;
+          group.is_barter = true;
+          if (row.barter_id) group.barter_id = row.barter_id;
         }
         if (Number(row.bypass_warehouse) === 1 || row.bypass_warehouse === true || row.source_factory_return_id) {
-          cluster.is_direct_return_ship = true;
+          group.is_direct_return_ship = true;
         }
-        cluster.total_weight += toNumber(row.weight);
-        cluster.total_quantity += toNumber(row.quantity);
-        cluster.total_revenue += toNumber(row.revenue_after_fee);
+        group.total_weight += toNumber(row.weight);
+        group.total_quantity += toNumber(row.quantity);
+        group.total_revenue += toNumber(row.revenue_after_fee);
       });
 
-      const customers = [
-        ...Array.from(groupMap.values()),
-        ...legacyClusters.map((c, idx) => ({
-          ...c,
-          // kunci stabil untuk edit/hapus data lama tanpa nota_uid
-          nota_uid: `legacy:${c.customer_name}|${c.account_name}|${c.anchorMs}|${idx}`,
-          legacy_item_ids: c.items.map((it) => it.id),
-        })),
-      ].sort((a, b) => {
-        const nameCmp = String(a.customer_name || '').localeCompare(String(b.customer_name || ''));
-        if (nameCmp !== 0) return nameCmp;
-        return String(a.account_name || '').localeCompare(String(b.account_name || ''));
-      });
+      const customers = Array.from(groupMap.values())
+        .map((g) => ({
+          ...g,
+          legacy_item_ids: g.items.map((it) => it.id),
+        }))
+        .sort((a, b) => {
+          const nameCmp = String(a.customer_name || '').localeCompare(String(b.customer_name || ''));
+          if (nameCmp !== 0) return nameCmp;
+          return String(a.account_name || '').localeCompare(String(b.account_name || ''));
+        });
 
       res.json({ data: customers });
     }
   );
 });
 
-// Get outgoing stock by date and customer (opsional filter nota_uid / ids)
+// Get outgoing stock by date and customer (filter account_name / nota_uid / ids)
 router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   const { date, customer } = req.params;
   const decodedCustomer = decodeURIComponent(customer);
+  const accountName = String(req.query.account_name || '').trim();
   const notaUid = String(req.query.nota_uid || '').trim();
   const idsRaw = String(req.query.ids || '').trim();
   const ids = idsRaw
@@ -1021,7 +982,11 @@ router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
          AND COALESCE(o.tt_manual, 0) = 0`;
     const params = [date, decodedCustomer];
 
-    if (notaUid && !notaUid.startsWith('legacy:')) {
+    // account_name = kunci sama Tagihan (utamakan di atas nota_uid)
+    if (accountName) {
+      sql += ' AND o.account_name = ?';
+      params.push(accountName);
+    } else if (notaUid && !notaUid.startsWith('legacy:')) {
       sql += ' AND o.nota_uid = ?';
       params.push(notaUid);
     } else if (ids.length > 0) {
@@ -1040,19 +1005,26 @@ router.get('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   });
 });
 
-// Delete outgoing stock for a customer on a date (opsional satu nota saja)
+// Delete outgoing stock for a customer on a date (opsional filter akun / nota)
 router.delete('/outgoing-stock/by-date-customer/:date/:customer', (req, res) => {
   const { date, customer } = req.params;
   const decodedCustomer = decodeURIComponent(customer);
+  const accountName = String(req.query.account_name || '').trim();
   const notaUid = String(req.query.nota_uid || '').trim();
   const idsRaw = String(req.query.ids || '').trim();
   const ids = idsRaw
     ? idsRaw.split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)
     : [];
 
-  let sql = 'SELECT id, product_name, weight, departure_date, customer_name, barter_id FROM outgoing_stock WHERE departure_date = ? AND customer_name = ?';
+  let sql = `SELECT id, product_name, weight, departure_date, customer_name, barter_id
+             FROM outgoing_stock
+             WHERE departure_date = ? AND customer_name = ?
+               AND COALESCE(tt_manual, 0) = 0`;
   const params = [date, decodedCustomer];
-  if (notaUid && !notaUid.startsWith('legacy:')) {
+  if (accountName) {
+    sql += ' AND account_name = ?';
+    params.push(accountName);
+  } else if (notaUid && !notaUid.startsWith('legacy:')) {
     sql += ' AND nota_uid = ?';
     params.push(notaUid);
   } else if (ids.length > 0) {
