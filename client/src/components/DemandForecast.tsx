@@ -290,20 +290,51 @@ const DemandForecast: React.FC = () => {
   };
 
   const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
 
     setImporting(true);
+    let totalSaved = 0;
+    const errors: string[] = [];
+
     try {
-      const fileBase64 = await readFileAsBase64(file);
-      const response = await axios.post(`${API_BASE}/import`, {
-        file_base64: fileBase64,
-        unit: importUnit
-      });
-      notify('success', response.data.message || 'Import selesai');
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        try {
+          const fileBase64 = await readFileAsBase64(file);
+          const response = await axios.post(`${API_BASE}/import`, {
+            file_base64: fileBase64,
+            unit: importUnit,
+          });
+          const saved = Number(response.data?.saved);
+          if (Number.isFinite(saved) && saved > 0) {
+            totalSaved += saved;
+          } else {
+            const match = String(response.data?.message || '').match(/(\d+)/);
+            totalSaved += match ? Number(match[1]) : 0;
+          }
+        } catch (error) {
+          errors.push(`${file.name}: ${extractErrorMessage(error, 'gagal')}`);
+        }
+      }
+
       await fetchDemand();
-    } catch (error) {
-      notify('error', extractErrorMessage(error, 'Gagal import file'));
+
+      if (errors.length === 0) {
+        notify(
+          'success',
+          files.length === 1
+            ? `${totalSaved} baris demand berhasil diimport`
+            : `${files.length} file berhasil diimport (${totalSaved} baris)`
+        );
+      } else if (errors.length < files.length) {
+        notify(
+          'success',
+          `${files.length - errors.length}/${files.length} file berhasil (${totalSaved} baris). Gagal: ${errors.join('; ')}`
+        );
+      } else {
+        notify('error', `Semua file gagal diimport. ${errors.join('; ')}`);
+      }
     } finally {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -460,9 +491,10 @@ const DemandForecast: React.FC = () => {
       <div className="df-card">
         <h3>Import Data</h3>
         <p className="df-card-subtitle">
-          Mendukung file .xlsx, .xls, dan .csv. Format bulanan: kolom jenis barang + kolom per bulan
-          ("Januari 2025", "Februari 2025", ...), atau format baris: Jenis Barang, Tanggal, Jumlah.
-          Pilih satuan Kg bila file memakai kilogram (otomatis dibagi 1.000 menjadi ton).
+          Mendukung file .xlsx, .xls, dan .csv (bisa pilih lebih dari satu sekaligus). Format bulanan:
+          kolom jenis barang + kolom per bulan ("Januari 2025", "Februari 2025", ...), atau format baris:
+          Jenis Barang, Tanggal, Jumlah. Pilih satuan Kg bila file memakai kilogram (otomatis dibagi
+          1.000 menjadi ton).
         </p>
         <div className="df-form-grid">
           <div className="form-group">
@@ -479,12 +511,17 @@ const DemandForecast: React.FC = () => {
               className="df-file-input"
               type="file"
               accept=".xlsx,.xls,.csv"
+              multiple
               onChange={handleImport}
               disabled={importing}
             />
           </div>
         </div>
-        {importing && <p className="df-hint" style={{ marginTop: 12 }}>Mengunggah dan memproses file...</p>}
+        {importing && (
+          <p className="df-hint" style={{ marginTop: 12 }}>
+            Mengunggah dan memproses file...
+          </p>
+        )}
       </div>
 
       <div className="df-card">
