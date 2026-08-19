@@ -100,11 +100,15 @@ const Tagihan: React.FC = () => {
   const [ttEditMode, setTtEditMode] = useState(false);
   const [ttPrinting, setTtPrinting] = useState(false);
   const [openReturMenuId, setOpenReturMenuId] = useState<number | null>(null);
+  const [returMenuPos, setReturMenuPos] = useState<{ top: number; left: number; openUp: boolean } | null>(
+    null
+  );
   const [returPartialRow, setReturPartialRow] = useState<TtFormRow | null>(null);
   const [returPartialKg, setReturPartialKg] = useState('');
   const [returPartialBall, setReturPartialBall] = useState('');
   const [returPartialError, setReturPartialError] = useState('');
   const returMenuRef = useRef<HTMLDivElement | null>(null);
+  const returButtonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const ttTempIdRef = useRef(-1);
   const [productTypes, setProductTypes] = useState<Array<{ id: number; name: string }>>([]);
 
@@ -116,14 +120,44 @@ const Tagihan: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (openReturMenuId == null) return;
+    if (openReturMenuId == null) {
+      setReturMenuPos(null);
+      return;
+    }
+    const btn = returButtonRefs.current.get(openReturMenuId);
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const menuHeight = 96;
+      const openUp = rect.bottom + menuHeight + 8 > window.innerHeight;
+      const top = openUp ? rect.top - menuHeight - 4 : rect.bottom + 4;
+      const left = Math.min(rect.right - 150, window.innerWidth - 160);
+      setReturMenuPos({ top: Math.max(8, top), left: Math.max(8, left), openUp });
+    }
     const handleClickOutside = (event: MouseEvent) => {
       if (returMenuRef.current && !returMenuRef.current.contains(event.target as Node)) {
+        const btnEl = returButtonRefs.current.get(openReturMenuId);
+        if (btnEl && btnEl.contains(event.target as Node)) return;
         setOpenReturMenuId(null);
       }
     };
+    const handleReposition = () => {
+      const b = returButtonRefs.current.get(openReturMenuId);
+      if (!b) return;
+      const rect = b.getBoundingClientRect();
+      const menuHeight = 96;
+      const openUp = rect.bottom + menuHeight + 8 > window.innerHeight;
+      const top = openUp ? rect.top - menuHeight - 4 : rect.bottom + 4;
+      const left = Math.min(rect.right - 150, window.innerWidth - 160);
+      setReturMenuPos({ top: Math.max(8, top), left: Math.max(8, left), openUp });
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+    };
   }, [openReturMenuId]);
 
   useEffect(() => {
@@ -1149,13 +1183,14 @@ const Tagihan: React.FC = () => {
                                 </td>
                                 <td className="tt-retur-cell">
                                   {!row.isNew && row.weight > 0 ? (
-                                    <div
-                                      className="tt-retur-wrap"
-                                      ref={openReturMenuId === row.id ? returMenuRef : null}
-                                    >
+                                    <div className="tt-retur-wrap">
                                       <button
                                         type="button"
                                         className="btn-tt-retur"
+                                        ref={(el) => {
+                                          if (el) returButtonRefs.current.set(row.id, el);
+                                          else returButtonRefs.current.delete(row.id);
+                                        }}
                                         onClick={() =>
                                           setOpenReturMenuId((prev) => (prev === row.id ? null : row.id))
                                         }
@@ -1163,8 +1198,15 @@ const Tagihan: React.FC = () => {
                                       >
                                         Retur
                                       </button>
-                                      {openReturMenuId === row.id && (
-                                        <div className="tt-retur-menu">
+                                      {openReturMenuId === row.id && returMenuPos && (
+                                        <div
+                                          className={`tt-retur-menu${returMenuPos.openUp ? ' tt-retur-menu-up' : ''}`}
+                                          ref={returMenuRef}
+                                          style={{
+                                            top: returMenuPos.top,
+                                            left: returMenuPos.left,
+                                          }}
+                                        >
                                           <button type="button" onClick={() => handleReturSemua(row)}>
                                             Retur Semua
                                           </button>

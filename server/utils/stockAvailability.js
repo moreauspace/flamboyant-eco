@@ -29,7 +29,7 @@ const isRegularIncomingLot = (row) => {
  * Match outgoing supplier code to incoming lot code.
  * - NG-27 ↔ NG-27 exact
  * - BB31 ↔ BB-31 (abaikan tanda strip)
- * - NG ↔ NG-27 (prefix tanpa hari)
+ * - NG ↔ NG-27 (prefix tanpa hari) — untuk pencarian / filter UI
  * - NG-27 ≠ NG-20 (beda nota / beda hari)
  */
 const codesMatch = (a, b) => {
@@ -58,6 +58,23 @@ const codesMatch = (a, b) => {
   if (leftHasDay && !rightHasDay && rightCore === leftBase) return true;
 
   return false;
+};
+
+/** Exact / compact only — jangan pakai match prefix (PB ≠ PB-18) saat hitung sisa lot. */
+const codesMatchStrict = (a, b) => {
+  const left = normalizeCode(a);
+  const right = normalizeCode(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+
+  const stripReturn = (value) => value.replace(/^R-/, '');
+  const leftCore = stripReturn(left);
+  const rightCore = stripReturn(right);
+  if (leftCore && leftCore === rightCore) return true;
+
+  const leftCompact = leftCore.replace(/-/g, '');
+  const rightCompact = rightCore.replace(/-/g, '');
+  return Boolean(leftCompact && leftCompact === rightCompact);
 };
 
 /** Kode tampilan untuk lot retur gudang: R-... */
@@ -190,8 +207,9 @@ const groupIncomingLotsByProduct = (incomingRows) => {
 
 const soldForLotCode = (soldMap, productName, code) => {
   const exact = soldMap.get(productCodeKey(productName, code));
-  if (exact) return exact;
-  // Fallback: scan keys for loose code match under same product
+  if (exact) return { weight: exact.weight, karung: exact.karung };
+
+  // Hanya exact/compact (PB18≡PB-18). Jangan tarik prefix "PB" ke setiap lot PB-*.
   const product = normalizeName(productName);
   const prefix = `${product}|`;
   let weight = 0;
@@ -200,13 +218,70 @@ const soldForLotCode = (soldMap, productName, code) => {
   soldMap.forEach((value, key) => {
     if (!key.startsWith(prefix)) return;
     const soldCode = key.slice(prefix.length);
-    if (codesMatch(soldCode, code) || (!soldCode && !code)) {
+    if (!soldCode) return;
+    if (codesMatchStrict(soldCode, code)) {
       weight += value.weight;
       karung += value.karung;
       matched = true;
     }
   });
   return matched ? { weight, karung } : { weight: 0, karung: 0 };
+};
+
+/** Prefix-only OUT (mis. "PB") — alokasi FIFO sekali ke lot yang base-nya cocok. */
+const applyPrefixOnlySoldToLots = (lots, soldMap, productName) => {
+  const product = normalizeName(productName);
+  const prefix = `${product}|`;
+  const prefixSales = [];
+
+  soldMap.forEach((value, key) => {
+    if (!key.startsWith(prefix)) return;
+    const soldCode = key.slice(prefix.length);
+    if (!soldCode || hasDaySuffix(soldCode)) return;
+    // Skip jika sudah exact-match ke suatu lot (ditangani soldForLotCode)
+    const hasExactLot = (lots || []).some((lot) => codesMatchStrict(lot.code, soldCode));
+    if (hasExactLot) return;
+    prefixSales.push({ code: soldCode, weight: value.weight, karung: value.karung });
+  });
+
+  if (prefixSales.length === 0) return lots || [];
+
+  let working = (lots || []).map((lot) => ({ ...lot }));
+  prefixSales.forEach((sale) => {
+    const targets = working
+      .filter((lot) => {
+        const lotCode = normalizeCode(lot.code);
+        if (!lotCode) return false;
+        return codesMatch(sale.code, lotCode);
+      })
+      .sort((a, b) => {
+        const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
+        if (dateCmp !== 0) return dateCmp;
+        return (toNumber(a.id) || 0) - (toNumber(b.id) || 0);
+      });
+
+    let remW = sale.weight;
+    let remK = sale.karung;
+    targets.forEach((target) => {
+      const idx = working.findIndex((l) => Number(l.id) === Number(target.id));
+      if (idx < 0 || remW < 0.0001) return;
+      const cur = working[idx];
+      const cutW = Math.min(toNumber(cur.remaining_weight), remW);
+      remW = Math.max(0, remW - cutW);
+      const cutK =
+        toNumber(cur.remaining_karung) > 0
+          ? Math.min(toNumber(cur.remaining_karung), Math.round(remK))
+          : 0;
+      remK = Math.max(0, remK - cutK);
+      working[idx] = {
+        ...cur,
+        remaining_weight: Math.max(0, Math.round((toNumber(cur.remaining_weight) - cutW) * 1000) / 1000),
+        remaining_karung: Math.max(0, toNumber(cur.remaining_karung) - cutK),
+      };
+    });
+  });
+
+  return working;
 };
 
 /** Attach remaining_* fields to incoming lots based on outgoing sales. */
@@ -218,8 +293,7 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   groups.forEach((lots, key) => {
     const [, codePart] = key.split('|');
     const productName = lots[0]?.goods_name || '';
-    // Keluar tanpa kode tidak dipotong di sini — ditangani FIFO di bawah (agar Koreksi Setel Nol
-    // juga mengurangi sisa lot ber-kode, dan tidak double-count lot tanpa kode).
+    // Keluar tanpa kode / prefix longgar ditangani terpisah di bawah.
     const sold = codePart
       ? soldForLotCode(soldMap, productName, codePart)
       : { weight: 0, karung: 0 };
@@ -227,8 +301,22 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
     result.push(...withRemaining);
   });
 
+  // Prefix-only OUT (PB tanpa hari): potong FIFO antar lot yang cocok, sekali saja.
+  const byProductAfterCoded = new Map();
+  result.forEach((lot) => {
+    if (!isRegularIncomingLot(lot)) return;
+    const product = normalizeName(lot.goods_name);
+    if (!byProductAfterCoded.has(product)) byProductAfterCoded.set(product, []);
+    byProductAfterCoded.get(product).push(lot);
+  });
+  const afterPrefix = [];
+  byProductAfterCoded.forEach((lots, product) => {
+    afterPrefix.push(...applyPrefixOnlySoldToLots(lots, soldMap, product));
+  });
+
   // Uncoded sales (tanpa kode supplier, mis. koreksi Samakan ke fisik):
-  // potong sisa lot FIFO per produk. Jangan hitung kunci kode kosong sebagai "coded".
+  // potong sisa lot TANPA kode-hari dulu. Lot ber-kode hari (PB-18) hanya berkurang
+  // jika memang ada OUT yang menyebut kode itu — agar "belum dipotong" tetap utuh.
   const soldByProduct = buildSoldByProduct(outgoingRows);
   const codedSoldByProduct = new Map();
   soldMap.forEach((value, key) => {
@@ -243,7 +331,7 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   });
 
   const byProduct = new Map();
-  result.filter((lot) => isRegularIncomingLot(lot)).forEach((lot) => {
+  afterPrefix.forEach((lot) => {
     const product = normalizeName(lot.goods_name);
     if (!byProduct.has(product)) byProduct.set(product, []);
     byProduct.get(product).push(lot);
@@ -253,20 +341,25 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   byProduct.forEach((lots, product) => {
     const totalSold = soldByProduct.get(product) || { weight: 0, karung: 0 };
     const codedSold = codedSoldByProduct.get(product) || { weight: 0, karung: 0 };
-    // Koreksi Samakan ke fisik = keluar tanpa kode → kunci product|''
     const emptyKeySold = soldMap.get(productCodeKey(product, '')) || { weight: 0, karung: 0 };
-    const useWeight = emptyKeySold.weight > 0.0001
-      ? emptyKeySold.weight
-      : Math.max(0, totalSold.weight - codedSold.weight);
-    const useKarung = emptyKeySold.weight > 0.0001
-      ? emptyKeySold.karung
-      : Math.max(0, totalSold.karung - codedSold.karung);
+    const useWeight =
+      emptyKeySold.weight > 0.0001
+        ? emptyKeySold.weight
+        : Math.max(0, totalSold.weight - codedSold.weight);
+    const useKarung =
+      emptyKeySold.weight > 0.0001
+        ? emptyKeySold.karung
+        : Math.max(0, totalSold.karung - codedSold.karung);
 
     const ordered = [...lots].sort((a, b) => {
       const dateCmp = String(a.arrival_date || '').localeCompare(String(b.arrival_date || ''));
       if (dateCmp !== 0) return dateCmp;
       return (toNumber(a.id) || 0) - (toNumber(b.id) || 0);
     });
+
+    // Utamakan lot tanpa kode-hari; lot PB-18 dkk tidak kena potongan kosong.
+    const softTargets = ordered.filter((lot) => !hasDaySuffix(lot.code));
+    const dayCoded = ordered.filter((lot) => hasDaySuffix(lot.code));
 
     if (useWeight < 0.0001 && useKarung < 0.0001) {
       adjusted.push(...ordered);
@@ -275,19 +368,22 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
 
     let remW = useWeight;
     let remK = useKarung;
-    ordered.forEach((lot) => {
+    softTargets.forEach((lot) => {
       const cutW = Math.min(toNumber(lot.remaining_weight), remW);
       remW = Math.max(0, remW - cutW);
-      const cutK = toNumber(lot.remaining_karung) > 0
-        ? Math.min(toNumber(lot.remaining_karung), Math.round(remK))
-        : 0;
+      const cutK =
+        toNumber(lot.remaining_karung) > 0
+          ? Math.min(toNumber(lot.remaining_karung), Math.round(remK))
+          : 0;
       remK = Math.max(0, remK - cutK);
       adjusted.push({
         ...lot,
         remaining_weight: Math.max(0, Math.round((toNumber(lot.remaining_weight) - cutW) * 1000) / 1000),
-        remaining_karung: Math.max(0, toNumber(lot.remaining_karung) - cutK)
+        remaining_karung: Math.max(0, toNumber(lot.remaining_karung) - cutK),
       });
     });
+    // Sisa koreksi kosong tidak memotong lot ber-kode hari
+    dayCoded.forEach((lot) => adjusted.push(lot));
   });
 
   (incomingRows || []).forEach((row) => {
@@ -297,7 +393,7 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
         original_weight: toNumber(row.weight),
         original_jumlah_karung: toNumber(row.jumlah_karung),
         remaining_weight: toNumber(row.weight),
-        remaining_karung: toNumber(row.jumlah_karung)
+        remaining_karung: toNumber(row.jumlah_karung),
       });
     }
   });
