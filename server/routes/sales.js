@@ -57,6 +57,9 @@ const {
   getProductAvailableWeight,
   formatReturnDisplayCode,
   isReturnIncomingLot,
+  stringifyLotCuts,
+  loadIncomingAndOutgoing,
+  codesMatchStrict,
 } = require('../utils/stockAvailability');
 const {
   customerBillableAmount,
@@ -269,7 +272,8 @@ router.post('/outgoing-stock', (req, res) => {
     sisa_dp,
     ongkos,
     is_barter,
-    nota_uid
+    nota_uid,
+    lot_cuts
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -306,18 +310,19 @@ router.post('/outgoing-stock', (req, res) => {
   const supplierCodeSafe = truncateSupplierCode(supplier_code);
   const isBarterFlag = toBarterFlag(is_barter);
   const notaUidSafe = String(nota_uid || '').trim() || null;
+  const lotCutsSafe = stringifyLotCuts(lot_cuts);
   const codesForCheck = parseSupplierCodes(supplierCodeSafe);
 
   const insertOutgoing = () => {
     db.run(
       `INSERT INTO outgoing_stock 
        (customer_name, customer_address, departure_date, account_name, product_name, supplier_code, nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity, 
-        buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_uid) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status, information, created_by, dp_awal, sisa_dp, ongkos, is_barter, nota_uid, lot_cuts) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
         buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-        information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag, notaUidSafe
+        information || '', req.user.id, dpAwalNum, sisaDpNum, ongkosSafe, isBarterFlag, notaUidSafe, lotCutsSafe
       ],
       function(err) {
         if (err) {
@@ -419,7 +424,8 @@ router.put('/outgoing-stock/:id', (req, res) => {
     sisa_dp,
     ongkos,
     is_barter,
-    nota_uid
+    nota_uid,
+    lot_cuts
   } = req.body;
 
   if (!customer_name || !departure_date || !account_name || !product_name || 
@@ -456,6 +462,8 @@ router.put('/outgoing-stock/:id', (req, res) => {
   const isBarterFlag = toBarterFlag(is_barter);
   const notaUidProvided = nota_uid !== undefined;
   const notaUidSafe = String(nota_uid || '').trim() || null;
+  const lotCutsProvided = lot_cuts !== undefined;
+  const lotCutsSafe = lotCutsProvided ? stringifyLotCuts(lot_cuts) : null;
 
   // Get old data first to restore stock
   db.get(
@@ -496,12 +504,13 @@ router.put('/outgoing-stock/:id', (req, res) => {
             `UPDATE outgoing_stock 
              SET customer_name = ?, customer_address = ?, departure_date = ?, account_name = ?, product_name = ?, 
                  supplier_code = COALESCE(?, supplier_code), nama_sopir = ?, jenis_kendaraan = ?, plat_nomor = ?, weight = ?, speleng = ?, quantity = ?, buy_price = ?, sell_price = ?, 
-                 revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?, nota_uid = ?
+                 revenue_before_fee = ?, revenue_after_fee = ?, payment_status = ?, information = ?, dp_awal = ?, sisa_dp = ?, ongkos = ?, is_barter = ?, nota_uid = ?,
+                 lot_cuts = COALESCE(?, lot_cuts)
              WHERE id = ?`,
             [
               customer_name, customer_address || '', departure_date, account_name, product_name, supplierCodeSafe, nama_sopir || '', jenis_kendaraan || '', plat_nomor || '', weightNum, spelengNum, quantity,
               buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-              information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, finalNotaUid, id
+              information || '', finalDpAwal, finalSisaDp, finalOngkos, finalIsBarter, finalNotaUid, lotCutsSafe, id
             ],
               function(updateErr) {
                 if (updateErr) {
@@ -1118,70 +1127,46 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
 
   console.log('Fetching stock info by supplier code:', decodedCode);
 
-  db.all(
-    `SELECT i.id,
-            i.code,
-            i.goods_name,
-            i.supplier_name,
-            i.arrival_date,
-            i.weight,
-            i.jumlah_karung,
-            i.price_per_kg,
-            i.is_return_goods,
-            i.return_type
-     FROM incoming_stock i
-     WHERE UPPER(TRIM(i.code)) = UPPER(TRIM(?))
-       AND COALESCE(i.return_type, '') != 'supplier'
-     ORDER BY i.arrival_date DESC, i.created_at DESC`,
-    [decodedCode],
-    (err, incomingRows) => {
-      if (err) {
-        console.error('Error fetching stock info by code:', err);
-        return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
-      }
-
-      db.all(
-        `SELECT product_name, supplier_code, weight, quantity FROM outgoing_stock
-         WHERE COALESCE(bypass_warehouse, 0) = 0`,
-        [],
-        (outErr, outgoingRows) => {
-          if (outErr) {
-            return res.status(500).json({ error: 'Error mengambil data stock keluar' });
-          }
-
-          const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
-            .filter((lot) => isRegularIncomingLot(lot))
-            .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0);
-
-          const stockInfo = aggregateStockInfoByCode(
-            withRemaining.map((row) => {
-              const isReturn = isReturnIncomingLot(row);
-              const origin = String(row.supplier_name || '').trim();
-              return {
-                incoming_stock_id: row.id,
-                supplier_code: row.code || '',
-                display_code: formatReturnDisplayCode(row.code, isReturn),
-                supplier_name: isReturn
-                  ? (origin ? `Retur · ${origin}` : 'Retur Gudang')
-                  : (origin || ''),
-                goods_name: row.goods_name || '',
-                arrival_date: row.arrival_date || '',
-                is_return_goods: isReturn,
-                return_origin: isReturn ? origin : '',
-                weight: toNumber(row.remaining_weight),
-                jumlah_karung: toNumber(row.remaining_karung),
-                original_weight: toNumber(row.original_weight ?? row.weight),
-                original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
-                buy_price: toNumber(row.price_per_kg)
-              };
-            })
-          );
-
-          res.json({ data: stockInfo });
-        }
-      );
+  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+    if (err) {
+      console.error('Error fetching stock info by code:', err);
+      return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
     }
-  );
+
+    const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
+      .filter((lot) => isRegularIncomingLot(lot))
+      .filter((lot) => {
+        const display = formatReturnDisplayCode(lot.code, isReturnIncomingLot(lot));
+        return codesMatchStrict(lot.code, decodedCode) || codesMatchStrict(display, decodedCode);
+      })
+      .filter((lot) => toNumber(lot.remaining_weight) > 0.0001 || toNumber(lot.remaining_karung) > 0);
+
+    const stockInfo = aggregateStockInfoByCode(
+      withRemaining.map((row) => {
+        const isReturn = isReturnIncomingLot(row);
+        const origin = String(row.supplier_name || '').trim();
+        return {
+          incoming_stock_id: row.id,
+          supplier_code: row.code || '',
+          display_code: formatReturnDisplayCode(row.code, isReturn),
+          supplier_name: isReturn
+            ? (origin ? `Retur · ${origin}` : 'Retur Gudang')
+            : (origin || ''),
+          goods_name: row.goods_name || '',
+          arrival_date: row.arrival_date || '',
+          is_return_goods: isReturn,
+          return_origin: isReturn ? origin : '',
+          weight: toNumber(row.remaining_weight),
+          jumlah_karung: toNumber(row.remaining_karung),
+          original_weight: toNumber(row.original_weight ?? row.weight),
+          original_jumlah_karung: toNumber(row.original_jumlah_karung ?? row.jumlah_karung),
+          buy_price: toNumber(row.price_per_kg)
+        };
+      })
+    );
+
+    res.json({ data: stockInfo });
+  });
 });
 
 // Cut stock validation only — does NOT mutate incoming_stock (sisa = masuk − keluar)

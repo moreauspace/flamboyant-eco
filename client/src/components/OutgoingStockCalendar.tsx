@@ -719,6 +719,44 @@ const OutgoingStockCalendar: React.FC = () => {
     return codes.map(getSupplierCodeFromKey).filter(Boolean).join(',');
   };
 
+  const buildLotCutsForSave = (
+    item: { selected_supplier_codes?: string[]; code_allocations?: Record<string, { take_weight: string; take_karung: string }> },
+    options: any[] = []
+  ) => {
+    const codes = item.selected_supplier_codes || [];
+    const cuts: Array<{
+      incoming_stock_id: number | null;
+      incoming_stock_ids: number[];
+      code: string;
+      weight: number;
+      karung: number;
+    }> = [];
+
+    codes.forEach((key) => {
+      const alloc = item.code_allocations?.[key];
+      const stock = findStockByKey(options, key);
+      const weight = parseFloat(String(alloc?.take_weight ?? '').replace(',', '.'));
+      const karung = parseInt(String(alloc?.take_karung ?? ''), 10);
+      const code = getSupplierCodeFromKey(key) || String(stock?.supplier_code || '').trim();
+      if (!code || !Number.isFinite(weight) || weight <= 0) return;
+      const rawIds = Array.isArray(stock?.incoming_stock_ids) && stock.incoming_stock_ids.length > 0
+        ? stock.incoming_stock_ids
+        : (Number(stock?.incoming_stock_id) > 0 ? [stock.incoming_stock_id] : []);
+      const ids = rawIds
+        .map((id: number) => Number(id))
+        .filter((id: number) => Number.isInteger(id) && id > 0);
+      cuts.push({
+        incoming_stock_id: ids[0] || null,
+        incoming_stock_ids: ids,
+        code,
+        weight,
+        karung: Number.isFinite(karung) && karung > 0 ? karung : 0,
+      });
+    });
+
+    return cuts;
+  };
+
   const createNotaUid = () => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
@@ -2027,6 +2065,7 @@ const OutgoingStockCalendar: React.FC = () => {
           dp_awal: dpAwalSave,
           sisa_dp: sisaDpSave,
           ongkos: ongkosKirimSave,
+          lot_cuts: buildLotCutsForSave(firstItem, stockOptions[0] || []),
         };
 
         await axios.put(`/api/sales/outgoing-stock/${editingItem.id}`, dataToSend);
@@ -2065,8 +2104,9 @@ const OutgoingStockCalendar: React.FC = () => {
         const syncedItems = applyDpToItemsForSave(formData.items, dpAwalSave, sisaDpSave);
 
         const itemsToSave = syncedItems
-          .filter((item) => item.product_name && item.product_name.trim() !== '')
-          .map((item) => ({
+          .map((item, index) => ({ item, index }))
+          .filter(({ item }) => item.product_name && item.product_name.trim() !== '')
+          .map(({ item, index }) => ({
             id: item.id,
             customer_name: formData.customer_name,
             customer_address: formData.customer_address || '',
@@ -2094,6 +2134,7 @@ const OutgoingStockCalendar: React.FC = () => {
             dp_awal: dpAwalSave,
             sisa_dp: sisaDpSave,
             ongkos: ongkosKirimSave,
+            lot_cuts: buildLotCutsForSave(item, stockOptions[index] || []),
           }));
 
         if (itemsToSave.length === 0) {
@@ -2237,8 +2278,9 @@ const OutgoingStockCalendar: React.FC = () => {
 
       const notaUid = createNotaUid();
       const itemsToSave = syncedItems
-        .filter((item) => item.product_name && item.product_name.trim() !== '')
-        .map(item => ({
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => item.product_name && item.product_name.trim() !== '')
+        .map(({ item, index }) => ({
         customer_name: formData.customer_name,
         customer_address: formData.customer_address || '',
         departure_date: formData.departure_date,
@@ -2265,6 +2307,7 @@ const OutgoingStockCalendar: React.FC = () => {
         dp_awal: dpAwalSave,
         sisa_dp: sisaDpSave,
         ongkos: ongkosKirimSave,
+        lot_cuts: buildLotCutsForSave(item, stockOptions[index] || []),
       }));
 
       if (itemsToSave.length === 0) {
@@ -3446,7 +3489,7 @@ const OutgoingStockCalendar: React.FC = () => {
                                       type="number"
                                       className="supplier-cut-input"
                                       min="0"
-                                      max={Number(stock.jumlah_karung) > 0 ? Number(stock.jumlah_karung) : undefined}
+                                      max={Number(stock.weight) > 0 ? Number(stock.weight) : undefined}
                                       step="0.01"
                                       disabled={!isSelected || alloc?.cut_done}
                                       value={isSelected ? (alloc?.take_weight ?? '') : ''}

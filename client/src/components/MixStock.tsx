@@ -233,6 +233,7 @@ const MixStock: React.FC = () => {
         sources: sources.map((s) => ({
           product_name: s.product_name,
           supplier_code: s.supplier_code,
+          incoming_stock_id: s.incoming_stock_id,
           weight: parseFloat(s.take_weight) || 0,
           jumlah_karung: parseInt(s.take_karung, 10) || 0,
           buy_price: s.buy_price,

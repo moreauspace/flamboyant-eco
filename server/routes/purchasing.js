@@ -9,7 +9,7 @@ const { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatS
 const { buildRekapPembelian } = require('../utils/rekapPembelian');
 const { buildRekapPembelianPdfBuffer } = require('../utils/rekapPembelianPdf');
 const { buildRekapStokData, buildRekapStokHtml } = require('../utils/rekapStokHtml');
-const { restoreIncomingWeightsFromOutgoing, fetchLotsWithRemainingForProduct } = require('../utils/stockAvailability');
+const { restoreIncomingWeightsFromOutgoing, fetchLotsWithRemainingForProduct, stringifyLotCuts } = require('../utils/stockAvailability');
 const { runIncomingWeightRestoreMigration, clearMigration, MIGRATION_ID } = require('../utils/incomingWeightRestoreMigration');
 const { extractSupplierCodeFromItemCode, lookupSupplierAddress, resolveSupplierCanonicalName, normalizeSupplierCode: normalizeLookupSupplierCode, rowMatchesSupplierCode } = require('../utils/supplierLookup');
 const { toNumber, parseThousandsNumber, normalizeIncomingStockRow } = require('../utils/numberFormat');
@@ -3823,12 +3823,14 @@ router.post('/mix-stock', (req, res) => {
     if (karungNum <= 0) {
       return res.status(400).json({ error: `Karung ambil untuk ${supplierCode} harus > 0` });
     }
+    const incomingId = Number(raw.incoming_stock_id) || 0;
     normalizedSources.push({
       product_name: productName,
       supplier_code: supplierCode,
       weight: weightNum,
       jumlah_karung: karungNum,
       buy_price: buyPrice,
+      incoming_stock_id: incomingId > 0 ? incomingId : 0,
     });
   }
 
@@ -3890,13 +3892,22 @@ router.post('/mix-stock', (req, res) => {
           return insertIncoming(outgoingIds);
         }
         const src = normalizedSources[index];
+        const mixLotCuts = stringifyLotCuts([
+          {
+            incoming_stock_id: src.incoming_stock_id || null,
+            incoming_stock_ids: src.incoming_stock_id ? [src.incoming_stock_id] : [],
+            code: src.supplier_code,
+            weight: src.weight,
+            karung: src.jumlah_karung,
+          },
+        ]);
         db.run(
           `INSERT INTO outgoing_stock
              (customer_name, customer_address, departure_date, account_name, product_name, supplier_code,
               nama_sopir, jenis_kendaraan, plat_nomor, weight, speleng, quantity,
               buy_price, sell_price, revenue_before_fee, revenue_after_fee, payment_status,
-              information, created_by, dp_awal, sisa_dp, ongkos)
-           VALUES (?, '', ?, 'MIX STOK', ?, ?, '', '', '', ?, 0, ?, ?, 0, 0, 0, 'paid', ?, ?, 0, 0, 0)`,
+              information, created_by, dp_awal, sisa_dp, ongkos, lot_cuts)
+           VALUES (?, '', ?, 'MIX STOK', ?, ?, '', '', '', ?, 0, ?, ?, 0, 0, 0, 'paid', ?, ?, 0, 0, 0, ?)`,
           [
             'MIX STOK',
             mixDate,
@@ -3907,6 +3918,7 @@ router.post('/mix-stock', (req, res) => {
             src.buy_price,
             `Mix → ${mixCode}`,
             req.user.id,
+            mixLotCuts,
           ],
           function (outErr) {
             if (outErr) {

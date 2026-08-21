@@ -99,6 +99,7 @@ if (!forceSqlite && hasMySqlEnv) {
           'ALTER TABLE outgoing_stock ADD COLUMN bypass_warehouse TINYINT(1) NOT NULL DEFAULT 0',
           'ALTER TABLE outgoing_stock ADD COLUMN source_factory_return_id INT NULL',
           'ALTER TABLE outgoing_stock ADD COLUMN nota_uid VARCHAR(64) NULL',
+          'ALTER TABLE outgoing_stock ADD COLUMN lot_cuts TEXT NULL',
           'ALTER TABLE outgoing_stock MODIFY COLUMN supplier_code TEXT NULL',
         ];
         let i = 0;
