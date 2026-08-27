@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
@@ -149,7 +149,6 @@ const GelondongStock: React.FC = () => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
   const [showNewForm, setShowNewForm] = useState(false);
   const [editingNotaIds, setEditingNotaIds] = useState<number[] | null>(null);
   const [saving, setSaving] = useState(false);
@@ -160,6 +159,7 @@ const GelondongStock: React.FC = () => {
   const [formItems, setFormItems] = useState<FormItem[]>([newFormItem()]);
   const [millItem, setMillItem] = useState<GelondongItem | null>(null);
   const [millForm, setMillForm] = useState(emptyMillForm);
+  const savingRef = useRef(false);
 
   const gelondongOptions = useMemo(() => {
     const names = productTypes
@@ -264,11 +264,6 @@ const GelondongStock: React.FC = () => {
     });
   }, [items, selectedDate]);
 
-  const selectedGroup = useMemo(
-    () => supplierGroupsForDate.find((g) => g.supplier_name === selectedSupplier) || null,
-    [supplierGroupsForDate, selectedSupplier]
-  );
-
   const getLatestPriceForGoods = (goodsName: string): number | null => {
     const match = productTypes.find(
       (item) => String(item.name || '').trim().toUpperCase() === String(goodsName || '').trim().toUpperCase()
@@ -357,6 +352,26 @@ const GelondongStock: React.FC = () => {
       }))
     );
     setShowNewForm(true);
+  };
+
+  const applyExistingNotaIfPresent = (supplierName: string, date: string) => {
+    const existing = items.filter(
+      (item) =>
+        String(item.arrival_date || '').slice(0, 10) === date &&
+        String(item.supplier_gelas_name || '').trim() === String(supplierName || '').trim() &&
+        String(item.status) !== 'milled'
+    );
+    if (existing.length === 0) return false;
+    openEditNota({
+      supplier_name: String(supplierName || '').trim(),
+      items: existing,
+      total_bal: existing.reduce((sum, item) => sum + (Number(item.jumlah_karung) || 0), 0),
+      total_kg: existing.reduce((sum, item) => sum + (Number(item.weight) || 0), 0),
+      total_amount: existing.reduce((sum, item) => sum + (Number(item.buy_total) || 0), 0),
+      dp_awal: Number(existing[0]?.dp_awal) || 0,
+      sisa_dp: Number(existing[0]?.sisa_dp) || 0,
+    });
+    return true;
   };
 
   const handleCloseForm = () => {
@@ -504,6 +519,7 @@ const GelondongStock: React.FC = () => {
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     if (!formSupplier.trim() || !formDate) {
       alert('Tanggal masuk dan supplier wajib diisi');
       return;
@@ -514,6 +530,7 @@ const GelondongStock: React.FC = () => {
       return;
     }
     try {
+      savingRef.current = true;
       setSaving(true);
       const payloadBase = {
         supplier_gelas_name: formSupplier.trim(),
@@ -555,10 +572,10 @@ const GelondongStock: React.FC = () => {
       handleCloseForm();
       await fetchItems();
       setSelectedDate(formDate);
-      setSelectedSupplier(formSupplier.trim());
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal menyimpan barang masuk gelondong'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -680,7 +697,6 @@ const GelondongStock: React.FC = () => {
         if (String(item.status) === 'milled') continue;
         await axios.delete(`/api/purchasing/gelondong-stock/${item.id}`);
       }
-      setSelectedSupplier(null);
       await fetchItems();
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal menghapus nota'));
@@ -743,7 +759,6 @@ const GelondongStock: React.FC = () => {
                 className={`calendar-day ${datesWithData.has(dateStr) ? 'has-data' : ''} ${selectedDate === dateStr ? 'selected' : ''} ${dateStr === jakartaToday ? 'today' : ''}`}
                 onClick={() => {
                   setSelectedDate(dateStr);
-                  setSelectedSupplier(null);
                 }}
               >
                 {day}
@@ -755,80 +770,14 @@ const GelondongStock: React.FC = () => {
     );
   };
 
-  const renderSuppliersList = () => (
-    <div className="suppliers-container">
-      <button type="button" className="btn-back" onClick={() => { setSelectedDate(null); setSelectedSupplier(null); }}>
-        ← Kembali ke Kalender
-      </button>
-      <div className="calendar-action-bar" style={{ maxWidth: 'none', margin: '0 0 16px', padding: 0 }}>
-        <h2 style={{ margin: 0 }}>Supplier gelondong untuk tanggal {formatDateDisplayId(selectedDate || '')}</h2>
-        <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm(selectedDate || undefined)}>
-          + Catat Barang Masuk
-        </button>
-      </div>
-      {loading ? (
-        <p>Memuat...</p>
-      ) : supplierGroupsForDate.length === 0 && milledGroupsForDate.length === 0 ? (
-        <p>Tidak ada gelondong untuk tanggal ini. Klik + Catat Barang Masuk untuk menambah.</p>
-      ) : (
-        <div className="suppliers-list">
-          {supplierGroupsForDate.map((group) => (
-            <div key={group.supplier_name} className="supplier-item">
-              <div
-                className="supplier-name"
-                onClick={() => setSelectedSupplier(group.supplier_name)}
-                style={{ cursor: 'pointer' }}
-                title="Klik untuk lihat detail barang"
-              >
-                {group.supplier_name}
-                {findSupplier(group.supplier_name)?.address
-                  ? ` — ${findSupplier(group.supplier_name)?.address}`
-                  : ''}
-                <span className="return-label"> ({group.items.length} item · belum digiling {group.items.filter((i) => i.status !== 'milled').length})</span>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
-                <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
-                <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
-              </div>
-            </div>
-          ))}
-          {milledGroupsForDate.length > 0 && (
-            <>
-              <h3 style={{ marginTop: 24 }}>Sudah digiling hari ini</h3>
-              {milledGroupsForDate.map((group) => (
-                <div key={`${group.jasa}|${group.supplier}`} className="supplier-item">
-                  <div className="supplier-name">
-                    {group.supplier || '-'} → {group.jasa || '-'}
-                    <span className="return-label"> (DIGILING)</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="btn-print" onClick={() => printNotaJasa(group.items)} title="Nota jasa giling">🖨️</button>
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
-  const renderSupplierItems = () => {
-    if (!selectedGroup) return null;
-    const openItems = selectedGroup.items.filter((item) => String(item.status) !== 'milled');
-    const milledItems = selectedGroup.items.filter((item) => String(item.status) === 'milled');
+  const renderGroupItemTables = (group: SupplierGroup) => {
+    const openItems = group.items.filter((item) => String(item.status) !== 'milled');
+    const milledItems = group.items.filter((item) => String(item.status) === 'milled');
     return (
-      <div className="supplier-items-container">
-        <button type="button" className="btn-back" onClick={() => setSelectedSupplier(null)}>← Kembali ke daftar supplier</button>
-        <h2>{selectedGroup.supplier_name} · {formatDateDisplayId(selectedDate || '')}</h2>
-        <p>
-          Total {formatNumber(selectedGroup.total_kg)} kg · {formatRp(selectedGroup.total_amount)} · DP {formatRp(selectedGroup.dp_awal)} · Sisa DP {formatRp(selectedGroup.sisa_dp)}
+      <>
+        <p className="supplier-nota-summary">
+          Total {formatNumber(group.total_kg)} kg · {formatRp(group.total_amount)} · DP {formatRp(group.dp_awal)} · Sisa DP {formatRp(group.sisa_dp)}
         </p>
-        <div className="form-actions" style={{ marginBottom: 12 }}>
-          <button type="button" className="btn-print-form" onClick={() => printNotaSupplier(selectedGroup.items)}>🖼️ Lihat PNG</button>
-          <button type="button" className="btn-save-form" onClick={() => openEditNota(selectedGroup)}>✏️ Update nota</button>
-        </div>
         {openItems.length > 0 && (
           <div className="items-table-container">
             <h3>Barang Masuk Gelondong ({openItems.length})</h3>
@@ -868,7 +817,7 @@ const GelondongStock: React.FC = () => {
           </div>
         )}
         {milledItems.length > 0 && (
-          <div className="items-table-container" style={{ marginTop: 20 }}>
+          <div className="items-table-container" style={{ marginTop: 16 }}>
             <h3>Sudah Digiling ({milledItems.length})</h3>
             <table>
               <thead>
@@ -898,9 +847,68 @@ const GelondongStock: React.FC = () => {
             </table>
           </div>
         )}
-      </div>
+      </>
     );
   };
+
+  const renderSuppliersList = () => (
+    <div className="suppliers-container">
+      <button type="button" className="btn-back" onClick={() => setSelectedDate(null)}>
+        ← Kembali ke Kalender
+      </button>
+      <div className="calendar-action-bar" style={{ maxWidth: 'none', margin: '0 0 16px', padding: 0 }}>
+        <h2 style={{ margin: 0 }}>Supplier gelondong untuk tanggal {formatDateDisplayId(selectedDate || '')}</h2>
+        <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm(selectedDate || undefined)}>
+          + Catat Barang Masuk
+        </button>
+      </div>
+      {loading ? (
+        <p>Memuat...</p>
+      ) : supplierGroupsForDate.length === 0 && milledGroupsForDate.length === 0 ? (
+        <p>Tidak ada gelondong untuk tanggal ini. Klik + Catat Barang Masuk untuk menambah.</p>
+      ) : (
+        <div className="suppliers-list">
+          {supplierGroupsForDate.map((group) => (
+            <div key={group.supplier_name} className="supplier-nota-block">
+              <div className="supplier-item">
+                <div className="supplier-name">
+                  {group.supplier_name}
+                  {findSupplier(group.supplier_name)?.address
+                    ? ` — ${findSupplier(group.supplier_name)?.address}`
+                    : ''}
+                  <span className="return-label"> ({group.items.length} item · belum digiling {group.items.filter((i) => i.status !== 'milled').length})</span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
+                  <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
+                  <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
+                </div>
+              </div>
+              {renderGroupItemTables(group)}
+            </div>
+          ))}
+          {milledGroupsForDate.length > 0 && (
+            <>
+              <h3 style={{ marginTop: 24 }}>Sudah digiling hari ini</h3>
+              {milledGroupsForDate.map((group) => (
+                <div key={`${group.jasa}|${group.supplier}`} className="supplier-nota-block">
+                  <div className="supplier-item">
+                    <div className="supplier-name">
+                      {group.supplier || '-'} → {group.jasa || '-'}
+                      <span className="return-label"> (DIGILING)</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" className="btn-print" onClick={() => printNotaJasa(group.items)} title="Nota jasa giling">🖨️</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   const renderNewForm = () => (
     <div className="new-stock-form-container">
@@ -921,6 +929,7 @@ const GelondongStock: React.FC = () => {
                   const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
                   const name = selected?.name || value;
                   setFormSupplier(name);
+                  if (applyExistingNotaIfPresent(name, formDate)) return;
                   fillDpFromSupplier(name);
                 }}
                 required
@@ -936,7 +945,16 @@ const GelondongStock: React.FC = () => {
             </div>
             <div className="form-group">
               <label>Tanggal Kedatangan *</label>
-              <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} required />
+              <input
+                type="date"
+                value={formDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setFormDate(nextDate);
+                  if (formSupplier.trim()) applyExistingNotaIfPresent(formSupplier, nextDate);
+                }}
+                required
+              />
             </div>
           </div>
           <div className="dp-summary-box">
@@ -1051,7 +1069,6 @@ const GelondongStock: React.FC = () => {
 
   const renderContent = () => {
     if (showNewForm) return renderNewForm();
-    if (selectedSupplier && selectedDate) return renderSupplierItems();
     if (selectedDate) return renderSuppliersList();
     return renderCalendar();
   };

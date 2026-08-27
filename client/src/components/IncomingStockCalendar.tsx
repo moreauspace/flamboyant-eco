@@ -932,23 +932,12 @@ const IncomingStockCalendar: React.FC = () => {
     setSupplierItems([]);
   };
 
-  const handleSupplierClick = (supplier: SupplierGroup) => {
-    setSelectedSupplier(supplier.supplier_name);
-    setSelectedSupplierCode(groupSupplierCode(supplier));
-  };
-
   const handleBackToCalendar = () => {
     setSelectedDate(null);
     setSelectedSupplier(null);
     setSelectedSupplierCode('');
     setSupplierItems([]);
     setSuppliers([]);
-  };
-
-  const handleBackToSuppliers = () => {
-    setSelectedSupplier(null);
-    setSelectedSupplierCode('');
-    setSupplierItems([]);
   };
 
   const parseApiErrorMessage = (error: any, fallback: string) => {
@@ -1716,6 +1705,122 @@ const IncomingStockCalendar: React.FC = () => {
     );
   };
 
+  const renderIncomingItemTables = (items: IncomingStockItem[]) => {
+    const regularItems = items.filter(isRegularIncomingItem);
+    const supplierReturnItems = items.filter(isSupplierReturnItem);
+    const factoryReturnItems = items.filter(isFactoryReturnItem);
+    return (
+      <>
+        {regularItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Masuk ({regularItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Potongan %</th>
+                  <th>Total Harga</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {regularItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{item.weight}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
+                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
+                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
+                    <td>{item.information || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {supplierReturnItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Retur ke Supplier ({supplierReturnItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Jumlah Karung</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {supplierReturnItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{formatSupplierReturnNotaName(item.goods_name, item.jumlah_karung || 0, item.return_reason)}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>{item.return_reason || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {factoryReturnItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Retur Pabrik ({factoryReturnItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Potongan %</th>
+                  <th>Total Harga</th>
+                  <th>Alasan Retur</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {factoryReturnItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{item.weight}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
+                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
+                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
+                    <td>{item.return_reason || '-'}</td>
+                    <td>
+                      <button onClick={() => handleEditItem(item)}>Edit</button>
+                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </>
+    );
+  };
+
   // Render suppliers list
   const renderSuppliersList = () => {
     if (loading) {
@@ -1726,73 +1831,74 @@ const IncomingStockCalendar: React.FC = () => {
       <div className="suppliers-container">
         <button className="btn-back" onClick={handleBackToCalendar}>← Kembali ke Kalender</button>
         <h2>Supplier untuk tanggal {selectedDate}</h2>
+        {editingItem && renderSupplierItems()}
         {suppliers.length === 0 ? (
           <p>Tidak ada supplier untuk tanggal ini</p>
         ) : (
           <div className="suppliers-list">
             {suppliers.map((supplier, index) => (
-              <div key={`${supplier.supplier_name}::${groupSupplierCode(supplier) || index}`} className="supplier-item">
-                <div
-                  className={`supplier-name${supplier.is_factory_return ? ' supplier-name-return' : ''}`}
-                  onClick={() => handleSupplierClick(supplier)}
-                  style={{ cursor: 'pointer' }}
-                  title="Klik untuk lihat detail barang"
-                >
-                  {(() => {
-                    const code = groupSupplierCode(supplier);
-                    const master = findSupplierMaster(supplier.supplier_name, code);
-                    const address =
-                      String(master?.address || '').trim() ||
-                      getSupplierAddress(supplier.supplier_name, code);
-                    const displayName = formatSupplierLabel({
-                      supplier_name: supplier.supplier_name,
-                      supplier_code: code || master?.supplier_code,
-                      address,
-                    });
-                    return (
-                      <>
-                        {displayName}
-                        {supplier.is_factory_return && (
-                          <span className="return-label"> (RETUR)</span>
-                        )}
-                        {supplier.is_barter && (
-                          <span className="barter-badge" style={{ marginLeft: 8 }}>
-                            Barter
-                          </span>
-                        )}
-                      </>
-                    );
-                  })()}
+              <div key={`${supplier.supplier_name}::${groupSupplierCode(supplier) || index}`} className="supplier-nota-block">
+                <div className="supplier-item">
+                  <div
+                    className={`supplier-name${supplier.is_factory_return ? ' supplier-name-return' : ''}`}
+                  >
+                    {(() => {
+                      const code = groupSupplierCode(supplier);
+                      const master = findSupplierMaster(supplier.supplier_name, code);
+                      const address =
+                        String(master?.address || '').trim() ||
+                        getSupplierAddress(supplier.supplier_name, code);
+                      const displayName = formatSupplierLabel({
+                        supplier_name: supplier.supplier_name,
+                        supplier_code: code || master?.supplier_code,
+                        address,
+                      });
+                      return (
+                        <>
+                          {displayName}
+                          {supplier.is_factory_return && (
+                            <span className="return-label"> (RETUR)</span>
+                          )}
+                          {supplier.is_barter && (
+                            <span className="barter-badge" style={{ marginLeft: 8 }}>
+                              Barter
+                            </span>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      className="btn-edit-supplier"
+                      onClick={(e) => handleEditSupplier(supplier, e)}
+                      title="Edit Data"
+                    >
+                      ✏️
+                    </button>
+                    <button
+                      className="btn-print"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handlePrintNota(supplier);
+                      }}
+                      title={supplier.is_factory_return ? 'Lihat Nota Retur (PNG)' : 'Lihat Nota (PNG)'}
+                    >
+                      🖨️
+                    </button>
+                    <button
+                      className="btn-delete-supplier"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteSupplier(supplier);
+                      }}
+                      title="Hapus Data"
+                    >
+                      🗑️
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    className="btn-edit-supplier"
-                    onClick={(e) => handleEditSupplier(supplier, e)}
-                    title="Edit Data"
-                  >
-                    ✏️
-                  </button>
-                  <button 
-                    className="btn-print" 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handlePrintNota(supplier);
-                    }}
-                    title={supplier.is_factory_return ? 'Lihat Nota Retur (PNG)' : 'Lihat Nota (PNG)'}
-                  >
-                    🖨️
-                  </button>
-                  <button 
-                    className="btn-delete-supplier" 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteSupplier(supplier);
-                    }}
-                    title="Hapus Data"
-                  >
-                    🗑️
-                  </button>
-                </div>
+                {renderIncomingItemTables(supplier.items || [])}
               </div>
             ))}
           </div>
@@ -1803,29 +1909,9 @@ const IncomingStockCalendar: React.FC = () => {
 
   // Render supplier items
   const renderSupplierItems = () => {
-    if (loading) {
-      return <div className="loading">Memuat...</div>;
-    }
-
-    // Separate regular goods and return goods
-    const regularItems = supplierItems.filter(isRegularIncomingItem);
-    const supplierReturnItems = supplierItems.filter(isSupplierReturnItem);
-    const factoryReturnItems = supplierItems.filter(isFactoryReturnItem);
+    if (!editingItem) return null;
 
     return (
-      <div className="supplier-items-container">
-        <button className="btn-back" onClick={handleBackToSuppliers}>← Kembali ke Daftar Supplier</button>
-        <h2>
-          Barang dari{' '}
-          {formatSupplierLabel({
-            supplier_name: selectedSupplier || '',
-            supplier_code: selectedSupplierCode,
-            address: getSupplierAddress(selectedSupplier || '', selectedSupplierCode),
-          })}{' '}
-          - {selectedDate}
-        </h2>
-
-        {editingItem && (
           <div className="edit-stock-form">
             <h3>Update Data Barang</h3>
             <div className="form-row">
@@ -1930,126 +2016,6 @@ const IncomingStockCalendar: React.FC = () => {
               <button className="btn-back" onClick={handleCancelEdit}>Batal</button>
             </div>
           </div>
-        )}
-        
-        {/* Regular Goods Table */}
-        {regularItems.length > 0 && (
-          <div className="items-table-container">
-            <h3>Barang Masuk ({regularItems.length})</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>No</th>
-                  <th>Nama Barang</th>
-                  <th>Berat (kg)</th>
-                  <th>Jumlah Karung</th>
-                  <th>Harga per kg</th>
-                  <th>Potongan %</th>
-                  <th>Total Harga</th>
-                  <th>Keterangan</th>
-                  <th>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {regularItems.map((item, index) => (
-                  <tr key={item.id}>
-                    <td>{index + 1}</td>
-                    <td>{item.goods_name}</td>
-                    <td>{item.weight}</td>
-                    <td>{item.jumlah_karung || 0}</td>
-                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
-                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
-                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
-                    <td>{item.information || '-'}</td>
-                    <td>
-                      <button onClick={() => handleEditItem(item)}>Edit</button>
-                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Retur ke Supplier (di nota) */}
-        {supplierReturnItems.length > 0 && (
-          <div className="items-table-container">
-            <h3>Barang Retur ke Supplier ({supplierReturnItems.length})</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>No</th>
-                  <th>Nama Barang</th>
-                  <th>Jumlah Karung</th>
-                  <th>Keterangan</th>
-                  <th>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {supplierReturnItems.map((item, index) => (
-                  <tr key={item.id}>
-                    <td>{index + 1}</td>
-                    <td>{formatSupplierReturnNotaName(item.goods_name, item.jumlah_karung || 0, item.return_reason)}</td>
-                    <td>{item.jumlah_karung || 0}</td>
-                    <td>{item.return_reason || '-'}</td>
-                    <td>
-                      <button onClick={() => handleEditItem(item)}>Edit</button>
-                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Retur Pabrik */}
-        {factoryReturnItems.length > 0 && (
-          <div className="items-table-container">
-            <h3>Barang Retur Pabrik ({factoryReturnItems.length})</h3>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>No</th>
-                      <th>Nama Barang</th>
-                      <th>Berat (kg)</th>
-                      <th>Jumlah Karung</th>
-                      <th>Harga per kg</th>
-                      <th>Potongan %</th>
-                      <th>Total Harga</th>
-                      <th>Alasan Retur</th>
-                      <th>Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                {factoryReturnItems.map((item, index) => (
-                  <tr key={item.id}>
-                    <td>{index + 1}</td>
-                    <td>{item.goods_name}</td>
-                    <td>{item.weight}</td>
-                    <td>{item.jumlah_karung || 0}</td>
-                    <td>Rp {item.price_per_kg.toLocaleString('id-ID')}</td>
-                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
-                    <td>Rp {item.total_price.toLocaleString('id-ID')}</td>
-                    <td>{item.return_reason || '-'}</td>
-                    <td>
-                      <button onClick={() => handleEditItem(item)}>Edit</button>
-                      <button onClick={() => handleDeleteItem(item.id)}>Hapus</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {regularItems.length === 0 && supplierReturnItems.length === 0 && factoryReturnItems.length === 0 && (
-          <div className="items-table-container">
-            <p className="empty-state">Tidak ada data</p>
-          </div>
-        )}
-      </div>
     );
   };
 
@@ -2096,8 +2062,8 @@ const IncomingStockCalendar: React.FC = () => {
 
       await axios.put(`/api/purchasing/incoming-stock/${editingItem.id}`, dataToSend);
       setEditingItem(null);
-      if (selectedDate && selectedSupplier) {
-        fetchSupplierItems(selectedDate, selectedSupplier, selectedSupplierCode);
+      if (selectedDate) {
+        fetchSuppliersByDate(selectedDate);
       }
       showNotification('Data berhasil diupdate!');
     } catch (error: any) {
@@ -2124,9 +2090,7 @@ const IncomingStockCalendar: React.FC = () => {
       await axios.delete(`/api/purchasing/incoming-stock/${id}`);
       // Refresh dates with data to update blue indicators
       await fetchDatesWithData();
-      if (selectedDate && selectedSupplier) {
-        await fetchSupplierItems(selectedDate, selectedSupplier, selectedSupplierCode);
-        // Also refresh suppliers list in case all items from a supplier are deleted
+      if (selectedDate) {
         await fetchSuppliersByDate(selectedDate);
       }
       
@@ -2793,10 +2757,6 @@ const IncomingStockCalendar: React.FC = () => {
   const renderContent = () => {
     if (showNewForm) {
       return renderNewForm();
-    }
-
-    if (selectedSupplier && selectedDate) {
-      return renderSupplierItems();
     }
 
     if (selectedDate) {

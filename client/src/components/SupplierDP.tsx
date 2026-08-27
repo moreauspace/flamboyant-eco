@@ -11,6 +11,12 @@ interface SupplierMaster {
   address?: string | null;
 }
 
+interface GelondongSupplier {
+  id: number;
+  name: string;
+  address?: string | null;
+}
+
 interface SupplierDPRecord {
   id: number;
   supplier_name: string;
@@ -81,19 +87,22 @@ const SupplierDP: React.FC = () => {
   const [records, setRecords] = useState<SupplierDPRecord[]>([]);
   const [summary, setSummary] = useState<SupplierDPSummary[]>([]);
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
+  const [gelondongSuppliers, setGelondongSuppliers] = useState<GelondongSupplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState(initialForm);
 
   const fetchData = async () => {
     try {
-      const [dpResponse, supplierResponse] = await Promise.all([
+      const [dpResponse, supplierResponse, gelondongResponse] = await Promise.all([
         axios.get('/api/purchasing/supplier-dp'),
-        axios.get('/api/purchasing/suppliers')
+        axios.get('/api/purchasing/suppliers'),
+        axios.get('/api/purchasing/gelondong-suppliers').catch(() => ({ data: { data: [] } })),
       ]);
       setRecords(dpResponse.data.data || []);
       setSummary((dpResponse.data.summary || []).filter((item: SupplierDPSummary) => item.status !== 'lunas'));
       setSupplierMasterList(supplierResponse.data.data || []);
+      setGelondongSuppliers(gelondongResponse.data.data || []);
     } catch (error) {
       console.error('Error fetching supplier DP:', error);
       alert('Error mengambil data DP supplier');
@@ -106,9 +115,35 @@ const SupplierDP: React.FC = () => {
     fetchData();
   }, []);
 
+  const dpSupplierOptions = [
+    ...supplierMasterList.map((supplier) => ({
+      key: `s-${supplier.id}`,
+      supplier_name: supplier.supplier_name,
+      label: formatSupplierLabel(supplier),
+    })),
+    ...gelondongSuppliers.map((supplier) => ({
+      key: `g-${supplier.id}`,
+      supplier_name: String(supplier.name || '').trim(),
+      label: `${formatSupplierLabel({
+        supplier_name: supplier.name,
+        address: supplier.address,
+      })} (Gelondong)`,
+    })),
+  ].filter((option) => option.supplier_name);
+
   const getSupplierDisplayName = (supplierName: string) => {
     const master = supplierMasterList.find((s) => s.supplier_name === supplierName);
-    return formatSupplierLabel(master || { supplier_name: supplierName });
+    if (master) return formatSupplierLabel(master);
+    const gelondong = gelondongSuppliers.find(
+      (s) => String(s.name || '').trim() === String(supplierName || '').trim()
+    );
+    if (gelondong) {
+      return `${formatSupplierLabel({
+        supplier_name: gelondong.name,
+        address: gelondong.address,
+      })} (Gelondong)`;
+    }
+    return formatSupplierLabel({ supplier_name: supplierName });
   };
 
   const resetForm = () => {
@@ -179,15 +214,10 @@ const SupplierDP: React.FC = () => {
               <label>Nama Supplier *</label>
               <SearchableSelect
                 value={
-                  (() => {
-                    const match = supplierMasterList.find(
-                      (s) => s.supplier_name === formData.supplier_name
-                    );
-                    return match ? String(match.id) : '';
-                  })()
+                  dpSupplierOptions.find((s) => s.supplier_name === formData.supplier_name)?.key || ''
                 }
                 onChange={(value) => {
-                  const selected = supplierMasterList.find((s) => String(s.id) === String(value));
+                  const selected = dpSupplierOptions.find((s) => s.key === String(value));
                   setFormData({
                     ...formData,
                     supplier_name: selected?.supplier_name || value,
@@ -196,9 +226,9 @@ const SupplierDP: React.FC = () => {
                 required
                 placeholder="Pilih Supplier"
                 searchPlaceholder="Cari supplier…"
-                options={supplierMasterList.map((supplier) => ({
-                  value: String(supplier.id),
-                  label: formatSupplierLabel(supplier),
+                options={dpSupplierOptions.map((supplier) => ({
+                  value: supplier.key,
+                  label: supplier.label,
                 }))}
               />
             </div>

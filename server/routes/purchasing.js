@@ -35,6 +35,7 @@ const {
   daysBetween,
   todayLocal,
 } = require('../utils/supplierReminder');
+const { ensureGelondongStockTable } = require('../utils/gelondongStock');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -1144,38 +1145,78 @@ router.put('/supplier-reminders/:supplierId', (req, res) => {
 // Supplier DP (Down Payment)
 // =========================
 
+const incomingDpUsageSelect = (nameFilter) => `
+  SELECT arrival_date,
+    CASE
+      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
+      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
+      WHEN MAX(COALESCE(dp_awal, 0)) > 0
+        AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
+      THEN LEAST(
+        MAX(COALESCE(dp_awal, 0)),
+        SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
+      )
+      ELSE 0
+    END as used
+  FROM incoming_stock
+  ${nameFilter}
+  GROUP BY arrival_date
+`;
+
+const gelondongDpUsageSelect = (nameFilter) => `
+  SELECT arrival_date,
+    CASE
+      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
+      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
+      WHEN MAX(COALESCE(dp_awal, 0)) > 0
+        AND SUM(COALESCE(buy_total, 0)) > 0
+      THEN LEAST(MAX(COALESCE(dp_awal, 0)), SUM(COALESCE(buy_total, 0)))
+      ELSE 0
+    END as used
+  FROM gelondong_stock
+  ${nameFilter}
+  GROUP BY arrival_date
+`;
+
 const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
   if (!fromDate) {
     return callback(null, 0);
   }
 
-  db.get(
-    `SELECT COALESCE(SUM(used), 0) as total_used
+  const incomingSql = incomingDpUsageSelect('WHERE supplier_name = ? AND arrival_date >= ?');
+  const gelondongSql = gelondongDpUsageSelect(
+    `WHERE TRIM(COALESCE(supplier_gelas_name, '')) = ? AND arrival_date >= ?`
+  );
+  const combinedSql = `SELECT COALESCE(SUM(used), 0) as total_used
      FROM (
-       SELECT arrival_date,
-         CASE
-           WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
-           THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
-           WHEN MAX(COALESCE(dp_awal, 0)) > 0
-             AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
-           THEN LEAST(
-             MAX(COALESCE(dp_awal, 0)),
-             SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
-           )
-           ELSE 0
-         END as used
-       FROM incoming_stock
-       WHERE supplier_name = ? AND arrival_date >= ?
-       GROUP BY arrival_date
-     ) AS usage_by_date`,
-    [supplierName, fromDate],
-    (err, row) => {
+       ${incomingSql}
+       UNION ALL
+       ${gelondongSql}
+     ) AS usage_by_date`;
+
+  const runIncomingOnly = () => {
+    db.get(
+      `SELECT COALESCE(SUM(used), 0) as total_used FROM (${incomingSql}) AS usage_by_date`,
+      [supplierName, fromDate],
+      (err, row) => {
+        if (err) return callback(err);
+        callback(null, Number(row?.total_used) || 0);
+      }
+    );
+  };
+
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return runIncomingOnly();
+    }
+    db.get(combinedSql, [supplierName, fromDate, supplierName, fromDate], (err, row) => {
       if (err) {
-        return callback(err);
+        console.error('Error fetching combined DP usage, fallback incoming only:', err);
+        return runIncomingOnly();
       }
       callback(null, Number(row?.total_used) || 0);
-    }
-  );
+    });
+  });
 };
 
 const reconcileNotaDpRows = (supplierName, arrivalDate, callback) => {
@@ -1441,6 +1482,7 @@ const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, ca
 };
 
 router.get('/supplier-dp', (req, res) => {
+  ensureGelondongStockTable(() => {
   reconcileAllSupplierDpData((reconcileErr) => {
     if (reconcileErr) {
       console.error('Error reconciling supplier DP:', reconcileErr);
@@ -1490,20 +1532,35 @@ router.get('/supplier-dp', (req, res) => {
            GROUP BY supplier_name
          ) lp
          LEFT JOIN (
-           SELECT supplier_name, arrival_date,
-                  CASE
-                    WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
-                    THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
-                    WHEN MAX(COALESCE(dp_awal, 0)) > 0
-                      AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
-                    THEN LEAST(
-                      MAX(COALESCE(dp_awal, 0)),
-                      SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
-                    )
-                    ELSE 0
-                  END as used
-           FROM incoming_stock
-           GROUP BY supplier_name, arrival_date
+           SELECT supplier_name, arrival_date, used FROM (
+             SELECT supplier_name, arrival_date,
+                    CASE
+                      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
+                      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
+                      WHEN MAX(COALESCE(dp_awal, 0)) > 0
+                        AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
+                      THEN LEAST(
+                        MAX(COALESCE(dp_awal, 0)),
+                        SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
+                      )
+                      ELSE 0
+                    END as used
+             FROM incoming_stock
+             GROUP BY supplier_name, arrival_date
+             UNION ALL
+             SELECT TRIM(supplier_gelas_name) AS supplier_name, arrival_date,
+                    CASE
+                      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
+                      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
+                      WHEN MAX(COALESCE(dp_awal, 0)) > 0
+                        AND SUM(COALESCE(buy_total, 0)) > 0
+                      THEN LEAST(MAX(COALESCE(dp_awal, 0)), SUM(COALESCE(buy_total, 0)))
+                      ELSE 0
+                    END as used
+             FROM gelondong_stock
+             WHERE TRIM(COALESCE(supplier_gelas_name, '')) <> ''
+             GROUP BY TRIM(supplier_gelas_name), arrival_date
+           ) all_nota_usage
          ) i ON i.supplier_name = lp.supplier_name AND i.arrival_date >= lp.latest_payment_date
          GROUP BY lp.supplier_name, lp.latest_amount, lp.latest_payment_date`,
         [],
@@ -1548,6 +1605,7 @@ router.get('/supplier-dp', (req, res) => {
       );
     }
   );
+  });
   });
 });
 
@@ -3024,8 +3082,6 @@ router.get('/rekap-stok', (req, res) => {
 // ---------------------------------------------------------------------------
 // Stok Gelondong (di jasa giling → setelah digiling masuk gudang)
 // ---------------------------------------------------------------------------
-const { ensureGelondongStockTable } = require('../utils/gelondongStock');
-
 const registerGelondongPartyCrud = (basePath, tableName, label) => {
   router.get(basePath, (req, res) => {
     ensureGelondongStockTable((readyErr) => {
@@ -3311,7 +3367,7 @@ router.post('/gelondong-stock', (req, res) => {
     const sisaDpNum = parseGelondongMoney(sisa_dp, 0);
     const savedRows = [];
 
-    const insertNext = (index) => {
+    const saveNext = (index, existingRows, claimedIds) => {
       if (index >= rawItems.length) {
         return res.json({ message: `${savedRows.length} item berhasil dicatat`, data: savedRows });
       }
@@ -3326,6 +3382,49 @@ router.post('/gelondong-stock', (req, res) => {
         return res.status(400).json({ error: `Item #${index + 1}: jenis barang dan tonase wajib diisi` });
       }
       const buyTotal = gelondongLineTotal(weightNum, buyPrice, potonganNum);
+      const match = (existingRows || []).find((row) => (
+        !claimedIds.has(row.id)
+        && String(row.goods_name || '').trim().toUpperCase() === goodsName.toUpperCase()
+        && Math.abs((parseFloat(row.weight) || 0) - weightNum) < 0.001
+      ));
+
+      const afterSave = (rowId) => {
+        db.get('SELECT * FROM gelondong_stock WHERE id = ?', [rowId], (getErr, row) => {
+          savedRows.push(row || { id: rowId });
+          saveNext(index + 1, existingRows, claimedIds);
+        });
+      };
+
+      if (match) {
+        claimedIds.add(match.id);
+        db.run(
+          `UPDATE gelondong_stock
+           SET goods_name = ?, weight = ?, jumlah_karung = ?, buy_price_per_kg = ?, buy_total = ?,
+               information = ?, potongan_persen = ?, dp_awal = ?, sisa_dp = ?,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND status = 'at_mill'`,
+          [
+            goodsName,
+            weightNum,
+            karungNum,
+            buyPrice,
+            buyTotal,
+            infoStr,
+            potonganNum,
+            dpAwalNum,
+            sisaDpNum,
+            match.id,
+          ],
+          function (updErr) {
+            if (updErr) {
+              console.error('Error updating existing gelondong stock item:', updErr);
+              return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
+            }
+            afterSave(match.id);
+          }
+        );
+        return;
+      }
 
       db.run(
         `INSERT INTO gelondong_stock
@@ -3352,16 +3451,23 @@ router.post('/gelondong-stock', (req, res) => {
             console.error('Error saving gelondong stock item:', err);
             return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
           }
-          const newId = this.lastID;
-          db.get('SELECT * FROM gelondong_stock WHERE id = ?', [newId], (getErr, row) => {
-            savedRows.push(row || { id: newId });
-            insertNext(index + 1);
-          });
+          afterSave(this.lastID);
         }
       );
     };
 
-    insertNext(0);
+    db.all(
+      `SELECT * FROM gelondong_stock
+       WHERE arrival_date = ? AND TRIM(COALESCE(supplier_gelas_name, '')) = ? AND status = 'at_mill'`,
+      [dateStr, supplierStr],
+      (existErr, existingRows) => {
+        if (existErr) {
+          console.error('Error checking existing gelondong nota:', existErr);
+          return res.status(500).json({ error: 'Error menyimpan stok gelondong' });
+        }
+        saveNext(0, existingRows || [], new Set());
+      }
+    );
   });
 });
 
