@@ -9,6 +9,7 @@ export interface NotaGelondongItem {
   kg: number;
   price: number;
   total: number;
+  potongan?: number;
   information?: string;
 }
 
@@ -22,6 +23,9 @@ export interface NotaSupplierGelasData {
   total_bal: number;
   total_kg: number;
   total_amount: number;
+  dp_awal?: number;
+  sisa_dp?: number;
+  final_payment?: number;
 }
 
 export interface NotaJasaGilingData {
@@ -111,11 +115,13 @@ const sharedStyles = `
   .c-name { width: auto; }
   .c-bal { width: 70px; }
   .c-kg { width: 90px; }
-  .c-harga { width: 120px; }
+  .c-harga { width: 110px; }
+  .c-pot { width: 70px; }
   .c-jumlah { width: 130px; }
   .col-no { text-align: center; }
   .col-name { text-align: left; }
   .col-bal, .col-kg { text-align: center; }
+  .col-pot { text-align: center; }
   .col-money { text-align: right; white-space: nowrap; }
   .summary-row td {
     font-weight: 700;
@@ -158,7 +164,7 @@ const sharedStyles = `
   }
 `;
 
-const buildItemRows = (items: NotaGelondongItem[]) =>
+const buildItemRows = (items: NotaGelondongItem[], withPotongan = false) =>
   items
     .map(
       (item, index) => `
@@ -170,13 +176,15 @@ const buildItemRows = (items: NotaGelondongItem[]) =>
         <td class="col-bal">${item.bal || ''}</td>
         <td class="col-kg">${formatQty(item.kg)}</td>
         <td class="col-money">${item.price ? formatRupiah(item.price) : ''}</td>
+        ${withPotongan ? `<td class="col-pot">${item.potongan ? `${item.potongan}%` : ''}</td>` : ''}
         <td class="col-money">${item.total ? formatRupiah(item.total) : ''}</td>
       </tr>`
     )
     .join('');
 
-const buildFillerRows = (usedRows: number, minRows = 8) => {
+const buildFillerRows = (usedRows: number, minRows = 8, extraCols = 0) => {
   const count = Math.max(0, minRows - usedRows);
+  const extra = extraCols > 0 ? '<td class="col-pot"></td>' : '';
   return Array.from({ length: count })
     .map(
       () => `
@@ -186,6 +194,7 @@ const buildFillerRows = (usedRows: number, minRows = 8) => {
         <td class="col-bal"></td>
         <td class="col-kg"></td>
         <td class="col-money"></td>
+        ${extra}
         <td class="col-money"></td>
       </tr>`
     )
@@ -211,8 +220,14 @@ export const buildNotaSupplierGelasHtml = (data: NotaSupplierGelasData) => {
   const formattedDate = formatDateDisplayId(data.date);
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
-  const itemRowsHtml = buildItemRows(data.items);
-  const fillerRowsHtml = buildFillerRows(data.items.length);
+  const itemRowsHtml = buildItemRows(data.items, true);
+  const fillerRowsHtml = buildFillerRows(data.items.length, 8, 1);
+  const dpAwal = toNumber(data.dp_awal);
+  const sisaDp = toNumber(data.sisa_dp);
+  const finalPayment =
+    data.final_payment != null
+      ? toNumber(data.final_payment)
+      : toNumber(data.total_amount) - (dpAwal - sisaDp);
 
   return `<!DOCTYPE html>
 <html>
@@ -238,6 +253,7 @@ export const buildNotaSupplierGelasHtml = (data: NotaSupplierGelasData) => {
       <col class="c-bal" />
       <col class="c-kg" />
       <col class="c-harga" />
+      <col class="c-pot" />
       <col class="c-jumlah" />
     </colgroup>
     <thead>
@@ -246,6 +262,7 @@ export const buildNotaSupplierGelasHtml = (data: NotaSupplierGelasData) => {
         <th rowspan="2" class="col-name">Nama Barang (Gelondong)</th>
         <th colspan="2">Volume</th>
         <th rowspan="2" class="col-money">Harga/kg</th>
+        <th rowspan="2" class="col-pot">Pot %</th>
         <th rowspan="2" class="col-money">Jumlah</th>
       </tr>
       <tr>
@@ -261,6 +278,7 @@ export const buildNotaSupplierGelasHtml = (data: NotaSupplierGelasData) => {
         <td class="col-bal">${data.total_bal || ''}</td>
         <td class="col-kg">${formatQty(data.total_kg)}</td>
         <td></td>
+        <td class="col-pot"></td>
         <td class="col-money">${formatRupiah(data.total_amount)}</td>
       </tr>
     </tbody>
@@ -273,12 +291,20 @@ export const buildNotaSupplierGelasHtml = (data: NotaSupplierGelasData) => {
     </div>
     <div class="footer-right">
       <table class="pay-table">
+        <tr>
+          <td class="label">DP</td>
+          <td class="value">${formatRupiah(dpAwal)}</td>
+        </tr>
         <tr class="pay-highlight">
-          <td class="label">Total Bayar</td>
-          <td class="value">${formatRupiah(data.total_amount)}</td>
+          <td class="label">Jumlah Transfer</td>
+          <td class="value">${formatRupiah(finalPayment)}</td>
+        </tr>
+        <tr>
+          <td class="label">Sisa DP</td>
+          <td class="value">${formatRupiah(sisaDp)}</td>
         </tr>
       </table>
-      <div class="note-line">Nota pembelian gelondong dari supplier gelas.</div>
+      <div class="note-line">Nota pembelian gelondong (barang belum digiling).</div>
     </div>
   </div>
 </body>
@@ -290,8 +316,8 @@ export const buildNotaJasaGilingHtml = (data: NotaJasaGilingData) => {
   const formattedDate = formatDateDisplayId(data.date);
   const dateForNo = formattedDate.replace(/\//g, '');
   const noNota = `JG-${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
-  const itemRowsHtml = buildItemRows(data.items);
-  const fillerRowsHtml = buildFillerRows(data.items.length);
+  const itemRowsHtml = buildItemRows(data.items, false);
+  const fillerRowsHtml = buildFillerRows(data.items.length, 8, 0);
 
   const millNote =
     data.milled_goods_name || data.milled_code

@@ -8,7 +8,25 @@ import {
   buildNotaSupplierGelasHtml,
   GELONDONG_MILLED_WAREHOUSE_CODE,
 } from '../utils/notaGelondongHtml';
-import './AccountingDashboard.css';
+import { calculateNotaTransfer } from '../utils/notaPembelianHtml';
+import {
+  buildCalendarDateStr,
+  formatDateDisplayId,
+  getInitialCalendarDate,
+  getJakartaToday,
+} from '../utils/dateUtils';
+import {
+  formatIntegerRupiahInput,
+  formatKgInput,
+  formatPricePerKgInput,
+  formatThousandsInput,
+  parseDecimalPercent,
+  parseKgNumber,
+  parseMoneyDisplayToNumber,
+  parseThousandsInteger,
+  parseThousandsNumber,
+} from '../utils/numberFormat';
+import './IncomingStockCalendar.css';
 import './GelondongStock.css';
 
 interface GelondongItem {
@@ -19,10 +37,12 @@ interface GelondongItem {
   weight: number;
   jumlah_karung: number;
   arrival_date: string;
-  departure_date?: string | null;
   information?: string | null;
   buy_price_per_kg?: number;
   buy_total?: number;
+  potongan_persen?: number;
+  dp_awal?: number;
+  sisa_dp?: number;
   ongkos_giling_per_kg?: number;
   ongkos_giling_total?: number;
   status: 'at_mill' | 'milled' | string;
@@ -30,8 +50,6 @@ interface GelondongItem {
   milled_goods_name?: string | null;
   milled_code?: string | null;
   milled_weight?: number | null;
-  departure_weight?: number | null;
-  departure_karung?: number | null;
   created_by_name?: string;
 }
 
@@ -44,9 +62,34 @@ interface SummaryRow {
 interface PartyOption {
   id: number;
   name: string;
+  address?: string | null;
 }
 
-type FilterStatus = 'all' | 'masuk' | 'milled';
+interface FormItem {
+  id?: number;
+  key: string;
+  goods_name: string;
+  weight: string;
+  jumlah_karung: string;
+  buy_price_per_kg: string;
+  potongan: string;
+  information: string;
+}
+
+interface SupplierGroup {
+  supplier_name: string;
+  items: GelondongItem[];
+  total_bal: number;
+  total_kg: number;
+  total_amount: number;
+  dp_awal: number;
+  sisa_dp: number;
+}
+
+const MONTH_NAMES = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
 
 const getApiErrorMessage = (error: any, fallback: string) => {
   const status = error?.response?.status;
@@ -64,77 +107,35 @@ const getApiErrorMessage = (error: any, fallback: string) => {
   return fallback;
 };
 
-const formatDateId = (value?: string | null) => {
-  if (!value) return '-';
-  const parts = String(value).slice(0, 10).split('-');
-  if (parts.length !== 3) return value;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-};
-
-const today = () => new Date().toISOString().slice(0, 10);
-
 const formatNumber = (value: number) =>
   Number(value || 0).toLocaleString('id-ID', { maximumFractionDigits: 3 });
 
 const formatRp = (value: number) =>
   `Rp ${Math.round(Number(value) || 0).toLocaleString('id-ID')}`;
 
-const getPhase = (item: GelondongItem): 'masuk' | 'milled' => {
-  if (String(item.status) === 'milled') return 'milled';
-  return 'masuk';
+const lineTotal = (weight: number, price: number, potongan: number) => {
+  const pct = Math.min(100, Math.max(0, potongan || 0));
+  return Math.round(weight * price * (1 - pct / 100) * 1000) / 1000;
 };
 
-/** Satu nota = supplier + tanggal (masuk) atau jasa + tanggal giling (digiling). */
-const getNotaGroupKey = (item: GelondongItem): string => {
-  const phase = getPhase(item);
-  if (phase === 'masuk') {
-    return `masuk|${String(item.arrival_date || '').slice(0, 10)}|${String(item.supplier_gelas_name || '').trim().toUpperCase()}`;
-  }
-  return `milled|${String(item.milled_date || item.arrival_date || '').slice(0, 10)}|${String(item.jasa_giling_name || '').trim().toUpperCase()}|${String(item.supplier_gelas_name || '').trim().toUpperCase()}`;
-};
-
-interface NotaGroup {
-  key: string;
-  phase: 'masuk' | 'milled';
-  dateShown: string;
-  party: string;
-  items: GelondongItem[];
-}
-
-interface MasukItem {
-  key: string;
-  goods_name: string;
-  weight: string;
-  jumlah_karung: string;
-  buy_price_per_kg: string;
-}
-
-let masukItemKey = 0;
-const newMasukItem = (): MasukItem => ({
-  key: String(++masukItemKey),
+let formItemSeq = 0;
+const newFormItem = (): FormItem => ({
+  key: String(++formItemSeq),
   goods_name: '',
   weight: '',
   jumlah_karung: '',
   buy_price_per_kg: '',
+  potongan: '',
+  information: '',
 });
 
 const emptyMillForm = {
   jasa_giling_name: '',
   milled_goods_name: '',
   milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-  milled_date: today(),
+  milled_date: getJakartaToday(),
   milled_weight: '',
   ongkos_giling_per_kg: '',
-  information: '',
-};
-
-const emptyEditForm = {
-  supplier_gelas_name: '',
-  arrival_date: today(),
-  goods_name: '',
-  weight: '',
-  jumlah_karung: '',
-  buy_price_per_kg: '',
   information: '',
 };
 
@@ -146,16 +147,19 @@ const GelondongStock: React.FC = () => {
   const [jasaGilingList, setJasaGilingList] = useState<PartyOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [filters, setFilters] = useState({ status: 'all' as FilterStatus, startDate: '', endDate: '' });
-  const [showMasuk, setShowMasuk] = useState(false);
+  const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null);
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [editingNotaIds, setEditingNotaIds] = useState<number[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const [masukDate, setMasukDate] = useState(today());
-  const [masukSupplier, setMasukSupplier] = useState('');
-  const [masukItems, setMasukItems] = useState<MasukItem[]>([newMasukItem()]);
+  const [formSupplier, setFormSupplier] = useState('');
+  const [formDate, setFormDate] = useState(getJakartaToday());
+  const [formDpAwal, setFormDpAwal] = useState('');
+  const [formSisaDp, setFormSisaDp] = useState('');
+  const [formItems, setFormItems] = useState<FormItem[]>([newFormItem()]);
   const [millItem, setMillItem] = useState<GelondongItem | null>(null);
   const [millForm, setMillForm] = useState(emptyMillForm);
-  const [editItem, setEditItem] = useState<GelondongItem | null>(null);
-  const [editForm, setEditForm] = useState(emptyEditForm);
 
   const gelondongOptions = useMemo(() => {
     const names = productTypes
@@ -179,7 +183,9 @@ const GelondongStock: React.FC = () => {
         .filter((s) => String(s.name || '').trim())
         .map((s) => ({
           value: String(s.id),
-          label: String(s.name || '').trim(),
+          label: String(s.address || '').trim()
+            ? `${String(s.name).trim()} — ${String(s.address).trim()}`
+            : String(s.name).trim(),
           name: String(s.name || '').trim(),
         })),
     [gelondongSuppliers]
@@ -202,26 +208,66 @@ const GelondongStock: React.FC = () => {
     [productTypes]
   );
 
-  const notaGroups = useMemo((): NotaGroup[] => {
-    const map = new Map<string, NotaGroup>();
+  const datesWithData = useMemo(() => {
+    const dates = new Set<string>();
     items.forEach((item) => {
-      const key = getNotaGroupKey(item);
-      const phase = getPhase(item);
-      const dateShown = phase === 'milled'
-        ? item.milled_date || item.arrival_date
-        : item.arrival_date;
-      const party = phase === 'masuk'
-        ? item.supplier_gelas_name || '-'
-        : `${item.supplier_gelas_name || '-'} → ${item.jasa_giling_name || '-'}`;
-      const existing = map.get(key);
-      if (existing) {
-        existing.items.push(item);
-      } else {
-        map.set(key, { key, phase, dateShown: dateShown || '', party, items: [item] });
-      }
+      const arrival = String(item.arrival_date || '').slice(0, 10);
+      const milled = String(item.milled_date || '').slice(0, 10);
+      if (arrival) dates.add(arrival);
+      if (milled) dates.add(milled);
     });
-    return Array.from(map.values());
+    return dates;
   }, [items]);
+
+  const supplierGroupsForDate = useMemo((): SupplierGroup[] => {
+    if (!selectedDate) return [];
+    const map = new Map<string, SupplierGroup>();
+    items
+      .filter((item) => String(item.arrival_date || '').slice(0, 10) === selectedDate)
+      .forEach((item) => {
+        const name = String(item.supplier_gelas_name || '').trim() || 'Tanpa supplier';
+        if (!map.has(name)) {
+          map.set(name, {
+            supplier_name: name,
+            items: [],
+            total_bal: 0,
+            total_kg: 0,
+            total_amount: 0,
+            dp_awal: Number(item.dp_awal) || 0,
+            sisa_dp: Number(item.sisa_dp) || 0,
+          });
+        }
+        const group = map.get(name)!;
+        group.items.push(item);
+        group.total_bal += Number(item.jumlah_karung) || 0;
+        group.total_kg += Number(item.weight) || 0;
+        group.total_amount += Number(item.buy_total) || 0;
+        group.dp_awal = Number(item.dp_awal) || group.dp_awal;
+        group.sisa_dp = Number(item.sisa_dp) || group.sisa_dp;
+      });
+    return Array.from(map.values());
+  }, [items, selectedDate]);
+
+  const milledGroupsForDate = useMemo(() => {
+    if (!selectedDate) return [];
+    const map = new Map<string, GelondongItem[]>();
+    items
+      .filter((item) => String(item.status) === 'milled' && String(item.milled_date || '').slice(0, 10) === selectedDate)
+      .forEach((item) => {
+        const key = `${String(item.jasa_giling_name || '').trim()}|${String(item.supplier_gelas_name || '').trim()}`;
+        if (!map.has(key)) map.set(key, []);
+        map.get(key)!.push(item);
+      });
+    return Array.from(map.entries()).map(([key, groupItems]) => {
+      const [jasa, supplier] = key.split('|');
+      return { jasa, supplier, items: groupItems };
+    });
+  }, [items, selectedDate]);
+
+  const selectedGroup = useMemo(
+    () => supplierGroupsForDate.find((g) => g.supplier_name === selectedSupplier) || null,
+    [supplierGroupsForDate, selectedSupplier]
+  );
 
   const getLatestPriceForGoods = (goodsName: string): number | null => {
     const match = productTypes.find(
@@ -231,13 +277,13 @@ const GelondongStock: React.FC = () => {
     return Number.isFinite(price) && price > 0 ? price : null;
   };
 
+  const findSupplier = (name: string) =>
+    gelondongSuppliers.find((s) => String(s.name || '').trim() === String(name || '').trim());
+
   const fetchItems = useCallback(async () => {
     try {
       setLoading(true);
-      const params: Record<string, string> = { status: filters.status };
-      if (filters.startDate) params.startDate = filters.startDate;
-      if (filters.endDate) params.endDate = filters.endDate;
-      const response = await axios.get('/api/purchasing/gelondong-stock', { params });
+      const response = await axios.get('/api/purchasing/gelondong-stock', { params: { status: 'all' } });
       setItems(response.data.data || []);
       setSummary(response.data.summary || []);
     } catch (error: any) {
@@ -248,84 +294,173 @@ const GelondongStock: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, []);
 
   useEffect(() => {
     fetchItems();
   }, [fetchItems]);
 
   useEffect(() => {
-    axios
-      .get('/api/purchasing/product-types')
-      .then((res) => setProductTypes(res.data.data || []))
-      .catch(console.error);
-    axios
-      .get('/api/purchasing/gelondong-suppliers')
-      .then((res) => setGelondongSuppliers(res.data.data || []))
-      .catch(console.error);
-    axios
-      .get('/api/purchasing/jasa-giling')
-      .then((res) => setJasaGilingList(res.data.data || []))
-      .catch(console.error);
+    axios.get('/api/purchasing/product-types').then((res) => setProductTypes(res.data.data || [])).catch(console.error);
+    axios.get('/api/purchasing/gelondong-suppliers').then((res) => setGelondongSuppliers(res.data.data || [])).catch(console.error);
+    axios.get('/api/purchasing/jasa-giling').then((res) => setJasaGilingList(res.data.data || [])).catch(console.error);
   }, []);
 
-  const openMasukModal = () => {
-    setMasukDate(today());
-    setMasukSupplier('');
-    setMasukItems([newMasukItem()]);
-    setShowMasuk(true);
-  };
-
-  const updateMasukItem = (key: string, field: keyof MasukItem, value: string) => {
-    setMasukItems((prev) => prev.map((item) => item.key === key ? { ...item, [field]: value } : item));
-  };
-
-  const removeMasukItem = (key: string) => {
-    setMasukItems((prev) => prev.length > 1 ? prev.filter((item) => item.key !== key) : prev);
-  };
-
-  const printNotaSupplier = async (itemOrItems: GelondongItem | GelondongItem[]) => {
-    const list = Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems];
-    if (list.length === 0) return;
-    const first = list[0];
-    const supplierName = String(first.supplier_gelas_name || '').trim();
-    if (!supplierName) {
-      alert('Supplier kosong, tidak bisa cetak nota.');
+  const fillDpFromSupplier = async (supplierName: string) => {
+    if (!String(supplierName || '').trim()) {
+      setFormDpAwal('');
+      setFormSisaDp('');
       return;
     }
+    try {
+      const response = await axios.get(
+        `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}`
+      );
+      const remaining =
+        Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) || 0;
+      if (remaining > 0) {
+        setFormDpAwal(formatIntegerRupiahInput(String(Math.round(remaining))));
+        setFormSisaDp('0');
+        return;
+      }
+    } catch {
+      // Gelondong boleh isi DP manual jika tidak ada di DP Supplier
+    }
+  };
+
+  const openNewForm = (date?: string) => {
+    setEditingNotaIds(null);
+    setFormDate(date || selectedDate || getJakartaToday());
+    setFormSupplier('');
+    setFormDpAwal('');
+    setFormSisaDp('');
+    setFormItems([newFormItem()]);
+    setShowNewForm(true);
+  };
+
+  const openEditNota = (group: SupplierGroup) => {
+    setEditingNotaIds(group.items.map((item) => item.id));
+    setFormDate(String(group.items[0]?.arrival_date || selectedDate || getJakartaToday()).slice(0, 10));
+    setFormSupplier(group.supplier_name);
+    setFormDpAwal(group.dp_awal ? formatIntegerRupiahInput(String(Math.round(group.dp_awal))) : '');
+    setFormSisaDp(formatIntegerRupiahInput(String(Math.round(group.sisa_dp || 0))));
+    setFormItems(
+      group.items.map((item) => ({
+        id: item.id,
+        key: String(item.id),
+        goods_name: item.goods_name,
+        weight: formatKgInput(String(item.weight ?? '')),
+        jumlah_karung: formatThousandsInput(String(item.jumlah_karung ?? '')),
+        buy_price_per_kg: formatPricePerKgInput(String(item.buy_price_per_kg ?? '')),
+        potongan: item.potongan_persen ? String(item.potongan_persen) : '',
+        information: String(item.information || ''),
+      }))
+    );
+    setShowNewForm(true);
+  };
+
+  const handleCloseForm = () => {
+    setShowNewForm(false);
+    setEditingNotaIds(null);
+  };
+
+  const updateFormItem = (index: number, field: keyof FormItem, value: string) => {
+    setFormItems((prev) => prev.map((item, i) => (i === index ? { ...item, [field]: value } : item)));
+  };
+
+  const handleGoodsChange = (index: number, value: string) => {
+    const latest = getLatestPriceForGoods(value);
+    setFormItems((prev) =>
+      prev.map((item, i) =>
+        i === index
+          ? {
+              ...item,
+              goods_name: value,
+              buy_price_per_kg:
+                latest != null ? formatPricePerKgInput(String(latest)) : item.buy_price_per_kg,
+            }
+          : item
+      )
+    );
+  };
+
+  const calculateItemTotal = (item: FormItem) =>
+    lineTotal(
+      parseKgNumber(item.weight),
+      parseThousandsNumber(item.buy_price_per_kg),
+      parseDecimalPercent(item.potongan || '0')
+    );
+
+  const calculateTotalAmount = () => formItems.reduce((sum, item) => sum + calculateItemTotal(item), 0);
+
+  const calculateFinalPayment = () =>
+    calculateNotaTransfer(
+      calculateTotalAmount(),
+      parseMoneyDisplayToNumber(formDpAwal),
+      parseMoneyDisplayToNumber(formSisaDp),
+      []
+    );
+
+  const buildNotaFromItems = (list: GelondongItem[], notaOrder = 1) => {
+    const first = list[0];
+    const supplierName = String(first.supplier_gelas_name || '').trim();
     const notaItems = list.map((item) => {
       const w = Number(item.weight) || 0;
       const p = Number(item.buy_price_per_kg) || 0;
+      const pot = Number(item.potongan_persen) || 0;
       return {
         goods_name: item.goods_name,
         bal: Number(item.jumlah_karung) || 0,
         kg: w,
         price: p,
-        total: Number(item.buy_total) || w * p,
+        potongan: pot,
+        total: Number(item.buy_total) || lineTotal(w, p, pot),
         information: item.information || '',
       };
     });
-    const totalBal = notaItems.reduce((s, i) => s + i.bal, 0);
-    const totalKg = notaItems.reduce((s, i) => s + i.kg, 0);
     const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
-    const html = buildNotaSupplierGelasHtml({
+    const dpAwal = Number(first.dp_awal) || 0;
+    const sisaDp = Number(first.sisa_dp) || 0;
+    return buildNotaSupplierGelasHtml({
       supplier_name: supplierName,
+      supplier_address: findSupplier(supplierName)?.address || '',
       date: first.arrival_date,
-      notaOrder: 1,
+      notaOrder,
       items: notaItems,
-      total_bal: totalBal,
-      total_kg: totalKg,
+      total_bal: notaItems.reduce((s, i) => s + i.bal, 0),
+      total_kg: notaItems.reduce((s, i) => s + i.kg, 0),
       total_amount: totalAmount,
+      dp_awal: dpAwal,
+      sisa_dp: sisaDp,
+      final_payment: calculateNotaTransfer(totalAmount, dpAwal, sisaDp, []),
     });
+  };
+
+  const printNotaSupplier = async (list: GelondongItem[]) => {
+    if (list.length === 0) return;
+    const supplierName = String(list[0].supplier_gelas_name || '').trim();
+    if (!supplierName) {
+      alert('Supplier kosong, tidak bisa cetak nota.');
+      return;
+    }
+    const date = String(list[0].arrival_date || '').slice(0, 10);
+    const names = Array.from(
+      new Set(
+        items
+          .filter((item) => String(item.arrival_date || '').slice(0, 10) === date)
+          .map((item) => String(item.supplier_gelas_name || '').trim())
+          .filter(Boolean)
+      )
+    );
+    const notaOrder = Math.max(1, names.indexOf(supplierName) + 1);
     await exportHtmlAsImage(
-      html,
-      `nota-supplier-gelas-${first.arrival_date}-${supplierName}`,
+      buildNotaFromItems(list, notaOrder),
+      `nota-gelondong-${list[0].arrival_date}-${supplierName}`,
       { download: false }
     );
   };
 
-  const printNotaJasa = async (itemOrItems: GelondongItem | GelondongItem[]) => {
-    const list = Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems];
+  const printNotaJasa = async (list: GelondongItem[]) => {
     if (list.length === 0) return;
     const first = list[0];
     const jasaName = String(first.jasa_giling_name || '').trim();
@@ -335,39 +470,30 @@ const GelondongStock: React.FC = () => {
     }
     const notaItems = list.map((item) => {
       const milledWeight = Number(item.milled_weight) || 0;
-      const milledKarung = Number(item.jumlah_karung) || 0;
       const price = Number(item.ongkos_giling_per_kg) || 0;
-      const total =
-        Number(item.ongkos_giling_total) > 0
-          ? Number(item.ongkos_giling_total)
-          : milledWeight * price;
+      const total = Number(item.ongkos_giling_total) > 0 ? Number(item.ongkos_giling_total) : milledWeight * price;
       return {
         goods_name: item.goods_name,
-        bal: milledKarung,
+        bal: Number(item.jumlah_karung) || 0,
         kg: milledWeight,
         price,
         total,
         information: item.information || '',
       };
     });
-    const totalBal = notaItems.reduce((s, i) => s + i.bal, 0);
-    const totalKg = notaItems.reduce((s, i) => s + i.kg, 0);
-    const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
-    const milledNames = Array.from(
-      new Set(list.map((i) => String(i.milled_goods_name || '').trim()).filter(Boolean))
-    ).join(', ');
     const html = buildNotaJasaGilingHtml({
       jasa_giling_name: jasaName,
+      jasa_address: jasaGilingList.find((j) => String(j.name || '').trim() === jasaName)?.address || '',
       date: first.milled_date || first.arrival_date,
       notaOrder: 1,
       supplier_gelas_name: first.supplier_gelas_name || '',
       items: notaItems,
-      total_bal: totalBal,
-      total_kg: totalKg,
-      total_amount: totalAmount,
-      milled_goods_name: milledNames,
+      total_bal: notaItems.reduce((s, i) => s + i.bal, 0),
+      total_kg: notaItems.reduce((s, i) => s + i.kg, 0),
+      total_amount: notaItems.reduce((s, i) => s + i.total, 0),
+      milled_goods_name: Array.from(new Set(list.map((i) => String(i.milled_goods_name || '').trim()).filter(Boolean))).join(', '),
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-      milled_weight: totalKg,
+      milled_weight: notaItems.reduce((s, i) => s + i.kg, 0),
     });
     await exportHtmlAsImage(
       html,
@@ -376,44 +502,101 @@ const GelondongStock: React.FC = () => {
     );
   };
 
-  const handleSaveMasuk = async (e: React.FormEvent) => {
+  const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!masukSupplier.trim() || !masukDate) {
+    if (!formSupplier.trim() || !formDate) {
       alert('Tanggal masuk dan supplier wajib diisi');
       return;
     }
-    for (const item of masukItems) {
-      if (!item.goods_name.trim() || !(parseFloat(item.weight) > 0)) {
-        alert('Setiap item harus punya jenis barang dan tonase > 0');
-        return;
-      }
+    const filled = formItems.filter((item) => item.goods_name.trim() && parseKgNumber(item.weight) > 0);
+    if (filled.length === 0) {
+      alert('Tambahkan minimal satu barang gelondong');
+      return;
     }
     try {
       setSaving(true);
-      const response = await axios.post('/api/purchasing/gelondong-stock', {
-        supplier_gelas_name: masukSupplier.trim(),
-        arrival_date: masukDate,
-        items: masukItems.map((item) => ({
-          goods_name: item.goods_name.trim(),
-          weight: parseFloat(item.weight) || 0,
-          jumlah_karung: parseInt(item.jumlah_karung, 10) || 0,
-          buy_price_per_kg: parseFloat(item.buy_price_per_kg) || 0,
-        })),
-      });
-      setShowMasuk(false);
-      setMasukDate(today());
-      setMasukSupplier('');
-      setMasukItems([newMasukItem()]);
-      await fetchItems();
-      const savedItems = response.data.data as GelondongItem[] | undefined;
-      if (savedItems && savedItems.length > 0) {
-        await printNotaSupplier(savedItems);
+      const payloadBase = {
+        supplier_gelas_name: formSupplier.trim(),
+        arrival_date: formDate,
+        dp_awal: parseMoneyDisplayToNumber(formDpAwal),
+        sisa_dp: parseMoneyDisplayToNumber(formSisaDp),
+      };
+      const mapped = filled.map((item) => ({
+        id: item.id,
+        goods_name: item.goods_name.trim(),
+        weight: parseKgNumber(item.weight),
+        jumlah_karung: parseThousandsInteger(item.jumlah_karung),
+        buy_price_per_kg: parseThousandsNumber(item.buy_price_per_kg),
+        potongan_persen: parseDecimalPercent(item.potongan || '0'),
+        information: item.information.trim(),
+      }));
+
+      if (editingNotaIds) {
+        const keptIds = mapped.map((item) => item.id).filter((id): id is number => Boolean(id));
+        const toDelete = editingNotaIds.filter((id) => !keptIds.includes(id));
+        for (const id of toDelete) {
+          await axios.delete(`/api/purchasing/gelondong-stock/${id}`);
+        }
+        for (const item of mapped) {
+          const { id, ...body } = item;
+          if (id) {
+            await axios.put(`/api/purchasing/gelondong-stock/${id}`, { ...payloadBase, ...body });
+          } else {
+            await axios.post('/api/purchasing/gelondong-stock', { ...payloadBase, items: [body] });
+          }
+        }
+      } else {
+        await axios.post('/api/purchasing/gelondong-stock', {
+          ...payloadBase,
+          items: mapped.map(({ id, ...body }) => body),
+        });
       }
+
+      handleCloseForm();
+      await fetchItems();
+      setSelectedDate(formDate);
+      setSelectedSupplier(formSupplier.trim());
     } catch (error: any) {
-      alert(getApiErrorMessage(error, 'Gagal mencatat barang masuk'));
+      alert(getApiErrorMessage(error, 'Gagal menyimpan barang masuk gelondong'));
     } finally {
       setSaving(false);
     }
+  };
+
+  const handlePrintFormNota = async () => {
+    const filled = formItems.filter((item) => item.goods_name.trim() && parseKgNumber(item.weight) > 0);
+    if (!formSupplier.trim() || filled.length === 0) {
+      alert('Isi supplier dan barang dulu');
+      return;
+    }
+    let notaOrder = 1;
+    try {
+      const response = await axios.get(`/api/purchasing/gelondong-stock/next-nota-order/${formDate}`);
+      notaOrder = Number(response.data.nextOrder) || 1;
+    } catch {
+      notaOrder = 1;
+    }
+    const previewItems: GelondongItem[] = filled.map((item, index) => ({
+      id: item.id || index,
+      jasa_giling_name: '',
+      supplier_gelas_name: formSupplier.trim(),
+      goods_name: item.goods_name.trim(),
+      weight: parseKgNumber(item.weight),
+      jumlah_karung: parseThousandsInteger(item.jumlah_karung),
+      arrival_date: formDate,
+      information: item.information,
+      buy_price_per_kg: parseThousandsNumber(item.buy_price_per_kg),
+      buy_total: calculateItemTotal(item),
+      potongan_persen: parseDecimalPercent(item.potongan || '0'),
+      dp_awal: parseMoneyDisplayToNumber(formDpAwal),
+      sisa_dp: parseMoneyDisplayToNumber(formSisaDp),
+      status: 'at_mill',
+    }));
+    await exportHtmlAsImage(
+      buildNotaFromItems(previewItems, notaOrder),
+      `nota-gelondong-${formDate}-${formSupplier}`,
+      { download: false }
+    );
   };
 
   const openMillModal = (item: GelondongItem) => {
@@ -422,7 +605,7 @@ const GelondongStock: React.FC = () => {
       jasa_giling_name: String(item.jasa_giling_name || ''),
       milled_goods_name: '',
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-      milled_date: today(),
+      milled_date: getJakartaToday(),
       milled_weight: String(item.weight || ''),
       ongkos_giling_per_kg: String(item.ongkos_giling_per_kg || ''),
       information: '',
@@ -462,7 +645,7 @@ const GelondongStock: React.FC = () => {
 
   const handleRestore = async (item: GelondongItem) => {
     const confirmed = window.confirm(
-      `Kembalikan "${item.goods_name}" ke stok di jasa giling?\n\nStok gudang hasil giling (kode ${GELONDONG_MILLED_WAREHOUSE_CODE}) akan dihapus.`
+      `Kembalikan "${item.goods_name}" ke stok gelondong (belum digiling)?\n\nStok gudang hasil giling (kode ${GELONDONG_MILLED_WAREHOUSE_CODE}) akan dihapus.`
     );
     if (!confirmed) return;
     try {
@@ -476,11 +659,8 @@ const GelondongStock: React.FC = () => {
     }
   };
 
-  const handleDelete = async (item: GelondongItem) => {
-    const confirmed = window.confirm(
-      `Hapus pencatatan gelondong "${item.goods_name}"?`
-    );
-    if (!confirmed) return;
+  const handleDeleteItem = async (item: GelondongItem) => {
+    if (!window.confirm(`Hapus pencatatan gelondong "${item.goods_name}"?`)) return;
     try {
       setBusyId(item.id);
       await axios.delete(`/api/purchasing/gelondong-stock/${item.id}`);
@@ -492,45 +672,18 @@ const GelondongStock: React.FC = () => {
     }
   };
 
-  const openEditModal = (item: GelondongItem) => {
-    setEditItem(item);
-    setEditForm({
-      supplier_gelas_name: String(item.supplier_gelas_name || ''),
-      arrival_date: String(item.arrival_date || '').slice(0, 10) || today(),
-      goods_name: String(item.goods_name || ''),
-      weight: String(item.weight ?? ''),
-      jumlah_karung: String(item.jumlah_karung ?? ''),
-      buy_price_per_kg: String(item.buy_price_per_kg ?? ''),
-      information: String(item.information || ''),
-    });
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editItem) return;
-    if (!editForm.supplier_gelas_name.trim() || !editForm.arrival_date || !editForm.goods_name.trim()) {
-      alert('Supplier, tanggal, dan jenis barang wajib diisi');
-      return;
-    }
-    if (!(parseFloat(editForm.weight) > 0)) {
-      alert('Tonase harus lebih dari 0');
-      return;
-    }
+  const handleDeleteGroup = async (group: SupplierGroup) => {
+    if (!window.confirm(`Hapus semua barang gelondong dari ${group.supplier_name} pada tanggal ini?`)) return;
     try {
-      setBusyId(editItem.id);
-      await axios.put(`/api/purchasing/gelondong-stock/${editItem.id}`, {
-        supplier_gelas_name: editForm.supplier_gelas_name.trim(),
-        arrival_date: editForm.arrival_date,
-        goods_name: editForm.goods_name.trim(),
-        weight: parseFloat(editForm.weight) || 0,
-        jumlah_karung: parseInt(editForm.jumlah_karung, 10) || 0,
-        buy_price_per_kg: parseFloat(editForm.buy_price_per_kg) || 0,
-        information: editForm.information.trim(),
-      });
-      setEditItem(null);
+      setBusyId(group.items[0]?.id || 0);
+      for (const item of group.items) {
+        if (String(item.status) === 'milled') continue;
+        await axios.delete(`/api/purchasing/gelondong-stock/${item.id}`);
+      }
+      setSelectedSupplier(null);
       await fetchItems();
     } catch (error: any) {
-      alert(getApiErrorMessage(error, 'Gagal mengubah data gelondong'));
+      alert(getApiErrorMessage(error, 'Gagal menghapus nota'));
     } finally {
       setBusyId(null);
     }
@@ -545,7 +698,7 @@ const GelondongStock: React.FC = () => {
     const buyTotal =
       Number(millItem.buy_total) > 0
         ? Number(millItem.buy_total)
-        : inWeight * (Number(millItem.buy_price_per_kg) || 0);
+        : lineTotal(inWeight, Number(millItem.buy_price_per_kg) || 0, Number(millItem.potongan_persen) || 0);
     const ongkosRate = parseFloat(millForm.ongkos_giling_per_kg) || 0;
     const ongkosTotal = outWeight * ongkosRate;
     const hppTotal = buyTotal + ongkosTotal;
@@ -560,380 +713,378 @@ const GelondongStock: React.FC = () => {
     };
   })();
 
-  return (
-    <div className="dashboard gelondong-page">
-      <div className="dashboard-content gelondong-page-inner">
-        <header className="gd-hero">
-          <div className="gd-hero-text">
-            <h2>Stok Gelondong</h2>
-            <p>
-              Catat masuk dari supplier, giling, lalu masuk gudang. Nota otomatis.
-            </p>
-          </div>
-          <div className="gd-hero-actions">
-            <div className="gd-hero-links">
-              <Link to="/purchasing/gelondong-suppliers" className="gd-link-btn">
-                Supplier Gelondong
-              </Link>
-              <Link to="/purchasing/jasa-giling" className="gd-link-btn">
-                Jasa Giling
-              </Link>
-            </div>
-            <button type="button" className="gd-primary-btn" onClick={openMasukModal}>
-              + Barang Masuk
-            </button>
-          </div>
-        </header>
+  const renderCalendar = () => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const days: (number | null)[] = [];
+    for (let i = 0; i < firstDay; i++) days.push(null);
+    for (let day = 1; day <= daysInMonth; day++) days.push(day);
+    const jakartaToday = getJakartaToday();
 
-        {summary.length > 0 && (
-          <section className="gd-summary" aria-label="Ringkasan stok di jasa">
-            <div className="gd-summary-label">Belum digiling</div>
-            <div className="gd-summary-row">
-              {summary.map((row) => (
-                <div className="gd-summary-chip" key={row.goods_name}>
-                  <span className="gd-summary-name">{row.goods_name}</span>
-                  <strong>{formatNumber(Number(row.total_weight))} kg</strong>
-                  <span className="gd-summary-meta">{formatNumber(Number(row.total_karung))} karung</span>
+    return (
+      <div className="calendar-container">
+        <div className="calendar-header">
+          <button type="button" onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="calendar-nav-btn">‹</button>
+          <h2>{MONTH_NAMES[month]} {year}</h2>
+          <button type="button" onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="calendar-nav-btn">›</button>
+        </div>
+        <div className="calendar-grid">
+          {['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'].map((day) => (
+            <div key={day} className="calendar-day-header">{day.substring(0, 3)}</div>
+          ))}
+          {days.map((day, index) => {
+            if (!day) return <div key={`empty-${index}`} className="calendar-day empty" />;
+            const dateStr = buildCalendarDateStr(year, month, day);
+            return (
+              <div
+                key={dateStr}
+                className={`calendar-day ${datesWithData.has(dateStr) ? 'has-data' : ''} ${selectedDate === dateStr ? 'selected' : ''} ${dateStr === jakartaToday ? 'today' : ''}`}
+                onClick={() => {
+                  setSelectedDate(dateStr);
+                  setSelectedSupplier(null);
+                }}
+              >
+                {day}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderSuppliersList = () => (
+    <div className="suppliers-container">
+      <button type="button" className="btn-back" onClick={() => { setSelectedDate(null); setSelectedSupplier(null); }}>
+        ← Kembali ke Kalender
+      </button>
+      <div className="calendar-action-bar" style={{ maxWidth: 'none', margin: '0 0 16px', padding: 0 }}>
+        <h2 style={{ margin: 0 }}>Supplier gelondong untuk tanggal {formatDateDisplayId(selectedDate || '')}</h2>
+        <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm(selectedDate || undefined)}>
+          + Catat Barang Masuk
+        </button>
+      </div>
+      {loading ? (
+        <p>Memuat...</p>
+      ) : supplierGroupsForDate.length === 0 && milledGroupsForDate.length === 0 ? (
+        <p>Tidak ada gelondong untuk tanggal ini. Klik + Catat Barang Masuk untuk menambah.</p>
+      ) : (
+        <div className="suppliers-list">
+          {supplierGroupsForDate.map((group) => (
+            <div key={group.supplier_name} className="supplier-item">
+              <div
+                className="supplier-name"
+                onClick={() => setSelectedSupplier(group.supplier_name)}
+                style={{ cursor: 'pointer' }}
+                title="Klik untuk lihat detail barang"
+              >
+                {group.supplier_name}
+                {findSupplier(group.supplier_name)?.address
+                  ? ` — ${findSupplier(group.supplier_name)?.address}`
+                  : ''}
+                <span className="return-label"> ({group.items.length} item · belum digiling {group.items.filter((i) => i.status !== 'milled').length})</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
+                <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
+                <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
+              </div>
+            </div>
+          ))}
+          {milledGroupsForDate.length > 0 && (
+            <>
+              <h3 style={{ marginTop: 24 }}>Sudah digiling hari ini</h3>
+              {milledGroupsForDate.map((group) => (
+                <div key={`${group.jasa}|${group.supplier}`} className="supplier-item">
+                  <div className="supplier-name">
+                    {group.supplier || '-'} → {group.jasa || '-'}
+                    <span className="return-label"> (DIGILING)</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn-print" onClick={() => printNotaJasa(group.items)} title="Nota jasa giling">🖨️</button>
+                  </div>
                 </div>
               ))}
-            </div>
-          </section>
-        )}
-
-        <div className="gd-toolbar">
-          <div className="gd-filter">
-            <label htmlFor="gd-status">Status</label>
-            <select
-              id="gd-status"
-              value={filters.status}
-              onChange={(e) => setFilters({ ...filters, status: e.target.value as FilterStatus })}
-            >
-              <option value="all">Semua</option>
-              <option value="masuk">Masuk (belum digiling)</option>
-              <option value="milled">Sudah digiling</option>
-            </select>
-          </div>
-          <div className="gd-filter">
-            <label htmlFor="gd-from">Dari</label>
-            <input
-              id="gd-from"
-              type="date"
-              value={filters.startDate}
-              onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
-            />
-          </div>
-          <div className="gd-filter">
-            <label htmlFor="gd-to">Sampai</label>
-            <input
-              id="gd-to"
-              type="date"
-              value={filters.endDate}
-              onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
-            />
-          </div>
-          {(filters.startDate || filters.endDate || filters.status !== 'all') && (
-            <button
-              type="button"
-              className="gd-filter-reset"
-              onClick={() => setFilters({ status: 'all', startDate: '', endDate: '' })}
-            >
-              Reset
-            </button>
+            </>
           )}
         </div>
+      )}
+    </div>
+  );
 
-        {showMasuk && (
-          <div className="acct-modal-overlay" onClick={() => setShowMasuk(false)}>
-            <div className="acct-modal acct-modal-wide" onClick={(e) => e.stopPropagation()}>
-              <div className="acct-modal-header">
-                <h3>Barang Masuk</h3>
-                <button type="button" className="acct-modal-close" onClick={() => setShowMasuk(false)} aria-label="Tutup">
-                  ×
-                </button>
-              </div>
-              <p className="acct-modal-hint">
-                Catat gelondong dari supplier. Bisa lebih dari 1 jenis barang. Nota otomatis dibuat.
-              </p>
-              <form onSubmit={handleSaveMasuk}>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Tanggal Masuk *</label>
-                    <input
-                      type="date"
-                      value={masukDate}
-                      onChange={(e) => setMasukDate(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Supplier *</label>
-                    <SearchableSelect
-                      value={
-                        (() => {
-                          const match = gelondongSuppliers.find(
-                            (s) => String(s.name || '').trim() === masukSupplier.trim()
-                          );
-                          return match ? String(match.id) : '';
-                        })()
-                      }
-                      onChange={(value) => {
-                        const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
-                        setMasukSupplier(selected?.name || value);
-                      }}
-                      options={supplierOptions}
-                      placeholder="Pilih supplier gelondong"
-                      searchPlaceholder="Cari supplier..."
-                      required
-                    />
-                    {supplierOptions.length === 0 && (
-                      <small className="field-hint">
-                        Belum ada master. Tambah dulu di{' '}
-                        <Link to="/purchasing/gelondong-suppliers">List Supplier Gelondong</Link>.
-                      </small>
-                    )}
-                  </div>
-                </div>
-
-                <table className="masuk-items-table">
-                  <thead>
-                    <tr>
-                      <th>Jenis Barang *</th>
-                      <th style={{ width: 100 }}>Tonase (kg) *</th>
-                      <th style={{ width: 80 }}>Karung *</th>
-                      <th style={{ width: 110 }}>Harga/kg *</th>
-                      <th style={{ width: 120 }}>Total</th>
-                      <th style={{ width: 40 }}></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {masukItems.map((mi) => {
-                      const w = parseFloat(mi.weight) || 0;
-                      const p = parseFloat(mi.buy_price_per_kg) || 0;
-                      return (
-                        <tr key={mi.key}>
-                          <td>
-                            <SearchableSelect
-                              value={mi.goods_name}
-                              onChange={(value) => {
-                                const latest = getLatestPriceForGoods(value);
-                                updateMasukItem(mi.key, 'goods_name', value);
-                                if (latest != null) updateMasukItem(mi.key, 'buy_price_per_kg', String(latest));
-                              }}
-                              options={gelondongOptions.map((name) => ({ value: name, label: name }))}
-                              placeholder="Pilih"
-                            />
-                          </td>
-                          <td>
-                            <input type="number" min="0" step="0.001" value={mi.weight}
-                              onChange={(e) => updateMasukItem(mi.key, 'weight', e.target.value)} placeholder="0" required />
-                          </td>
-                          <td>
-                            <input type="number" min="0" step="1" value={mi.jumlah_karung}
-                              onChange={(e) => updateMasukItem(mi.key, 'jumlah_karung', e.target.value)} placeholder="0" required />
-                          </td>
-                          <td>
-                            <input type="number" min="0" step="1" value={mi.buy_price_per_kg}
-                              onChange={(e) => updateMasukItem(mi.key, 'buy_price_per_kg', e.target.value)} placeholder="0" required />
-                          </td>
-                          <td className="masuk-item-total">{formatRp(w * p)}</td>
-                          <td>
-                            {masukItems.length > 1 && (
-                              <button type="button" className="btn-delete btn-sm" onClick={() => removeMasukItem(mi.key)}>×</button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td colSpan={6}>
-                        <button type="button" className="btn-secondary btn-sm" onClick={() => setMasukItems([...masukItems, newMasukItem()])}>
-                          + Tambah Item
-                        </button>
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-
-                <div className="form-actions">
-                  <button type="submit" className="btn-primary" disabled={saving}>
-                    {saving ? 'Menyimpan…' : 'Simpan & Buat Nota'}
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setShowMasuk(false)}>
-                    Batal
-                  </button>
-                </div>
-              </form>
-            </div>
+  const renderSupplierItems = () => {
+    if (!selectedGroup) return null;
+    const openItems = selectedGroup.items.filter((item) => String(item.status) !== 'milled');
+    const milledItems = selectedGroup.items.filter((item) => String(item.status) === 'milled');
+    return (
+      <div className="supplier-items-container">
+        <button type="button" className="btn-back" onClick={() => setSelectedSupplier(null)}>← Kembali ke daftar supplier</button>
+        <h2>{selectedGroup.supplier_name} · {formatDateDisplayId(selectedDate || '')}</h2>
+        <p>
+          Total {formatNumber(selectedGroup.total_kg)} kg · {formatRp(selectedGroup.total_amount)} · DP {formatRp(selectedGroup.dp_awal)} · Sisa DP {formatRp(selectedGroup.sisa_dp)}
+        </p>
+        <div className="form-actions" style={{ marginBottom: 12 }}>
+          <button type="button" className="btn-print-form" onClick={() => printNotaSupplier(selectedGroup.items)}>🖼️ Lihat PNG</button>
+          <button type="button" className="btn-save-form" onClick={() => openEditNota(selectedGroup)}>✏️ Update nota</button>
+        </div>
+        {openItems.length > 0 && (
+          <div className="items-table-container">
+            <h3>Barang Masuk Gelondong ({openItems.length})</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Potongan %</th>
+                  <th>Total Harga</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {openItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{formatNumber(Number(item.weight))}</td>
+                    <td>{item.jumlah_karung || 0}</td>
+                    <td>{formatRp(Number(item.buy_price_per_kg) || 0)}</td>
+                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
+                    <td>{formatRp(Number(item.buy_total) || 0)}</td>
+                    <td>{item.information || '-'}</td>
+                    <td>
+                      <button type="button" className="gd-btn gd-btn-accent" onClick={() => openMillModal(item)} disabled={busyId === item.id}>Digiling</button>
+                      <button type="button" className="btn-delete-row" onClick={() => handleDeleteItem(item)} title="Hapus">🗑️</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-
-        <div className="gd-table-card">
-          <table className="gd-table">
-            <thead>
-              <tr>
-                <th>Tanggal</th>
-                <th>Status</th>
-                <th>Supplier / Jasa</th>
-                <th>Jenis Barang</th>
-                <th className="num">Tonase</th>
-                <th className="num">Karung</th>
-                <th className="num">Harga</th>
-                <th>Keterangan</th>
-                <th>Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
+        {milledItems.length > 0 && (
+          <div className="items-table-container" style={{ marginTop: 20 }}>
+            <h3>Sudah Digiling ({milledItems.length})</h3>
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={9} className="gd-empty">
-                    Memuat...
-                  </td>
+                  <th>No</th>
+                  <th>Gelondong</th>
+                  <th>Hasil</th>
+                  <th>Kg hasil</th>
+                  <th>Jasa</th>
+                  <th>Aksi</th>
                 </tr>
-              ) : notaGroups.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="gd-empty">
-                    Belum ada mutasi gelondong
-                  </td>
-                </tr>
-              ) : (
-                notaGroups.map((group) => {
-                  const rowSpan = group.items.length;
-                  return group.items.map((item, index) => {
-                    const isFirst = index === 0;
-                    const price = group.phase === 'masuk'
-                      ? Number(item.buy_price_per_kg) || 0
-                      : Number(item.ongkos_giling_per_kg) || 0;
-                    const tonase = Number(
-                      group.phase === 'milled' ? (item.milled_weight || item.weight) : item.weight
-                    );
+              </thead>
+              <tbody>
+                {milledItems.map((item, index) => (
+                  <tr key={item.id}>
+                    <td>{index + 1}</td>
+                    <td>{item.goods_name}</td>
+                    <td>{item.milled_goods_name} · {GELONDONG_MILLED_WAREHOUSE_CODE}</td>
+                    <td>{formatNumber(Number(item.milled_weight || 0))}</td>
+                    <td>{item.jasa_giling_name || '-'}</td>
+                    <td>
+                      <button type="button" className="gd-btn gd-btn-quiet" onClick={() => handleRestore(item)} disabled={busyId === item.id}>Kembalikan</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  };
 
-                    return (
-                      <tr
-                        key={item.id}
-                        className={[
-                          isFirst ? 'gd-group-start' : 'gd-group-cont',
-                          group.phase === 'milled' ? 'gd-row-milled' : 'gd-row-masuk',
-                        ].join(' ')}
-                      >
-                        {isFirst && (
-                          <>
-                            <td rowSpan={rowSpan} className="gd-cell-date">
-                              {formatDateId(group.dateShown)}
-                            </td>
-                            <td rowSpan={rowSpan}>
-                              <span className={`gd-badge gd-badge-${group.phase}`}>
-                                {group.phase === 'masuk' ? 'Masuk' : 'Digiling'}
-                              </span>
-                              {rowSpan > 1 && (
-                                <div className="gd-nota-hint">{rowSpan} item · 1 nota</div>
-                              )}
-                            </td>
-                            <td rowSpan={rowSpan} className="gd-cell-party">{group.party}</td>
-                          </>
-                        )}
-                        <td>
-                          <div className="gd-goods">{item.goods_name}</div>
-                          {group.phase === 'milled' && item.milled_goods_name && (
-                            <div className="gd-goods-sub">
-                              → {item.milled_goods_name} · {GELONDONG_MILLED_WAREHOUSE_CODE}
-                            </div>
-                          )}
-                        </td>
-                        <td className={`num gd-tonase gd-tonase-${group.phase}`}>
-                          {group.phase === 'masuk' ? '+' : '−'}
-                          {formatNumber(tonase)} kg
-                        </td>
-                        <td className="num">{formatNumber(Number(item.jumlah_karung))}</td>
-                        <td className="num gd-price">{formatRp(price)}/kg</td>
-                        <td className="gd-info">{item.information || '—'}</td>
-                        <td className="gd-actions-cell">
-                          <div className="gd-actions">
-                            {isFirst && (
-                              <div className="gd-actions-docs">
-                                {group.phase === 'masuk' && (
-                                  <button
-                                    type="button"
-                                    className="gd-btn gd-btn-ghost"
-                                    onClick={() => printNotaSupplier(group.items)}
-                                    title="Cetak nota masuk"
-                                  >
-                                    Nota
-                                  </button>
-                                )}
-                                {group.phase === 'milled' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="gd-btn gd-btn-ghost"
-                                      onClick={() => printNotaSupplier(group.items)}
-                                      title="Cetak nota beli supplier"
-                                    >
-                                      Nota beli
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="gd-btn gd-btn-ghost"
-                                      onClick={() => printNotaJasa(group.items)}
-                                      title="Cetak nota jasa giling"
-                                    >
-                                      Nota giling
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                            {group.phase === 'masuk' && (
-                              <div className="gd-actions-main">
-                                <button
-                                  type="button"
-                                  className="gd-btn gd-btn-accent"
-                                  onClick={() => openMillModal(item)}
-                                  disabled={busyId === item.id}
-                                >
-                                  Digiling
-                                </button>
-                                <button
-                                  type="button"
-                                  className="gd-btn gd-btn-quiet"
-                                  onClick={() => openEditModal(item)}
-                                  disabled={busyId === item.id}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="gd-btn gd-btn-danger"
-                                  onClick={() => handleDelete(item)}
-                                  disabled={busyId === item.id}
-                                >
-                                  Hapus
-                                </button>
-                              </div>
-                            )}
-                            {group.phase === 'milled' && (
-                              <div className="gd-actions-main">
-                                <button
-                                  type="button"
-                                  className="gd-btn gd-btn-quiet"
-                                  onClick={() => handleRestore(item)}
-                                  disabled={busyId === item.id}
-                                >
-                                  {busyId === item.id ? '…' : 'Kembalikan'}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  });
-                })
+  const renderNewForm = () => (
+    <div className="new-stock-form-container">
+      <button type="button" className="btn-back" onClick={handleCloseForm}>← Kembali</button>
+      <h2>{editingNotaIds ? 'Update Barang Masuk Gelondong' : 'Catat Barang Masuk Gelondong'}</h2>
+      <p className="form-hint">Gelondong adalah barang yang belum digiling. Setelah dicatat di sini, baru bisa digiling ke stok gudang.</p>
+      <form onSubmit={handleSaveForm}>
+        <div className="form-section">
+          <div className="form-row">
+            <div className="form-group">
+              <label>Nama Supplier *</label>
+              <SearchableSelect
+                value={(() => {
+                  const match = gelondongSuppliers.find((s) => String(s.name || '').trim() === formSupplier.trim());
+                  return match ? String(match.id) : '';
+                })()}
+                onChange={(value) => {
+                  const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
+                  const name = selected?.name || value;
+                  setFormSupplier(name);
+                  fillDpFromSupplier(name);
+                }}
+                required
+                placeholder="Pilih Supplier Gelondong"
+                searchPlaceholder="Cari supplier…"
+                options={supplierOptions}
+              />
+              {supplierOptions.length === 0 && (
+                <small className="field-hint">
+                  Belum ada master. Tambah dulu di <Link to="/purchasing/gelondong-suppliers">List Supplier Gelondong</Link>.
+                </small>
               )}
-            </tbody>
-          </table>
+            </div>
+            <div className="form-group">
+              <label>Tanggal Kedatangan *</label>
+              <input type="date" value={formDate} onChange={(e) => setFormDate(e.target.value)} required />
+            </div>
+          </div>
+          <div className="dp-summary-box">
+            <div className="dp-grid">
+              <div className="form-group">
+                <label>Total DP</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={formDpAwal}
+                  onChange={(e) => setFormDpAwal(formatIntegerRupiahInput(e.target.value))}
+                  placeholder="0"
+                  className="dp-money-input"
+                />
+              </div>
+              <div className="form-group">
+                <label>Sisa DP</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={formSisaDp}
+                  onChange={(e) => setFormSisaDp(formatIntegerRupiahInput(e.target.value))}
+                  placeholder="0"
+                  className="dp-money-input"
+                />
+              </div>
+            </div>
+            <div className="payment-summary">
+              <div><strong>Harga Total Barang:</strong> {formatRp(calculateTotalAmount())}</div>
+              <div><strong>Rumus:</strong> Harga total barang − (Total DP − Sisa DP)</div>
+              <div><strong>Harga Akhir Dibayar Supplier:</strong> {formatRp(calculateFinalPayment())}</div>
+            </div>
+          </div>
         </div>
+
+        <div className="form-section">
+          <h3>Tabel Barang Gelondong</h3>
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>Nama Barang</th>
+                  <th>Berat (kg)</th>
+                  <th>Jumlah Karung</th>
+                  <th>Harga per kg</th>
+                  <th>Potongan %</th>
+                  <th>Harga Total</th>
+                  <th>Keterangan</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {formItems.map((item, index) => (
+                  <tr key={item.key}>
+                    <td>{index + 1}</td>
+                    <td>
+                      <SearchableSelect
+                        className="compact"
+                        value={item.goods_name}
+                        onChange={(value) => handleGoodsChange(index, value)}
+                        required
+                        placeholder="Pilih Barang"
+                        searchPlaceholder="Cari jenis gelondong…"
+                        options={gelondongOptions.map((name) => ({ value: name, label: name }))}
+                      />
+                    </td>
+                    <td>
+                      <input type="text" inputMode="decimal" value={item.weight} onChange={(e) => updateFormItem(index, 'weight', formatKgInput(e.target.value))} required />
+                    </td>
+                    <td>
+                      <input type="text" inputMode="numeric" value={item.jumlah_karung} onChange={(e) => updateFormItem(index, 'jumlah_karung', formatThousandsInput(e.target.value))} />
+                    </td>
+                    <td>
+                      <input type="text" inputMode="numeric" value={item.buy_price_per_kg} onChange={(e) => updateFormItem(index, 'buy_price_per_kg', formatPricePerKgInput(e.target.value))} required />
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={item.potongan}
+                        onChange={(e) => updateFormItem(index, 'potongan', e.target.value.replace(/[^\d.,]/g, '').replace(',', '.'))}
+                        placeholder="0"
+                      />
+                    </td>
+                    <td>{formatRp(calculateItemTotal(item))}</td>
+                    <td>
+                      <input type="text" value={item.information} onChange={(e) => updateFormItem(index, 'information', e.target.value)} />
+                    </td>
+                    <td>
+                      <button type="button" className="btn-delete-row" onClick={() => setFormItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== index) : prev))}>🗑️</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <button type="button" className="btn-add-row" onClick={() => setFormItems((prev) => [...prev, newFormItem()])}>
+              + Add Row
+            </button>
+          </div>
+        </div>
+
+        <div className="form-actions">
+          <button type="button" className="btn-print-form" onClick={handlePrintFormNota}>🖼️ Lihat PNG</button>
+          <button type="submit" className="btn-save-form" disabled={saving}>💾 {saving ? 'Menyimpan...' : editingNotaIds ? 'Update' : 'Simpan'}</button>
+        </div>
+      </form>
+    </div>
+  );
+
+  const renderContent = () => {
+    if (showNewForm) return renderNewForm();
+    if (selectedSupplier && selectedDate) return renderSupplierItems();
+    if (selectedDate) return renderSuppliersList();
+    return renderCalendar();
+  };
+
+  return (
+    <>
+      {!showNewForm && !selectedDate && (
+        <div className="calendar-action-bar">
+          <div className="calendar-action-group">
+            <Link to="/purchasing/gelondong-suppliers" className="btn-action-bar">Supplier Gelondong</Link>
+            <Link to="/purchasing/jasa-giling" className="btn-action-bar">Jasa Giling</Link>
+          </div>
+          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm()}>
+            + Catat Barang Masuk
+          </button>
+        </div>
+      )}
+      {!showNewForm && !selectedDate && summary.length > 0 && (
+        <section className="gd-summary" aria-label="Ringkasan stok belum digiling" style={{ padding: '0 20px 8px' }}>
+          <div className="gd-summary-label">Belum digiling (di jasa / menunggu giling)</div>
+          <div className="gd-summary-row">
+            {summary.map((row) => (
+              <div className="gd-summary-chip" key={row.goods_name}>
+                <span className="gd-summary-name">{row.goods_name}</span>
+                <strong>{formatNumber(Number(row.total_weight))} kg</strong>
+                <span className="gd-summary-meta">{formatNumber(Number(row.total_karung))} karung</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      <div className="incoming-stock-calendar">
+        {renderContent()}
       </div>
 
       {millItem && (
@@ -941,292 +1092,82 @@ const GelondongStock: React.FC = () => {
           <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
             <div className="acct-modal-header">
               <h3>Sudah Digiling → Masuk Stok Gudang</h3>
-              <button type="button" className="acct-modal-close" onClick={() => setMillItem(null)} aria-label="Tutup">
-                ×
-              </button>
+              <button type="button" className="acct-modal-close" onClick={() => setMillItem(null)} aria-label="Tutup">×</button>
             </div>
             <p className="acct-modal-hint">
               Dari <strong>{millItem.goods_name}</strong> · masuk{' '}
-              <strong>{formatNumber(Number(millItem.weight))} kg</strong> · beli{' '}
-              {formatRp(
-                Number(millItem.buy_total) ||
-                  Number(millItem.weight) * Number(millItem.buy_price_per_kg || 0)
-              )}
-              .
+              <strong>{formatNumber(Number(millItem.weight))} kg</strong> · beli {formatRp(millCostPreview.buyTotal)}.
               <br />
-              Susut = selisih kg saja. HPP gudang = (total beli + ongkos atas kg hasil) ÷ kg hasil.
+              Susut = selisih kg. HPP gudang = (total beli setelah potongan + ongkos atas kg hasil) ÷ kg hasil.
             </p>
             <form onSubmit={handleMill}>
               <div className="form-row">
                 <div className="form-group">
                   <label>Jasa Giling *</label>
                   <SearchableSelect
-                    value={
-                      (() => {
-                        const match = jasaGilingList.find(
-                          (j) =>
-                            String(j.name || '').trim() ===
-                            String(millForm.jasa_giling_name || '').trim()
-                        );
-                        return match ? String(match.id) : '';
-                      })()
-                    }
+                    value={(() => {
+                      const match = jasaGilingList.find(
+                        (j) => String(j.name || '').trim() === String(millForm.jasa_giling_name || '').trim()
+                      );
+                      return match ? String(match.id) : '';
+                    })()}
                     onChange={(value) => {
                       const selected = jasaGilingList.find((j) => String(j.id) === String(value));
-                      setMillForm({
-                        ...millForm,
-                        jasa_giling_name: selected?.name || value,
-                      });
+                      setMillForm({ ...millForm, jasa_giling_name: selected?.name || value });
                     }}
                     options={jasaOptions}
                     placeholder="Pilih jasa giling"
-                    searchPlaceholder="Cari jasa giling..."
+                    searchPlaceholder="Cari jasa..."
                     required
                   />
-                  {jasaOptions.length === 0 && (
-                    <small className="field-hint">
-                      Belum ada master. Tambah dulu di{' '}
-                      <Link to="/purchasing/jasa-giling">List Jasa Giling</Link>.
-                    </small>
-                  )}
                 </div>
                 <div className="form-group">
-                  <label>Nama Barang Hasil Giling *</label>
-                  <SearchableSelect
-                    value={millForm.milled_goods_name}
-                    onChange={(value) => setMillForm({ ...millForm, milled_goods_name: value })}
-                    options={milledOptions.map((name) => ({ value: name, label: name }))}
-                    placeholder="Contoh: GELAS A / TUTUP"
-                  />
+                  <label>Tanggal Giling *</label>
+                  <input type="date" value={millForm.milled_date} onChange={(e) => setMillForm({ ...millForm, milled_date: e.target.value })} required />
                 </div>
               </div>
               <div className="form-row">
                 <div className="form-group">
-                  <label>Kode Gudang</label>
+                  <label>Hasil jadi (jenis barang gudang) *</label>
+                  <SearchableSelect
+                    value={millForm.milled_goods_name}
+                    onChange={(value) => setMillForm({ ...millForm, milled_goods_name: value })}
+                    options={milledOptions.map((name) => ({ value: name, label: name }))}
+                    placeholder="Pilih jenis hasil giling"
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Kode gudang</label>
                   <input type="text" value={GELONDONG_MILLED_WAREHOUSE_CODE} readOnly />
                 </div>
               </div>
               <div className="form-row">
                 <div className="form-group">
-                  <label>Tanggal Digiling *</label>
-                  <input
-                    type="date"
-                    value={millForm.milled_date}
-                    onChange={(e) => setMillForm({ ...millForm, milled_date: e.target.value })}
-                    required
-                  />
+                  <label>Kg hasil *</label>
+                  <input type="number" min="0" step="0.001" value={millForm.milled_weight} onChange={(e) => setMillForm({ ...millForm, milled_weight: e.target.value })} required />
                 </div>
                 <div className="form-group">
-                  <label>Berat Hasil Giling (kg) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.001"
-                    max={Number(millItem.weight) || undefined}
-                    value={millForm.milled_weight}
-                    onChange={(e) => setMillForm({ ...millForm, milled_weight: e.target.value })}
-                    required
-                  />
-                  <small className="field-hint">Susut: {formatNumber(millCostPreview.susut)} kg</small>
-                </div>
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Ongkos Giling/kg *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={millForm.ongkos_giling_per_kg}
-                    onChange={(e) => setMillForm({ ...millForm, ongkos_giling_per_kg: e.target.value })}
-                    placeholder="1000"
-                    required
-                  />
-                  <small className="field-hint">
-                    Total ongkos: {formatRp(millCostPreview.ongkosTotal)}
-                  </small>
-                </div>
-                <div className="form-group">
-                  <label>Keterangan</label>
-                  <input
-                    type="text"
-                    value={millForm.information}
-                    onChange={(e) => setMillForm({ ...millForm, information: e.target.value })}
-                    placeholder="Opsional"
-                  />
-                </div>
-              </div>
-
-              <div className="gelondong-stock-hpp-box">
-                <div>
-                  <span>Total beli gelondong</span>
-                  <strong>{formatRp(millCostPreview.buyTotal)}</strong>
-                </div>
-                <div>
-                  <span>+ Ongkos giling</span>
-                  <strong>{formatRp(millCostPreview.ongkosTotal)}</strong>
-                </div>
-                <div>
-                  <span>= Total beban</span>
-                  <strong>{formatRp(millCostPreview.hppTotal)}</strong>
-                </div>
-                <div className="gelondong-stock-hpp-result">
-                  <span>HPP / kg masuk gudang ({formatNumber(millCostPreview.outWeight)} kg)</span>
-                  <strong>
-                    Rp{' '}
-                    {millCostPreview.hppPerKg.toLocaleString('id-ID', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="form-actions">
-                <button type="submit" className="btn-primary" disabled={busyId === millItem.id}>
-                  {busyId === millItem.id ? 'Menyimpan...' : 'Masukkan ke Stok Gudang'}
-                </button>
-                <button type="button" className="btn-secondary" onClick={() => setMillItem(null)}>
-                  Batal
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {editItem && (
-        <div className="acct-modal-overlay" onClick={() => setEditItem(null)}>
-          <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="acct-modal-header">
-              <h3>Edit Barang Masuk</h3>
-              <button
-                type="button"
-                className="acct-modal-close"
-                onClick={() => setEditItem(null)}
-                aria-label="Tutup"
-              >
-                ×
-              </button>
-            </div>
-            <p className="acct-modal-hint">
-              Ubah data gelondong sebelum digiling. Data yang sudah digiling harus dikembalikan dulu.
-            </p>
-            <form onSubmit={handleSaveEdit}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Tanggal Masuk *</label>
-                  <input
-                    type="date"
-                    value={editForm.arrival_date}
-                    onChange={(e) => setEditForm({ ...editForm, arrival_date: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Supplier *</label>
-                  <SearchableSelect
-                    value={
-                      (() => {
-                        const match = gelondongSuppliers.find(
-                          (s) =>
-                            String(s.name || '').trim() ===
-                            String(editForm.supplier_gelas_name || '').trim()
-                        );
-                        return match ? String(match.id) : '';
-                      })()
-                    }
-                    onChange={(value) => {
-                      const selected = gelondongSuppliers.find((s) => String(s.id) === String(value));
-                      setEditForm({
-                        ...editForm,
-                        supplier_gelas_name: selected?.name || value,
-                      });
-                    }}
-                    options={supplierOptions}
-                    placeholder="Pilih supplier gelondong"
-                    searchPlaceholder="Cari supplier..."
-                    required
-                  />
-                </div>
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Jenis Barang *</label>
-                  <SearchableSelect
-                    value={editForm.goods_name}
-                    onChange={(value) => {
-                      const latest = getLatestPriceForGoods(value);
-                      setEditForm({
-                        ...editForm,
-                        goods_name: value,
-                        buy_price_per_kg:
-                          latest != null && !editForm.buy_price_per_kg
-                            ? String(latest)
-                            : editForm.buy_price_per_kg,
-                      });
-                    }}
-                    options={gelondongOptions.map((name) => ({ value: name, label: name }))}
-                    placeholder="Pilih jenis gelondong"
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Harga Beli / kg</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={editForm.buy_price_per_kg}
-                    onChange={(e) => setEditForm({ ...editForm, buy_price_per_kg: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Tonase (kg) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.001"
-                    value={editForm.weight}
-                    onChange={(e) => setEditForm({ ...editForm, weight: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label>Karung</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={editForm.jumlah_karung}
-                    onChange={(e) => setEditForm({ ...editForm, jumlah_karung: e.target.value })}
-                  />
+                  <label>Ongkos giling / kg</label>
+                  <input type="number" min="0" step="1" value={millForm.ongkos_giling_per_kg} onChange={(e) => setMillForm({ ...millForm, ongkos_giling_per_kg: e.target.value })} />
                 </div>
               </div>
               <div className="form-group">
                 <label>Keterangan</label>
-                <input
-                  type="text"
-                  value={editForm.information}
-                  onChange={(e) => setEditForm({ ...editForm, information: e.target.value })}
-                  placeholder="Opsional"
-                />
+                <input type="text" value={millForm.information} onChange={(e) => setMillForm({ ...millForm, information: e.target.value })} />
               </div>
+              <p className="acct-modal-hint">
+                Susut {formatNumber(millCostPreview.susut)} kg · Ongkos {formatRp(millCostPreview.ongkosTotal)} · HPP {formatRp(millCostPreview.hppPerKg)}/kg
+              </p>
               <div className="form-actions">
-                <button type="submit" className="btn-primary" disabled={busyId === editItem.id}>
-                  {busyId === editItem.id ? 'Menyimpan…' : 'Simpan Perubahan'}
-                </button>
-                <button type="button" className="btn-secondary" onClick={() => setEditItem(null)}>
-                  Batal
-                </button>
+                <button type="submit" className="btn-save-form" disabled={busyId === millItem.id}>Simpan ke gudang</button>
+                <button type="button" className="btn-back" onClick={() => setMillItem(null)}>Batal</button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
 

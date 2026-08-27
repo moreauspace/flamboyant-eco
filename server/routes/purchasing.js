@@ -3146,6 +3146,19 @@ const registerGelondongPartyCrud = (basePath, tableName, label) => {
 registerGelondongPartyCrud('/gelondong-suppliers', 'gelondong_suppliers', 'supplier gelondong');
 registerGelondongPartyCrud('/jasa-giling', 'jasa_giling', 'jasa giling');
 
+const gelondongLineTotal = (weight, pricePerKg, potonganPersen = 0) => {
+  const w = Math.max(0, parseFloat(weight) || 0);
+  const p = Math.max(0, parseFloat(pricePerKg) || 0);
+  const pct = Math.min(100, Math.max(0, parseFloat(potonganPersen) || 0));
+  return Math.round(w * p * (1 - pct / 100) * 1000) / 1000;
+};
+
+const parseGelondongMoney = (value, fallback = 0) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = parseFloat(value);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
 router.get('/gelondong-stock', (req, res) => {
   ensureGelondongStockTable((readyErr) => {
     if (readyErr) {
@@ -3210,6 +3223,58 @@ router.get('/gelondong-stock', (req, res) => {
   });
 });
 
+router.get('/gelondong-stock/by-date/:date', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+    const date = String(req.params.date || '').slice(0, 10);
+    if (!date) {
+      return res.status(400).json({ error: 'Tanggal wajib diisi' });
+    }
+    db.all(
+      `SELECT g.*, u.username AS created_by_name
+       FROM gelondong_stock g
+       LEFT JOIN users u ON u.id = g.created_by
+       WHERE g.arrival_date = ? OR g.milled_date = ?
+       ORDER BY g.supplier_gelas_name, g.id`,
+      [date, date],
+      (err, rows) => {
+        if (err) {
+          console.error('Error fetching gelondong by date:', err);
+          return res.status(500).json({ error: 'Error mengambil stok gelondong' });
+        }
+        res.json({ data: rows || [] });
+      }
+    );
+  });
+});
+
+router.get('/gelondong-stock/next-nota-order/:date', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+    const date = String(req.params.date || '').slice(0, 10);
+    db.get(
+      `SELECT COUNT(*) AS next_order
+       FROM (
+         SELECT supplier_gelas_name
+         FROM gelondong_stock
+         WHERE arrival_date = ?
+         GROUP BY supplier_gelas_name
+       ) AS nota`,
+      [date],
+      (err, result) => {
+        if (err) {
+          return res.status(500).json({ error: 'Error menghitung nomor nota' });
+        }
+        res.json({ nextOrder: (Number(result && result.next_order) || 0) + 1 });
+      }
+    );
+  });
+});
+
 /** Barang Masuk: dari supplier gelas (belum wajib isi jasa giling). */
 router.post('/gelondong-stock', (req, res) => {
   ensureGelondongStockTable((readyErr) => {
@@ -3217,7 +3282,7 @@ router.post('/gelondong-stock', (req, res) => {
       return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
     }
 
-    const { supplier_gelas_name, arrival_date, items } = req.body || {};
+    const { supplier_gelas_name, arrival_date, items, dp_awal, sisa_dp } = req.body || {};
 
     if (isBlank(supplier_gelas_name) || isBlank(arrival_date)) {
       return res.status(400).json({ error: 'Supplier dan tanggal masuk wajib diisi' });
@@ -3226,7 +3291,14 @@ router.post('/gelondong-stock', (req, res) => {
     // Support both single-item (legacy) and multi-item format
     const rawItems = Array.isArray(items)
       ? items
-      : [{ goods_name: req.body.goods_name, weight: req.body.weight, jumlah_karung: req.body.jumlah_karung, buy_price_per_kg: req.body.buy_price_per_kg }];
+      : [{
+          goods_name: req.body.goods_name,
+          weight: req.body.weight,
+          jumlah_karung: req.body.jumlah_karung,
+          buy_price_per_kg: req.body.buy_price_per_kg,
+          potongan_persen: req.body.potongan_persen,
+          information: req.body.information,
+        }];
 
     if (rawItems.length === 0) {
       return res.status(400).json({ error: 'Minimal 1 item barang' });
@@ -3235,6 +3307,8 @@ router.post('/gelondong-stock', (req, res) => {
     const supplierStr = String(supplier_gelas_name).trim();
     const dateStr = String(arrival_date).slice(0, 10);
     const userId = req.user.id;
+    const dpAwalNum = parseGelondongMoney(dp_awal, 0);
+    const sisaDpNum = parseGelondongMoney(sisa_dp, 0);
     const savedRows = [];
 
     const insertNext = (index) => {
@@ -3246,17 +3320,33 @@ router.post('/gelondong-stock', (req, res) => {
       const weightNum = Math.max(0, parseFloat(raw.weight) || 0);
       const karungNum = Math.max(0, parseInt(raw.jumlah_karung, 10) || 0);
       const buyPrice = Math.max(0, parseFloat(raw.buy_price_per_kg) || 0);
+      const potonganNum = Math.min(100, Math.max(0, parseFloat(raw.potongan_persen) || 0));
+      const infoStr = String(raw.information || '').trim() || null;
       if (!goodsName || weightNum <= 0) {
         return res.status(400).json({ error: `Item #${index + 1}: jenis barang dan tonase wajib diisi` });
       }
-      const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+      const buyTotal = gelondongLineTotal(weightNum, buyPrice, potonganNum);
 
       db.run(
         `INSERT INTO gelondong_stock
            (jasa_giling_name, supplier_gelas_name, goods_name, weight, jumlah_karung, arrival_date, information,
-            buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by)
-         VALUES ('', ?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, 'at_mill', ?)`,
-        [supplierStr, goodsName, weightNum, karungNum, dateStr, buyPrice, buyTotal, userId],
+            buy_price_per_kg, buy_total, ongkos_giling_per_kg, ongkos_giling_total, status, created_by,
+            potongan_persen, dp_awal, sisa_dp)
+         VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'at_mill', ?, ?, ?, ?)`,
+        [
+          supplierStr,
+          goodsName,
+          weightNum,
+          karungNum,
+          dateStr,
+          infoStr,
+          buyPrice,
+          buyTotal,
+          userId,
+          potonganNum,
+          dpAwalNum,
+          sisaDpNum,
+        ],
         function (err) {
           if (err) {
             console.error('Error saving gelondong stock item:', err);
@@ -3620,6 +3710,9 @@ router.put('/gelondong-stock/:id', (req, res) => {
       jumlah_karung,
       buy_price_per_kg,
       information,
+      potongan_persen,
+      dp_awal,
+      sisa_dp,
     } = req.body || {};
 
     db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (findErr, row) => {
@@ -3655,6 +3748,18 @@ router.put('/gelondong-stock/:id', (req, res) => {
         buy_price_per_kg === undefined || buy_price_per_kg === null || buy_price_per_kg === ''
           ? Math.max(0, parseFloat(row.buy_price_per_kg) || 0)
           : Math.max(0, parseFloat(buy_price_per_kg) || 0);
+      const potonganNum =
+        potongan_persen === undefined || potongan_persen === null || potongan_persen === ''
+          ? Math.min(100, Math.max(0, parseFloat(row.potongan_persen) || 0))
+          : Math.min(100, Math.max(0, parseFloat(potongan_persen) || 0));
+      const dpAwalNum =
+        dp_awal === undefined || dp_awal === null || dp_awal === ''
+          ? parseGelondongMoney(row.dp_awal, 0)
+          : parseGelondongMoney(dp_awal, 0);
+      const sisaDpNum =
+        sisa_dp === undefined || sisa_dp === null || sisa_dp === ''
+          ? parseGelondongMoney(row.sisa_dp, 0)
+          : parseGelondongMoney(sisa_dp, 0);
       const infoStr =
         information === undefined || information === null
           ? row.information || null
@@ -3666,7 +3771,7 @@ router.put('/gelondong-stock/:id', (req, res) => {
         });
       }
 
-      const buyTotal = Math.round(weightNum * buyPrice * 1000) / 1000;
+      const buyTotal = gelondongLineTotal(weightNum, buyPrice, potonganNum);
 
       db.run(
         `UPDATE gelondong_stock
@@ -3678,19 +3783,70 @@ router.put('/gelondong-stock/:id', (req, res) => {
              buy_price_per_kg = ?,
              buy_total = ?,
              information = ?,
+             potongan_persen = ?,
+             dp_awal = ?,
+             sisa_dp = ?,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
-        [supplierStr, dateStr, goodsName, weightNum, karungNum, buyPrice, buyTotal, infoStr, id],
+        [
+          supplierStr,
+          dateStr,
+          goodsName,
+          weightNum,
+          karungNum,
+          buyPrice,
+          buyTotal,
+          infoStr,
+          potonganNum,
+          dpAwalNum,
+          sisaDpNum,
+          id,
+        ],
         function (updErr) {
           if (updErr) {
             console.error('Error updating gelondong stock:', updErr);
             return res.status(500).json({ error: 'Gagal mengubah data gelondong' });
           }
-          db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (getErr, updated) => {
-            if (getErr) {
-              return res.status(500).json({ error: 'Gagal mengambil data gelondong' });
-            }
-            res.json({ message: 'Data gelondong berhasil diubah', data: updated });
+
+          const syncNotaDp = (done) => {
+            const oldSupplier = String(row.supplier_gelas_name || '').trim();
+            const oldDate = String(row.arrival_date || '').slice(0, 10);
+            db.run(
+              `UPDATE gelondong_stock
+               SET dp_awal = ?, sisa_dp = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE arrival_date = ? AND TRIM(COALESCE(supplier_gelas_name, '')) = ?
+                 AND status = 'at_mill'`,
+              [dpAwalNum, sisaDpNum, dateStr, supplierStr],
+              () => {
+                if (oldSupplier && oldDate && (oldSupplier !== supplierStr || oldDate !== dateStr)) {
+                  db.run(
+                    `UPDATE gelondong_stock
+                     SET dp_awal = ?, sisa_dp = ?, updated_at = CURRENT_TIMESTAMP
+                     WHERE arrival_date = ? AND TRIM(COALESCE(supplier_gelas_name, '')) = ?
+                       AND status = 'at_mill' AND id != ?`,
+                    [
+                      parseGelondongMoney(row.dp_awal, 0),
+                      parseGelondongMoney(row.sisa_dp, 0),
+                      oldDate,
+                      oldSupplier,
+                      id,
+                    ],
+                    () => done()
+                  );
+                } else {
+                  done();
+                }
+              }
+            );
+          };
+
+          syncNotaDp(() => {
+            db.get('SELECT * FROM gelondong_stock WHERE id = ?', [id], (getErr, updated) => {
+              if (getErr) {
+                return res.status(500).json({ error: 'Gagal mengambil data gelondong' });
+              }
+              res.json({ message: 'Data gelondong berhasil diubah', data: updated });
+            });
           });
         }
       );

@@ -124,6 +124,9 @@ const ensureGelondongStockTable = (callback) => {
         supplier_gelas_name VARCHAR(255) NULL,
         buy_price_per_kg DECIMAL(18,3) NOT NULL DEFAULT 0,
         buy_total DECIMAL(18,3) NOT NULL DEFAULT 0,
+        potongan_persen DECIMAL(8,3) NOT NULL DEFAULT 0,
+        dp_awal DECIMAL(18,3) NOT NULL DEFAULT 0,
+        sisa_dp DECIMAL(18,3) NOT NULL DEFAULT 0,
         ongkos_giling_per_kg DECIMAL(18,3) NOT NULL DEFAULT 0,
         ongkos_giling_total DECIMAL(18,3) NOT NULL DEFAULT 0,
         status VARCHAR(20) NOT NULL DEFAULT 'at_mill',
@@ -154,6 +157,9 @@ const ensureGelondongStockTable = (callback) => {
         supplier_gelas_name TEXT,
         buy_price_per_kg REAL NOT NULL DEFAULT 0,
         buy_total REAL NOT NULL DEFAULT 0,
+        potongan_persen REAL NOT NULL DEFAULT 0,
+        dp_awal REAL NOT NULL DEFAULT 0,
+        sisa_dp REAL NOT NULL DEFAULT 0,
         ongkos_giling_per_kg REAL NOT NULL DEFAULT 0,
         ongkos_giling_total REAL NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'at_mill',
@@ -186,6 +192,9 @@ const ensureGelondongStockTable = (callback) => {
           'ALTER TABLE gelondong_stock ADD COLUMN departure_date DATE NULL',
           'ALTER TABLE gelondong_stock ADD COLUMN departure_weight DECIMAL(18,3) NULL',
           'ALTER TABLE gelondong_stock ADD COLUMN departure_karung INT NULL',
+          'ALTER TABLE gelondong_stock ADD COLUMN potongan_persen DECIMAL(8,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN dp_awal DECIMAL(18,3) NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN sisa_dp DECIMAL(18,3) NOT NULL DEFAULT 0',
         ]
       : [
           'ALTER TABLE gelondong_stock ADD COLUMN supplier_gelas_name TEXT',
@@ -196,6 +205,9 @@ const ensureGelondongStockTable = (callback) => {
           'ALTER TABLE gelondong_stock ADD COLUMN departure_date TEXT',
           'ALTER TABLE gelondong_stock ADD COLUMN departure_weight REAL',
           'ALTER TABLE gelondong_stock ADD COLUMN departure_karung INTEGER',
+          'ALTER TABLE gelondong_stock ADD COLUMN potongan_persen REAL NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN dp_awal REAL NOT NULL DEFAULT 0',
+          'ALTER TABLE gelondong_stock ADD COLUMN sisa_dp REAL NOT NULL DEFAULT 0',
         ];
 
     let alterIndex = 0;

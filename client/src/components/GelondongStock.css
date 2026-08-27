@@ -1,5 +1,13 @@
 /* ── Stok Gelondong page ─────────────────────────────────────────── */
 
+a.btn-action-bar {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
 .gelondong-page .dashboard-content.gelondong-page-inner {
   max-width: 1280px;
   margin: 0 auto;
@@ -539,4 +547,59 @@
   .gd-table {
     min-width: 920px;
   }
+}
+
+.acct-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  padding: 16px;
+}
+
+.acct-modal {
+  width: 100%;
+  max-width: 640px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+}
+
+.acct-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.acct-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  color: #111827;
+}
+
+.acct-modal-close {
+  border: none;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  color: #6b7280;
+  padding: 0 4px;
+}
+
+.acct-modal-close:hover {
+  color: #111827;
+}
+
+.acct-modal-hint {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: #666;
 }
