@@ -1178,6 +1178,21 @@ const gelondongDpUsageSelect = (nameFilter) => `
   GROUP BY arrival_date
 `;
 
+const jasaGilingDpUsageSelect = (nameFilter) => `
+  SELECT COALESCE(milled_date, departure_date) AS arrival_date,
+    CASE
+      WHEN (MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))) > 0
+      THEN MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))
+      WHEN MAX(COALESCE(jasa_dp_awal, 0)) > 0
+        AND SUM(COALESCE(ongkos_giling_total, 0)) > 0
+      THEN LEAST(MAX(COALESCE(jasa_dp_awal, 0)), SUM(COALESCE(ongkos_giling_total, 0)))
+      ELSE 0
+    END as used
+  FROM gelondong_stock
+  ${nameFilter}
+  GROUP BY COALESCE(milled_date, departure_date)
+`;
+
 const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
   if (!fromDate) {
     return callback(null, 0);
@@ -1187,6 +1202,17 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
   const gelondongSql = gelondongDpUsageSelect(
     `WHERE TRIM(COALESCE(supplier_gelas_name, '')) = ? AND arrival_date >= ?`
   );
+  const jasaSql = jasaGilingDpUsageSelect(
+    `WHERE TRIM(COALESCE(jasa_giling_name, '')) = ? AND COALESCE(milled_date, departure_date) >= ? AND status = 'milled'`
+  );
+  const combinedWithJasaSql = `SELECT COALESCE(SUM(used), 0) as total_used
+     FROM (
+       ${incomingSql}
+       UNION ALL
+       ${gelondongSql}
+       UNION ALL
+       ${jasaSql}
+     ) AS usage_by_date`;
   const combinedSql = `SELECT COALESCE(SUM(used), 0) as total_used
      FROM (
        ${incomingSql}
@@ -1205,10 +1231,7 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
     );
   };
 
-  ensureGelondongStockTable((readyErr) => {
-    if (readyErr) {
-      return runIncomingOnly();
-    }
+  const runIncomingAndGelondong = () => {
     db.get(combinedSql, [supplierName, fromDate, supplierName, fromDate], (err, row) => {
       if (err) {
         console.error('Error fetching combined DP usage, fallback incoming only:', err);
@@ -1216,6 +1239,23 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
       }
       callback(null, Number(row?.total_used) || 0);
     });
+  };
+
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return runIncomingOnly();
+    }
+    db.get(
+      combinedWithJasaSql,
+      [supplierName, fromDate, supplierName, fromDate, supplierName, fromDate],
+      (err, row) => {
+        if (err) {
+          console.error('Error fetching jasa giling DP usage, fallback tanpa jasa:', err);
+          return runIncomingAndGelondong();
+        }
+        callback(null, Number(row?.total_used) || 0);
+      }
+    );
   });
 };
 
@@ -1560,6 +1600,21 @@ router.get('/supplier-dp', (req, res) => {
              FROM gelondong_stock
              WHERE TRIM(COALESCE(supplier_gelas_name, '')) <> ''
              GROUP BY TRIM(supplier_gelas_name), arrival_date
+             UNION ALL
+             SELECT TRIM(jasa_giling_name) AS supplier_name, milled_date AS arrival_date,
+                    CASE
+                      WHEN (MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))) > 0
+                      THEN MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))
+                      WHEN MAX(COALESCE(jasa_dp_awal, 0)) > 0
+                        AND SUM(COALESCE(ongkos_giling_total, 0)) > 0
+                      THEN LEAST(MAX(COALESCE(jasa_dp_awal, 0)), SUM(COALESCE(ongkos_giling_total, 0)))
+                      ELSE 0
+                    END as used
+             FROM gelondong_stock
+             WHERE TRIM(COALESCE(jasa_giling_name, '')) <> ''
+               AND status = 'milled'
+               AND milled_date IS NOT NULL
+             GROUP BY TRIM(jasa_giling_name), milled_date
            ) all_nota_usage
          ) i ON i.supplier_name = lp.supplier_name AND i.arrival_date >= lp.latest_payment_date
          GROUP BY lp.supplier_name, lp.latest_amount, lp.latest_payment_date`,
@@ -3570,6 +3625,8 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
       milled_weight,
       ongkos_giling_per_kg,
       information,
+      jasa_dp_awal,
+      jasa_sisa_dp,
     } = req.body || {};
 
     if (isBlank(milled_goods_name) || isBlank(milled_date)) {
@@ -3621,7 +3678,10 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
       const millDate = String(milled_date).slice(0, 10);
       const milledGoods = String(milled_goods_name).trim();
       const milledCode = 'DW';
-      const supplierName = String(row.jasa_giling_name || '').trim();
+      const jasaName = String(jasa_giling_name).trim();
+      const supplierName = jasaName;
+      const jasaDpAwal = Math.max(0, Number(jasa_dp_awal) || 0);
+      const jasaSisaDp = Math.max(0, Number(jasa_sisa_dp) || 0);
       const susutKg = Math.round((inWeight - outWeight) * 1000) / 1000;
       const infoText =
         information != null && String(information).trim()
@@ -3685,10 +3745,12 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
                      ongkos_giling_per_kg = ?,
                      ongkos_giling_total = ?,
                      incoming_stock_id = ?,
+                     jasa_dp_awal = ?,
+                     jasa_sisa_dp = ?,
                      updated_at = CURRENT_TIMESTAMP
                  WHERE id = ?`,
                 [
-                  String(jasa_giling_name).trim(),
+                  jasaName,
                   nowIso,
                   millDate,
                   milledGoods,
@@ -3697,6 +3759,8 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
                   ongkosRate,
                   ongkosTotal,
                   incomingId,
+                  jasaDpAwal,
+                  jasaSisaDp,
                   id,
                 ],
                 (updErr) => {
@@ -3704,18 +3768,31 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
                     console.error('Error marking gelondong milled:', updErr);
                     return res.status(500).json({ error: 'Gagal menandai gelondong sudah digiling' });
                   }
-                  res.json({
-                    message: 'Gelondong berhasil digiling dan masuk stok gudang',
-                    incoming_stock_id: incomingId,
-                    costing: {
-                      buy_total: buyTotal,
-                      ongkos_giling_total: ongkosTotal,
-                      hpp_total: hppTotal,
-                      hpp_per_kg: hppPerKg,
-                      milled_weight: outWeight,
-                      susut_kg: susutKg,
-                    },
-                  });
+                  const sendOk = () =>
+                    res.json({
+                      message: 'Gelondong berhasil digiling dan masuk stok gudang',
+                      incoming_stock_id: incomingId,
+                      costing: {
+                        buy_total: buyTotal,
+                        ongkos_giling_total: ongkosTotal,
+                        hpp_total: hppTotal,
+                        hpp_per_kg: hppPerKg,
+                        milled_weight: outWeight,
+                        susut_kg: susutKg,
+                      },
+                    });
+                  db.run(
+                    `UPDATE gelondong_stock
+                     SET jasa_dp_awal = ?, jasa_sisa_dp = ?, updated_at = CURRENT_TIMESTAMP
+                     WHERE TRIM(jasa_giling_name) = ? AND milled_date = ? AND status = 'milled'`,
+                    [jasaDpAwal, jasaSisaDp, jasaName, millDate],
+                    (syncDpErr) => {
+                      if (syncDpErr) {
+                        console.error('Warning: sync jasa giling DP failed:', syncDpErr);
+                      }
+                      sendOk();
+                    }
+                  );
                 }
               );
             },

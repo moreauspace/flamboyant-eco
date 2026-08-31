@@ -17,6 +17,12 @@ interface GelondongSupplier {
   address?: string | null;
 }
 
+interface JasaGiling {
+  id: number;
+  name: string;
+  address?: string | null;
+}
+
 interface SupplierDPRecord {
   id: number;
   supplier_name: string;
@@ -88,21 +94,24 @@ const SupplierDP: React.FC = () => {
   const [summary, setSummary] = useState<SupplierDPSummary[]>([]);
   const [supplierMasterList, setSupplierMasterList] = useState<SupplierMaster[]>([]);
   const [gelondongSuppliers, setGelondongSuppliers] = useState<GelondongSupplier[]>([]);
+  const [jasaGilingList, setJasaGilingList] = useState<JasaGiling[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState(initialForm);
 
   const fetchData = async () => {
     try {
-      const [dpResponse, supplierResponse, gelondongResponse] = await Promise.all([
+      const [dpResponse, supplierResponse, gelondongResponse, jasaResponse] = await Promise.all([
         axios.get('/api/purchasing/supplier-dp'),
         axios.get('/api/purchasing/suppliers'),
         axios.get('/api/purchasing/gelondong-suppliers').catch(() => ({ data: { data: [] } })),
+        axios.get('/api/purchasing/jasa-giling').catch(() => ({ data: { data: [] } })),
       ]);
       setRecords(dpResponse.data.data || []);
       setSummary((dpResponse.data.summary || []).filter((item: SupplierDPSummary) => item.status !== 'lunas'));
       setSupplierMasterList(supplierResponse.data.data || []);
       setGelondongSuppliers(gelondongResponse.data.data || []);
+      setJasaGilingList(jasaResponse.data.data || []);
     } catch (error) {
       console.error('Error fetching supplier DP:', error);
       alert('Error mengambil data DP supplier');
@@ -129,6 +138,14 @@ const SupplierDP: React.FC = () => {
         address: supplier.address,
       })} (Gelondong)`,
     })),
+    ...jasaGilingList.map((jasa) => ({
+      key: `j-${jasa.id}`,
+      supplier_name: String(jasa.name || '').trim(),
+      label: `${formatSupplierLabel({
+        supplier_name: jasa.name,
+        address: jasa.address,
+      })} (Jasa Giling)`,
+    })),
   ].filter((option) => option.supplier_name);
 
   const getSupplierDisplayName = (supplierName: string) => {
@@ -142,6 +159,15 @@ const SupplierDP: React.FC = () => {
         supplier_name: gelondong.name,
         address: gelondong.address,
       })} (Gelondong)`;
+    }
+    const jasa = jasaGilingList.find(
+      (s) => String(s.name || '').trim() === String(supplierName || '').trim()
+    );
+    if (jasa) {
+      return `${formatSupplierLabel({
+        supplier_name: jasa.name,
+        address: jasa.address,
+      })} (Jasa Giling)`;
     }
     return formatSupplierLabel({ supplier_name: supplierName });
   };
@@ -205,13 +231,16 @@ const SupplierDP: React.FC = () => {
   return (
     <div className="supplier-dp-page">
       <h1>DP Supplier</h1>
+      <p className="supplier-dp-hint">
+        Satu tempat untuk DP supplier biasa, supplier gelondong, dan jasa giling.
+      </p>
 
       <div className="supplier-dp-form-card">
         <h2>{editingId ? 'Update DP Supplier' : 'Catat DP Supplier'}</h2>
         <form onSubmit={handleSubmit}>
           <div className="supplier-dp-form-grid">
             <div className="form-group">
-              <label>Nama Supplier *</label>
+              <label>Nama *</label>
               <SearchableSelect
                 value={
                   dpSupplierOptions.find((s) => s.supplier_name === formData.supplier_name)?.key || ''
@@ -224,7 +253,7 @@ const SupplierDP: React.FC = () => {
                   });
                 }}
                 required
-                placeholder="Pilih Supplier"
+                placeholder="Pilih supplier atau jasa giling"
                 searchPlaceholder="Cari supplier…"
                 options={dpSupplierOptions.map((supplier) => ({
                   value: supplier.key,

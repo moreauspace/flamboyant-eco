@@ -43,6 +43,8 @@ interface GelondongItem {
   potongan_persen?: number;
   dp_awal?: number;
   sisa_dp?: number;
+  jasa_dp_awal?: number;
+  jasa_sisa_dp?: number;
   ongkos_giling_per_kg?: number;
   ongkos_giling_total?: number;
   status: 'at_mill' | 'milled' | string;
@@ -137,6 +139,8 @@ const emptyMillForm = {
   milled_date: getJakartaToday(),
   milled_weight: '',
   ongkos_giling_per_kg: '',
+  jasa_dp_awal: '',
+  jasa_sisa_dp: '',
   information: '',
 };
 
@@ -341,6 +345,50 @@ const GelondongStock: React.FC = () => {
     }
   };
 
+  const applyMillDp = async (jasaName: string, millDate: string) => {
+    const name = String(jasaName || '').trim();
+    if (!name) {
+      setMillForm((prev) => ({ ...prev, jasa_dp_awal: '', jasa_sisa_dp: '' }));
+      return;
+    }
+    const dateKey = String(millDate || '').slice(0, 10);
+    const siblings = items.filter(
+      (item) =>
+        String(item.status) === 'milled' &&
+        String(item.jasa_giling_name || '').trim() === name &&
+        String(item.milled_date || '').slice(0, 10) === dateKey
+    );
+    if (siblings.length > 0) {
+      const first = siblings[0];
+      setMillForm((prev) => ({
+        ...prev,
+        jasa_dp_awal: Number(first.jasa_dp_awal)
+          ? formatIntegerRupiahInput(String(Math.round(Number(first.jasa_dp_awal))))
+          : '',
+        jasa_sisa_dp: formatIntegerRupiahInput(String(Math.round(Number(first.jasa_sisa_dp) || 0))),
+      }));
+      return;
+    }
+    try {
+      const response = await axios.get(
+        `/api/purchasing/supplier-dp/total/${encodeURIComponent(name)}`
+      );
+      const remaining =
+        Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) || 0;
+      if (remaining > 0) {
+        setMillForm((prev) => ({
+          ...prev,
+          jasa_dp_awal: formatIntegerRupiahInput(String(Math.round(remaining))),
+          jasa_sisa_dp: '0',
+        }));
+        return;
+      }
+    } catch {
+      // Jasa giling boleh isi DP manual jika tidak ada di DP Supplier
+    }
+    setMillForm((prev) => ({ ...prev, jasa_dp_awal: '', jasa_sisa_dp: '' }));
+  };
+
   const openNewForm = (date?: string) => {
     setEditingNotaIds(null);
     setFormDate(date || selectedDate || getJakartaToday());
@@ -516,6 +564,9 @@ const GelondongStock: React.FC = () => {
         information: item.information || '',
       };
     });
+    const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
+    const dpAwal = Number(first.jasa_dp_awal) || 0;
+    const sisaDp = Number(first.jasa_sisa_dp) || 0;
     const html = buildNotaJasaGilingHtml({
       jasa_giling_name: jasaName,
       jasa_address: jasaGilingList.find((j) => String(j.name || '').trim() === jasaName)?.address || '',
@@ -525,7 +576,10 @@ const GelondongStock: React.FC = () => {
       items: notaItems,
       total_bal: notaItems.reduce((s, i) => s + i.bal, 0),
       total_kg: notaItems.reduce((s, i) => s + i.kg, 0),
-      total_amount: notaItems.reduce((s, i) => s + i.total, 0),
+      total_amount: totalAmount,
+      dp_awal: dpAwal,
+      sisa_dp: sisaDp,
+      final_payment: calculateNotaTransfer(totalAmount, dpAwal, sisaDp),
       milled_goods_name: Array.from(new Set(list.map((i) => String(i.milled_goods_name || '').trim()).filter(Boolean))).join(', '),
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
       milled_weight: notaItems.reduce((s, i) => s + i.kg, 0),
@@ -642,16 +696,21 @@ const GelondongStock: React.FC = () => {
   };
 
   const openMillModal = (item: GelondongItem) => {
+    const jasaName = String(item.jasa_giling_name || '');
+    const millDate = getJakartaToday();
     setMillItem(item);
     setMillForm({
-      jasa_giling_name: String(item.jasa_giling_name || ''),
+      jasa_giling_name: jasaName,
       milled_goods_name: '',
       milled_code: GELONDONG_MILLED_WAREHOUSE_CODE,
-      milled_date: getJakartaToday(),
+      milled_date: millDate,
       milled_weight: String(item.weight || ''),
       ongkos_giling_per_kg: String(item.ongkos_giling_per_kg || ''),
+      jasa_dp_awal: '',
+      jasa_sisa_dp: '',
       information: '',
     });
+    applyMillDp(jasaName, millDate);
   };
 
   const handleMill = async (e: React.FormEvent) => {
@@ -674,6 +733,8 @@ const GelondongStock: React.FC = () => {
         milled_date: millForm.milled_date,
         milled_weight: parseFloat(millForm.milled_weight) || 0,
         ongkos_giling_per_kg: parseFloat(millForm.ongkos_giling_per_kg) || 0,
+        jasa_dp_awal: parseMoneyDisplayToNumber(millForm.jasa_dp_awal),
+        jasa_sisa_dp: parseMoneyDisplayToNumber(millForm.jasa_sisa_dp),
         information: millForm.information.trim(),
       });
       setMillItem(null);
@@ -732,7 +793,7 @@ const GelondongStock: React.FC = () => {
 
   const millCostPreview = (() => {
     if (!millItem) {
-      return { susut: 0, buyTotal: 0, ongkosTotal: 0, hppTotal: 0, hppPerKg: 0, outWeight: 0 };
+      return { susut: 0, buyTotal: 0, ongkosTotal: 0, hppTotal: 0, hppPerKg: 0, outWeight: 0, transfer: 0 };
     }
     const inWeight = Number(millItem.weight) || 0;
     const outWeight = parseFloat(millForm.milled_weight) || 0;
@@ -744,6 +805,11 @@ const GelondongStock: React.FC = () => {
     const ongkosTotal = outWeight * ongkosRate;
     const hppTotal = buyTotal + ongkosTotal;
     const hppPerKg = outWeight > 0 ? Math.round((hppTotal / outWeight) * 100) / 100 : 0;
+    const transfer = calculateNotaTransfer(
+      ongkosTotal,
+      parseMoneyDisplayToNumber(millForm.jasa_dp_awal),
+      parseMoneyDisplayToNumber(millForm.jasa_sisa_dp)
+    );
     return {
       susut: Math.max(0, inWeight - outWeight),
       buyTotal,
@@ -751,6 +817,7 @@ const GelondongStock: React.FC = () => {
       hppTotal,
       hppPerKg,
       outWeight,
+      transfer,
     };
   })();
 
@@ -961,6 +1028,10 @@ const GelondongStock: React.FC = () => {
                       <button type="button" className="btn-print" onClick={() => printNotaJasa(group.items)} title="Nota jasa giling">🖨️</button>
                     </div>
                   </div>
+                  <p className="supplier-nota-summary">
+                    <span className="supplier-nota-chip">DP {formatRp(Number(group.items[0]?.jasa_dp_awal) || 0)}</span>
+                    <span className="supplier-nota-chip">Sisa DP {formatRp(Number(group.items[0]?.jasa_sisa_dp) || 0)}</span>
+                  </p>
                 </div>
               ))}
             </>
@@ -1197,7 +1268,7 @@ const GelondongStock: React.FC = () => {
 
       {millItem && (
         <div className="acct-modal-overlay" onClick={() => setMillItem(null)}>
-          <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="acct-modal acct-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="acct-modal-header">
               <h3>Sudah Digiling → Masuk Stok Gudang</h3>
               <button type="button" className="acct-modal-close" onClick={() => setMillItem(null)} aria-label="Tutup">×</button>
@@ -1221,7 +1292,9 @@ const GelondongStock: React.FC = () => {
                     })()}
                     onChange={(value) => {
                       const selected = jasaGilingList.find((j) => String(j.id) === String(value));
-                      setMillForm({ ...millForm, jasa_giling_name: selected?.name || value });
+                      const name = selected?.name || value;
+                      setMillForm({ ...millForm, jasa_giling_name: name });
+                      applyMillDp(name, millForm.milled_date);
                     }}
                     options={jasaOptions}
                     placeholder="Pilih jasa giling"
@@ -1231,7 +1304,16 @@ const GelondongStock: React.FC = () => {
                 </div>
                 <div className="form-group">
                   <label>Tanggal Giling *</label>
-                  <input type="date" value={millForm.milled_date} onChange={(e) => setMillForm({ ...millForm, milled_date: e.target.value })} required />
+                  <input
+                    type="date"
+                    value={millForm.milled_date}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setMillForm({ ...millForm, milled_date: nextDate });
+                      applyMillDp(millForm.jasa_giling_name, nextDate);
+                    }}
+                    required
+                  />
                 </div>
               </div>
               <div className="form-row">
@@ -1260,12 +1342,43 @@ const GelondongStock: React.FC = () => {
                   <input type="number" min="0" step="1" value={millForm.ongkos_giling_per_kg} onChange={(e) => setMillForm({ ...millForm, ongkos_giling_per_kg: e.target.value })} />
                 </div>
               </div>
+              <div className="dp-summary-box">
+                <div className="dp-grid">
+                  <div className="form-group">
+                    <label>Total DP</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={millForm.jasa_dp_awal}
+                      onChange={(e) => setMillForm({ ...millForm, jasa_dp_awal: formatIntegerRupiahInput(e.target.value) })}
+                      placeholder="0"
+                      className="dp-money-input"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Sisa DP</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={millForm.jasa_sisa_dp}
+                      onChange={(e) => setMillForm({ ...millForm, jasa_sisa_dp: formatIntegerRupiahInput(e.target.value) })}
+                      placeholder="0"
+                      className="dp-money-input"
+                    />
+                  </div>
+                </div>
+                <small className="field-hint">
+                  DP jasa giling dicatat di halaman yang sama dengan DP supplier gelondong.
+                </small>
+              </div>
               <div className="form-group">
                 <label>Keterangan</label>
                 <input type="text" value={millForm.information} onChange={(e) => setMillForm({ ...millForm, information: e.target.value })} />
               </div>
               <p className="acct-modal-hint">
-                Susut {formatNumber(millCostPreview.susut)} kg · Ongkos {formatRp(millCostPreview.ongkosTotal)} · HPP {formatRp(millCostPreview.hppPerKg)}/kg
+                Susut {formatNumber(millCostPreview.susut)} kg · Ongkos {formatRp(millCostPreview.ongkosTotal)} · Transfer {formatRp(millCostPreview.transfer)} · HPP {formatRp(millCostPreview.hppPerKg)}/kg
               </p>
               <div className="form-actions">
                 <button type="submit" className="btn-save-form" disabled={busyId === millItem.id}>Simpan ke gudang</button>

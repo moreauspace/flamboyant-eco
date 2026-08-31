@@ -41,6 +41,9 @@ export interface NotaJasaGilingData {
   milled_goods_name?: string;
   milled_code?: string;
   milled_weight?: number;
+  dp_awal?: number;
+  sisa_dp?: number;
+  final_payment?: number;
 }
 
 const formatRupiah = (value: number) => `Rp ${Math.round(toNumber(value)).toLocaleString('id-ID')}`;
@@ -318,6 +321,12 @@ export const buildNotaJasaGilingHtml = (data: NotaJasaGilingData) => {
   const noNota = `JG-${dateForNo}-${String(data.notaOrder || 1).padStart(2, '0')}`;
   const itemRowsHtml = buildItemRows(data.items, false);
   const fillerRowsHtml = buildFillerRows(data.items.length, 8, 0);
+  const dpAwal = toNumber(data.dp_awal);
+  const sisaDp = toNumber(data.sisa_dp);
+  const finalPayment =
+    data.final_payment != null
+      ? toNumber(data.final_payment)
+      : toNumber(data.total_amount) - (dpAwal - sisaDp);
 
   const millNote =
     data.milled_goods_name || data.milled_code
@@ -387,9 +396,17 @@ export const buildNotaJasaGilingHtml = (data: NotaJasaGilingData) => {
     </div>
     <div class="footer-right">
       <table class="pay-table">
+        <tr>
+          <td class="label">DP</td>
+          <td class="value">${formatRupiah(dpAwal)}</td>
+        </tr>
         <tr class="pay-highlight">
-          <td class="label">Total Ongkos Giling</td>
-          <td class="value">${formatRupiah(data.total_amount)}</td>
+          <td class="label">Jumlah Transfer</td>
+          <td class="value">${formatRupiah(finalPayment)}</td>
+        </tr>
+        <tr>
+          <td class="label">Sisa DP</td>
+          <td class="value">${formatRupiah(sisaDp)}</td>
         </tr>
       </table>
       ${millNote}
