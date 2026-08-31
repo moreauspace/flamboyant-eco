@@ -1193,37 +1193,175 @@ const jasaGilingDpUsageSelect = (nameFilter) => `
   GROUP BY COALESCE(milled_date, departure_date)
 `;
 
-const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
+const dpCodePrefixExpr = () =>
+  db.adapterInfo?.type === 'mysql'
+    ? "UPPER(TRIM(SUBSTRING_INDEX(COALESCE(code, ''), '-', 1)))"
+    : `UPPER(TRIM(CASE WHEN INSTR(COALESCE(code, ''), '-') > 0 THEN SUBSTR(code, 1, INSTR(code, '-') - 1) ELSE COALESCE(code, '') END))`;
+
+const normalizeDpPartyKind = (value) => {
+  const kind = String(value || '').trim().toLowerCase();
+  if (kind === 'gelondong' || kind === 'jasa') return kind;
+  return 'supplier';
+};
+
+const normalizeDpSupplierCode = (value) => String(value || '').trim().toUpperCase();
+
+const dpIdentityKey = (name, kind, code) =>
+  `${normalizeDpPartyKind(kind)}::${normalizeDpSupplierCode(code)}::${String(name || '').trim()}`;
+
+const ensureSupplierDpPartyKind = (callback) => {
+  const isMySql = db.adapterInfo?.type === 'mysql';
+  const alters = isMySql
+    ? [
+        "ALTER TABLE supplier_dp ADD COLUMN party_kind VARCHAR(20) NOT NULL DEFAULT 'supplier'",
+        "ALTER TABLE supplier_dp ADD COLUMN supplier_code VARCHAR(64) NULL",
+      ]
+    : [
+        "ALTER TABLE supplier_dp ADD COLUMN party_kind TEXT NOT NULL DEFAULT 'supplier'",
+        "ALTER TABLE supplier_dp ADD COLUMN supplier_code TEXT",
+      ];
+
+  const runAlter = (index, done) => {
+    if (index >= alters.length) return done();
+    db.run(alters[index], [], (alterErr) => {
+      if (alterErr && !/duplicate column/i.test(String(alterErr.message || ''))) {
+        console.error('Error altering supplier_dp:', alterErr);
+      }
+      runAlter(index + 1, done);
+    });
+  };
+
+  const backfill = () => {
+    db.run(
+      `UPDATE supplier_dp
+       SET party_kind = 'jasa'
+       WHERE COALESCE(party_kind, 'supplier') = 'supplier'
+         AND TRIM(supplier_name) IN (SELECT TRIM(name) FROM jasa_giling)
+         AND TRIM(supplier_name) NOT IN (SELECT TRIM(supplier_name) FROM suppliers)`,
+      [],
+      () => {
+        db.run(
+          `UPDATE supplier_dp
+           SET party_kind = 'gelondong'
+           WHERE COALESCE(party_kind, 'supplier') = 'supplier'
+             AND TRIM(supplier_name) IN (SELECT TRIM(name) FROM gelondong_suppliers)
+             AND TRIM(supplier_name) NOT IN (SELECT TRIM(supplier_name) FROM suppliers)`,
+          [],
+          () => {
+            db.all(
+              `SELECT id, supplier_name FROM supplier_dp
+               WHERE COALESCE(party_kind, 'supplier') = 'supplier'
+                 AND TRIM(COALESCE(supplier_code, '')) = ''`,
+              [],
+              (dpErr, dpRows) => {
+                if (dpErr || !dpRows || dpRows.length === 0) {
+                  return callback(null);
+                }
+                db.all(
+                  `SELECT supplier_name, supplier_code FROM suppliers`,
+                  [],
+                  (supErr, suppliers) => {
+                    if (supErr) return callback(null);
+                    const byName = new Map();
+                    (suppliers || []).forEach((row) => {
+                      const name = String(row.supplier_name || '').trim();
+                      if (!name) return;
+                      const list = byName.get(name) || [];
+                      list.push(String(row.supplier_code || '').trim().toUpperCase());
+                      byName.set(name, list);
+                    });
+                    let pending = dpRows.length;
+                    dpRows.forEach((row) => {
+                      const codes = byName.get(String(row.supplier_name || '').trim()) || [];
+                      const unique = Array.from(new Set(codes.filter(Boolean)));
+                      if (unique.length !== 1) {
+                        pending -= 1;
+                        if (pending <= 0) callback(null);
+                        return;
+                      }
+                      db.run(
+                        `UPDATE supplier_dp SET supplier_code = ? WHERE id = ?`,
+                        [unique[0], row.id],
+                        () => {
+                          pending -= 1;
+                          if (pending <= 0) callback(null);
+                        }
+                      );
+                    });
+                  }
+                );
+              }
+            );
+          }
+        );
+      }
+    );
+  };
+
+  runAlter(0, () => ensureGelondongStockTable(() => backfill()));
+};
+
+const parseDpIdentityArgs = (partyKind, supplierCode, callback) => {
+  if (typeof partyKind === 'function') {
+    return { kind: 'supplier', code: '', callback: partyKind };
+  }
+  if (typeof supplierCode === 'function') {
+    return { kind: normalizeDpPartyKind(partyKind), code: '', callback: supplierCode };
+  }
+  return {
+    kind: normalizeDpPartyKind(partyKind),
+    code: normalizeDpSupplierCode(supplierCode),
+    callback,
+  };
+};
+
+const dpIdentityWhereSql = (alias = '') => {
+  const col = alias ? `${alias}.` : '';
+  return `${col}supplier_name = ?
+    AND COALESCE(${col}party_kind, 'supplier') = ?
+    AND UPPER(TRIM(COALESCE(${col}supplier_code, ''))) = ?`;
+};
+
+const dpIdentityParams = (supplierName, partyKind, supplierCode) => [
+  String(supplierName || '').trim(),
+  normalizeDpPartyKind(partyKind),
+  normalizeDpSupplierCode(supplierCode),
+];
+
+const incomingUsageWhereSql = (supplierCode) => {
+  const code = normalizeDpSupplierCode(supplierCode);
+  if (code) {
+    return `WHERE supplier_name = ? AND arrival_date >= ? AND ${dpCodePrefixExpr()} = ?`;
+  }
+  return 'WHERE supplier_name = ? AND arrival_date >= ?';
+};
+
+const incomingUsageParams = (supplierName, fromDate, supplierCode) => {
+  const code = normalizeDpSupplierCode(supplierCode);
+  return code ? [supplierName, fromDate, code] : [supplierName, fromDate];
+};
+
+const getSupplierDpUsageAfterDate = (supplierName, fromDate, partyKind, supplierCode, callback) => {
+  const parsed = parseDpIdentityArgs(partyKind, supplierCode, callback);
+  const kind = parsed.kind;
+  const code = parsed.code;
+  callback = parsed.callback;
   if (!fromDate) {
     return callback(null, 0);
   }
 
-  const incomingSql = incomingDpUsageSelect('WHERE supplier_name = ? AND arrival_date >= ?');
+  const incomingSql = incomingDpUsageSelect(incomingUsageWhereSql(code));
   const gelondongSql = gelondongDpUsageSelect(
     `WHERE TRIM(COALESCE(supplier_gelas_name, '')) = ? AND arrival_date >= ?`
   );
   const jasaSql = jasaGilingDpUsageSelect(
     `WHERE TRIM(COALESCE(jasa_giling_name, '')) = ? AND COALESCE(milled_date, departure_date) >= ? AND status = 'milled'`
   );
-  const combinedWithJasaSql = `SELECT COALESCE(SUM(used), 0) as total_used
-     FROM (
-       ${incomingSql}
-       UNION ALL
-       ${gelondongSql}
-       UNION ALL
-       ${jasaSql}
-     ) AS usage_by_date`;
-  const combinedSql = `SELECT COALESCE(SUM(used), 0) as total_used
-     FROM (
-       ${incomingSql}
-       UNION ALL
-       ${gelondongSql}
-     ) AS usage_by_date`;
 
   const runIncomingOnly = () => {
     db.get(
       `SELECT COALESCE(SUM(used), 0) as total_used FROM (${incomingSql}) AS usage_by_date`,
-      [supplierName, fromDate],
+      incomingUsageParams(supplierName, fromDate, code),
       (err, row) => {
         if (err) return callback(err);
         callback(null, Number(row?.total_used) || 0);
@@ -1231,32 +1369,35 @@ const getSupplierDpUsageAfterDate = (supplierName, fromDate, callback) => {
     );
   };
 
-  const runIncomingAndGelondong = () => {
-    db.get(combinedSql, [supplierName, fromDate, supplierName, fromDate], (err, row) => {
-      if (err) {
-        console.error('Error fetching combined DP usage, fallback incoming only:', err);
-        return runIncomingOnly();
-      }
-      callback(null, Number(row?.total_used) || 0);
-    });
-  };
-
-  ensureGelondongStockTable((readyErr) => {
-    if (readyErr) {
-      return runIncomingOnly();
-    }
-    db.get(
-      combinedWithJasaSql,
-      [supplierName, fromDate, supplierName, fromDate, supplierName, fromDate],
-      (err, row) => {
-        if (err) {
-          console.error('Error fetching jasa giling DP usage, fallback tanpa jasa:', err);
-          return runIncomingAndGelondong();
+  if (kind === 'gelondong') {
+    return ensureGelondongStockTable((readyErr) => {
+      if (readyErr) return callback(null, 0);
+      db.get(
+        `SELECT COALESCE(SUM(used), 0) as total_used FROM (${gelondongSql}) AS usage_by_date`,
+        [supplierName, fromDate],
+        (err, row) => {
+          if (err) return callback(err);
+          callback(null, Number(row?.total_used) || 0);
         }
-        callback(null, Number(row?.total_used) || 0);
-      }
-    );
-  });
+      );
+    });
+  }
+
+  if (kind === 'jasa') {
+    return ensureGelondongStockTable((readyErr) => {
+      if (readyErr) return callback(null, 0);
+      db.get(
+        `SELECT COALESCE(SUM(used), 0) as total_used FROM (${jasaSql}) AS usage_by_date`,
+        [supplierName, fromDate],
+        (err, row) => {
+          if (err) return callback(err);
+          callback(null, Number(row?.total_used) || 0);
+        }
+      );
+    });
+  }
+
+  runIncomingOnly();
 };
 
 const reconcileNotaDpRows = (supplierName, arrivalDate, callback) => {
@@ -1264,45 +1405,58 @@ const reconcileNotaDpRows = (supplierName, arrivalDate, callback) => {
   callback(null);
 };
 
-const reconcileSupplierDpStatus = (supplierName, callback) => {
-  getSupplierDpBalance(supplierName, (err, balance) => {
+const reconcileSupplierDpStatus = (supplierName, partyKind, supplierCode, callback) => {
+  const parsed = parseDpIdentityArgs(partyKind, supplierCode, callback);
+  const kind = parsed.kind;
+  const code = parsed.code;
+  callback = parsed.callback;
+  getSupplierDpBalance(supplierName, kind, code, (err, balance) => {
     if (err) {
       return callback(err);
     }
 
     const isLunas = balance.latest_dp_amount > 0 && balance.remaining <= 0;
     const status = isLunas ? 'lunas' : 'aktif';
+    const identity = dpIdentityParams(supplierName, kind, code);
 
     db.run(
       `UPDATE supplier_dp
        SET status = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE supplier_name = ?
+       WHERE ${dpIdentityWhereSql()}
          AND payment_date = (
            SELECT max_date FROM (
              SELECT MAX(payment_date) AS max_date
              FROM supplier_dp
-             WHERE supplier_name = ?
+             WHERE ${dpIdentityWhereSql()}
            ) latest
          )`,
-      [status, supplierName, supplierName],
+      [status, ...identity, ...identity],
       callback
     );
   });
 };
 
-const reconcileSupplierDpRecords = (supplierName, callback) => {
+const reconcileSupplierDpRecords = (supplierName, partyKind, supplierCode, callback) => {
+  const parsed = parseDpIdentityArgs(partyKind, supplierCode, callback);
+  const kind = parsed.kind;
+  const code = parsed.code;
+  callback = parsed.callback;
+  const incomingWhere = code
+    ? `WHERE supplier_name = ? AND COALESCE(dp_awal, 0) > 0 AND ${dpCodePrefixExpr()} = ?`
+    : `WHERE supplier_name = ? AND COALESCE(dp_awal, 0) > 0`;
+  const incomingParams = code ? [supplierName, code] : [supplierName];
   db.all(
     `SELECT DISTINCT arrival_date
      FROM incoming_stock
-     WHERE supplier_name = ? AND COALESCE(dp_awal, 0) > 0`,
-    [supplierName],
+     ${incomingWhere}`,
+    incomingParams,
     (err, dates) => {
       if (err) {
         return callback(err);
       }
 
       if (!dates || dates.length === 0) {
-        return reconcileSupplierDpStatus(supplierName, callback);
+        return reconcileSupplierDpStatus(supplierName, kind, code, callback);
       }
 
       let done = 0;
@@ -1310,7 +1464,7 @@ const reconcileSupplierDpRecords = (supplierName, callback) => {
         reconcileNotaDpRows(supplierName, row.arrival_date, () => {
           done += 1;
           if (done === dates.length) {
-            reconcileSupplierDpStatus(supplierName, callback);
+            reconcileSupplierDpStatus(supplierName, kind, code, callback);
           }
         });
       });
@@ -1318,12 +1472,17 @@ const reconcileSupplierDpRecords = (supplierName, callback) => {
   );
 };
 
-const reconcileSupplierDpAfterNota = (supplierName, arrivalDate, callback) => {
+const reconcileSupplierDpAfterNota = (supplierName, arrivalDate, supplierCode, callback) => {
+  if (typeof supplierCode === 'function') {
+    callback = supplierCode;
+    supplierCode = '';
+  }
+  const code = normalizeDpSupplierCode(supplierCode);
   reconcileNotaDpRows(supplierName, arrivalDate, (notaErr) => {
     if (notaErr) {
       return callback(notaErr);
     }
-    reconcileSupplierDpStatus(supplierName, callback);
+    reconcileSupplierDpStatus(supplierName, 'supplier', code, callback);
   });
 };
 
@@ -1339,7 +1498,13 @@ const reconcileAllSupplierDpData = (callback) => {
       }
 
       if (!pairs || pairs.length === 0) {
-        db.all(`SELECT DISTINCT supplier_name FROM supplier_dp`, [], (supErr, suppliers) => {
+        db.all(
+          `SELECT DISTINCT supplier_name,
+                  COALESCE(party_kind, 'supplier') AS party_kind,
+                  UPPER(TRIM(COALESCE(supplier_code, ''))) AS supplier_code
+           FROM supplier_dp`,
+          [],
+          (supErr, suppliers) => {
           if (supErr) {
             return callback(supErr);
           }
@@ -1348,7 +1513,7 @@ const reconcileAllSupplierDpData = (callback) => {
           }
           let done = 0;
           suppliers.forEach((row) => {
-            reconcileSupplierDpStatus(row.supplier_name, () => {
+            reconcileSupplierDpStatus(row.supplier_name, row.party_kind, row.supplier_code, () => {
               done += 1;
               if (done === suppliers.length) {
                 callback(null);
@@ -1387,15 +1552,21 @@ const reconcileAllSupplierDpData = (callback) => {
   );
 };
 
-const getLatestDpBatch = (supplierName, callback) => {
+const getLatestDpBatch = (supplierName, partyKind, supplierCode, callback) => {
+  const parsed = parseDpIdentityArgs(partyKind, supplierCode, callback);
+  const kind = parsed.kind;
+  const code = parsed.code;
+  callback = parsed.callback;
+  const identity = dpIdentityParams(supplierName, kind, code);
   db.get(
     `SELECT COALESCE(SUM(amount), 0) as latest_amount, MAX(payment_date) as latest_payment_date
      FROM supplier_dp
-     WHERE supplier_name = ?
+     WHERE ${dpIdentityWhereSql()}
        AND payment_date = (
-         SELECT MAX(payment_date) FROM supplier_dp WHERE supplier_name = ?
+         SELECT MAX(payment_date) FROM supplier_dp
+         WHERE ${dpIdentityWhereSql()}
        )`,
-    [supplierName, supplierName],
+    [...identity, ...identity],
     (err, row) => {
       if (err) {
         return callback(err);
@@ -1408,18 +1579,23 @@ const getLatestDpBatch = (supplierName, callback) => {
   );
 };
 
-const getSupplierDpBalance = (supplierName, callback) => {
+const getSupplierDpBalance = (supplierName, partyKind, supplierCode, callback) => {
+  const parsed = parseDpIdentityArgs(partyKind, supplierCode, callback);
+  const kind = parsed.kind;
+  const code = parsed.code;
+  callback = parsed.callback;
+  const identity = dpIdentityParams(supplierName, kind, code);
   db.get(
     `SELECT COALESCE(SUM(amount), 0) as total_credited
      FROM supplier_dp
-     WHERE supplier_name = ?`,
-    [supplierName],
+     WHERE ${dpIdentityWhereSql()}`,
+    identity,
     (creditErr, creditRow) => {
       if (creditErr) {
         return callback(creditErr);
       }
 
-      getLatestDpBatch(supplierName, (batchErr, batch) => {
+      getLatestDpBatch(supplierName, kind, code, (batchErr, batch) => {
         if (batchErr) {
           return callback(batchErr);
         }
@@ -1453,10 +1629,10 @@ const getSupplierDpBalance = (supplierName, callback) => {
           db.get(
             `SELECT amount, payment_date
              FROM supplier_dp
-             WHERE supplier_name = ?
+             WHERE ${dpIdentityWhereSql()}
              ORDER BY payment_date DESC, created_at DESC
              LIMIT 1`,
-            [supplierName],
+            identity,
             (fallbackErr, fallbackRow) => {
               if (fallbackErr || !fallbackRow) {
                 return callback(null, {
@@ -1482,7 +1658,7 @@ const getSupplierDpBalance = (supplierName, callback) => {
                 });
               }
 
-              getSupplierDpUsageAfterDate(supplierName, fallbackDate, (usageErr, totalUsed) => {
+              getSupplierDpUsageAfterDate(supplierName, fallbackDate, kind, code, (usageErr, totalUsed) => {
                 if (usageErr) {
                   return callback(usageErr);
                 }
@@ -1493,7 +1669,7 @@ const getSupplierDpBalance = (supplierName, callback) => {
           return;
         }
 
-        getSupplierDpUsageAfterDate(supplierName, batch.latest_payment_date, (usageErr, totalUsed) => {
+        getSupplierDpUsageAfterDate(supplierName, batch.latest_payment_date, kind, code, (usageErr, totalUsed) => {
           if (usageErr) {
             return callback(usageErr);
           }
@@ -1521,189 +1697,167 @@ const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, ca
   callback(null, { dp_awal: 0, sisa_dp: storedSisa > 0 ? 0 : storedSisa });
 };
 
-router.get('/supplier-dp', (req, res) => {
-  ensureGelondongStockTable(() => {
-  reconcileAllSupplierDpData((reconcileErr) => {
-    if (reconcileErr) {
-      console.error('Error reconciling supplier DP:', reconcileErr);
-    }
+const emptyDpBalance = {
+  total_credited: 0,
+  latest_dp_amount: 0,
+  latest_payment_date: null,
+  total_used: 0,
+  remaining: 0,
+  status: 'aktif',
+};
 
-  db.all(
-    `SELECT sd.id, sd.supplier_name, sd.amount, sd.payment_date, sd.notes,
-            COALESCE(sd.status, 'aktif') as status,
-            sd.created_at, sd.updated_at, u.username as created_by_name
-     FROM supplier_dp sd
-     LEFT JOIN users u ON sd.created_by = u.id
-     ORDER BY sd.payment_date DESC, sd.created_at DESC`,
-    [],
-    (err, rows) => {
-      if (err) {
-        console.error('Error fetching supplier DP:', err);
-        return res.status(500).json({ error: 'Error mengambil data DP supplier' });
+const respondSupplierDpTotal = (res, supplierName, partyKind, supplierCode, balance) => {
+  res.json({
+    supplier_name: supplierName,
+    party_kind: partyKind,
+    supplier_code: supplierCode || '',
+    total_dp: balance.remaining,
+    total_credited: balance.total_credited,
+    latest_dp_amount: balance.latest_dp_amount,
+    total_used: balance.total_used,
+    remaining: balance.remaining,
+    status: balance.status,
+    dp_awal_for_nota: balance.remaining > 0 ? balance.remaining : 0,
+    sisa_dp_for_nota: 0,
+  });
+};
+
+router.get('/supplier-dp', (req, res) => {
+  ensureSupplierDpPartyKind(() => {
+    reconcileAllSupplierDpData((reconcileErr) => {
+      if (reconcileErr) {
+        console.error('Error reconciling supplier DP:', reconcileErr);
       }
 
-      const creditMap = new Map();
-      (rows || []).forEach((row) => {
-        const current = creditMap.get(row.supplier_name) || {
-          supplier_name: row.supplier_name,
-          total_credited: 0,
-          payment_count: 0
-        };
-        current.total_credited += Number(row.amount) || 0;
-        current.payment_count += 1;
-        creditMap.set(row.supplier_name, current);
-      });
-
       db.all(
-        `SELECT lp.supplier_name,
-                COALESCE(SUM(i.used), 0) as total_used,
-                lp.latest_amount,
-                lp.latest_payment_date
-         FROM (
-           SELECT supplier_name,
-                  COALESCE(SUM(amount), 0) as latest_amount,
-                  MAX(payment_date) as latest_payment_date
-           FROM supplier_dp
-           WHERE (supplier_name, payment_date) IN (
-             SELECT supplier_name, MAX(payment_date)
-             FROM supplier_dp
-             GROUP BY supplier_name
-           )
-           GROUP BY supplier_name
-         ) lp
-         LEFT JOIN (
-           SELECT supplier_name, arrival_date, used FROM (
-             SELECT supplier_name, arrival_date,
-                    CASE
-                      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
-                      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
-                      WHEN MAX(COALESCE(dp_awal, 0)) > 0
-                        AND SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END) > 0
-                      THEN LEAST(
-                        MAX(COALESCE(dp_awal, 0)),
-                        SUM(CASE WHEN is_return_goods = 0 THEN COALESCE(total_price, 0) ELSE 0 END)
-                      )
-                      ELSE 0
-                    END as used
-             FROM incoming_stock
-             GROUP BY supplier_name, arrival_date
-             UNION ALL
-             SELECT TRIM(supplier_gelas_name) AS supplier_name, arrival_date,
-                    CASE
-                      WHEN (MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))) > 0
-                      THEN MAX(COALESCE(dp_awal, 0)) - MAX(COALESCE(sisa_dp, 0))
-                      WHEN MAX(COALESCE(dp_awal, 0)) > 0
-                        AND SUM(COALESCE(buy_total, 0)) > 0
-                      THEN LEAST(MAX(COALESCE(dp_awal, 0)), SUM(COALESCE(buy_total, 0)))
-                      ELSE 0
-                    END as used
-             FROM gelondong_stock
-             WHERE TRIM(COALESCE(supplier_gelas_name, '')) <> ''
-             GROUP BY TRIM(supplier_gelas_name), arrival_date
-             UNION ALL
-             SELECT TRIM(jasa_giling_name) AS supplier_name, milled_date AS arrival_date,
-                    CASE
-                      WHEN (MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))) > 0
-                      THEN MAX(COALESCE(jasa_dp_awal, 0)) - MAX(COALESCE(jasa_sisa_dp, 0))
-                      WHEN MAX(COALESCE(jasa_dp_awal, 0)) > 0
-                        AND SUM(COALESCE(ongkos_giling_total, 0)) > 0
-                      THEN LEAST(MAX(COALESCE(jasa_dp_awal, 0)), SUM(COALESCE(ongkos_giling_total, 0)))
-                      ELSE 0
-                    END as used
-             FROM gelondong_stock
-             WHERE TRIM(COALESCE(jasa_giling_name, '')) <> ''
-               AND status = 'milled'
-               AND milled_date IS NOT NULL
-             GROUP BY TRIM(jasa_giling_name), milled_date
-           ) all_nota_usage
-         ) i ON i.supplier_name = lp.supplier_name AND i.arrival_date >= lp.latest_payment_date
-         GROUP BY lp.supplier_name, lp.latest_amount, lp.latest_payment_date`,
+        `SELECT sd.id, sd.supplier_name, sd.amount, sd.payment_date, sd.notes,
+                COALESCE(sd.status, 'aktif') as status,
+                COALESCE(sd.party_kind, 'supplier') as party_kind,
+                COALESCE(sd.supplier_code, '') as supplier_code,
+                sd.created_at, sd.updated_at, u.username as created_by_name
+         FROM supplier_dp sd
+         LEFT JOIN users u ON sd.created_by = u.id
+         ORDER BY sd.payment_date DESC, sd.created_at DESC`,
         [],
-        (usageErr, usageRows) => {
-          if (usageErr) {
-            console.error('Error fetching supplier DP usage:', usageErr);
-            return res.status(500).json({ error: 'Error mengambil pemakaian DP supplier' });
+        (err, rows) => {
+          if (err) {
+            console.error('Error fetching supplier DP:', err);
+            return res.status(500).json({ error: 'Error mengambil data DP supplier' });
           }
 
-          const usageMap = new Map();
-          (usageRows || []).forEach((row) => {
-            usageMap.set(row.supplier_name, {
-              total_used: Number(row.total_used) || 0,
-              latest_amount: Number(row.latest_amount) || 0
-            });
+          const list = rows || [];
+          const creditMap = new Map();
+          const identities = [];
+          list.forEach((row) => {
+            const partyKind = normalizeDpPartyKind(row.party_kind);
+            const supplierCode = normalizeDpSupplierCode(row.supplier_code);
+            const key = dpIdentityKey(row.supplier_name, partyKind, supplierCode);
+            const current = creditMap.get(key) || {
+              supplier_name: row.supplier_name,
+              party_kind: partyKind,
+              supplier_code: supplierCode,
+              total_credited: 0,
+              payment_count: 0,
+            };
+            current.total_credited += Number(row.amount) || 0;
+            current.payment_count += 1;
+            if (!creditMap.has(key)) {
+              identities.push({ supplier_name: row.supplier_name, party_kind: partyKind, supplier_code: supplierCode });
+            }
+            creditMap.set(key, current);
           });
 
-          const summary = Array.from(creditMap.values())
-            .map((item) => {
-              const usageInfo = usageMap.get(item.supplier_name) || { total_used: 0, latest_amount: 0 };
-              const totalUsed = usageInfo.total_used;
-              const remaining = Math.max(0, usageInfo.latest_amount - totalUsed);
-              const status = usageInfo.latest_amount > 0 && remaining <= 0 ? 'lunas' : 'aktif';
-              return {
-                supplier_name: item.supplier_name,
-                total_credited: item.total_credited,
-                latest_dp_amount: usageInfo.latest_amount,
-                total_used: totalUsed,
-                remaining,
-                status,
-                keterangan: status === 'lunas' ? 'Lunas' : 'Aktif',
-                payment_count: item.payment_count
-              };
-            })
-            .sort((a, b) => a.supplier_name.localeCompare(b.supplier_name));
+          const sendSummary = (balances) => {
+            const summary = identities
+              .map((item) => {
+                const key = dpIdentityKey(item.supplier_name, item.party_kind, item.supplier_code);
+                const credit = creditMap.get(key);
+                const balance = balances.get(key) || emptyDpBalance;
+                return {
+                  supplier_name: item.supplier_name,
+                  party_kind: item.party_kind,
+                  supplier_code: item.supplier_code,
+                  total_credited: credit?.total_credited || 0,
+                  latest_dp_amount: balance.latest_dp_amount,
+                  total_used: balance.total_used,
+                  remaining: balance.remaining,
+                  status: balance.status,
+                  keterangan: balance.status === 'lunas' ? 'Lunas' : 'Aktif',
+                  payment_count: credit?.payment_count || 0,
+                };
+              })
+              .sort((a, b) => {
+                const nameCmp = String(a.supplier_name || '').localeCompare(String(b.supplier_name || ''));
+                if (nameCmp !== 0) return nameCmp;
+                return String(a.supplier_code || '').localeCompare(String(b.supplier_code || ''));
+              });
 
-          res.json({
-            data: rows || [],
-            summary
+            res.json({ data: list, summary });
+          };
+
+          if (identities.length === 0) {
+            return res.json({ data: [], summary: [] });
+          }
+
+          let pending = identities.length;
+          const balances = new Map();
+          identities.forEach((item) => {
+            getSupplierDpBalance(item.supplier_name, item.party_kind, item.supplier_code, (balErr, balance) => {
+              if (balErr) {
+                console.error('Error computing supplier DP balance:', balErr);
+              }
+              balances.set(
+                dpIdentityKey(item.supplier_name, item.party_kind, item.supplier_code),
+                balance || emptyDpBalance
+              );
+              pending -= 1;
+              if (pending <= 0) {
+                sendSummary(balances);
+              }
+            });
           });
         }
       );
-    }
-  );
-  });
+    });
   });
 });
 
 router.get('/supplier-dp/total/:supplier', (req, res) => {
   const decodedSupplier = decodeURIComponent(req.params.supplier);
+  const partyKind = normalizeDpPartyKind(req.query.kind || req.query.party_kind);
+  const requestedCode = normalizeDpSupplierCode(req.query.code || req.query.supplier_code);
+
+  const finishTotal = (supplierName, code) => {
+    reconcileSupplierDpRecords(supplierName, partyKind, code, (reconcileErr) => {
+      if (reconcileErr) {
+        console.error('Error reconciling supplier DP:', reconcileErr);
+      }
+
+      getSupplierDpBalance(supplierName, partyKind, code, (err, balance) => {
+        if (err) {
+          console.error('Error fetching supplier DP total:', err);
+          return res.status(500).json({ error: 'Error mengambil total DP supplier' });
+        }
+        respondSupplierDpTotal(res, supplierName, partyKind, code, balance);
+      });
+    });
+  };
+
+  if (partyKind === 'gelondong' || partyKind === 'jasa' || requestedCode) {
+    return ensureSupplierDpPartyKind(() => finishTotal(decodedSupplier, requestedCode));
+  }
 
   resolveSupplierCanonicalName(decodedSupplier, (resolveErr, canonicalName) => {
     if (resolveErr) {
       console.error('Error resolving supplier name for DP:', resolveErr);
       return res.status(500).json({ error: 'Error mencari data supplier' });
     }
-
-    const supplierName = canonicalName || decodedSupplier;
-
-    reconcileSupplierDpRecords(supplierName, (reconcileErr) => {
-      if (reconcileErr) {
-        console.error('Error reconciling supplier DP:', reconcileErr);
-      }
-
-      getSupplierDpBalance(supplierName, (err, balance) => {
-        if (err) {
-          console.error('Error fetching supplier DP total:', err);
-          return res.status(500).json({ error: 'Error mengambil total DP supplier' });
-        }
-        res.json({
-          supplier_name: supplierName,
-          total_dp: balance.remaining,
-          total_credited: balance.total_credited,
-          latest_dp_amount: balance.latest_dp_amount,
-          total_used: balance.total_used,
-          remaining: balance.remaining,
-          status: balance.status,
-          // Untuk form/nota: hanya sisa DP yang belum terpakai (bukan nominal batch awal)
-          dp_awal_for_nota: balance.remaining > 0 ? balance.remaining : 0,
-          sisa_dp_for_nota: 0,
-        });
-      });
-    });
+    ensureSupplierDpPartyKind(() => finishTotal(canonicalName || decodedSupplier, requestedCode));
   });
 });
 
 router.post('/supplier-dp', (req, res) => {
-  const { supplier_name, amount, payment_date, notes } = req.body;
+  const { supplier_name, amount, payment_date, notes, party_kind, supplier_code } = req.body;
 
   if (!supplier_name || !String(supplier_name).trim()) {
     return res.status(400).json({ error: 'Nama supplier wajib diisi' });
@@ -1717,29 +1871,37 @@ router.post('/supplier-dp', (req, res) => {
     return res.status(400).json({ error: 'Jumlah DP harus berupa angka lebih dari 0' });
   }
 
-  db.run(
-    `INSERT INTO supplier_dp (supplier_name, amount, payment_date, notes, created_by)
-     VALUES (?, ?, ?, ?, ?)`,
-    [
-      String(supplier_name).trim(),
-      amountNum,
-      payment_date,
-      notes ? String(notes).trim() : null,
-      req.user.id
-    ],
-    function(err) {
-      if (err) {
-        console.error('Error adding supplier DP:', err);
-        return res.status(500).json({ error: 'Error menambah DP supplier' });
+  const supplierName = String(supplier_name).trim();
+  const partyKind = normalizeDpPartyKind(party_kind);
+  const supplierCode = partyKind === 'supplier' ? normalizeDpSupplierCode(supplier_code) : '';
+
+  ensureSupplierDpPartyKind(() => {
+    db.run(
+      `INSERT INTO supplier_dp (supplier_name, amount, payment_date, notes, created_by, party_kind, supplier_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        supplierName,
+        amountNum,
+        payment_date,
+        notes ? String(notes).trim() : null,
+        req.user.id,
+        partyKind,
+        supplierCode || null,
+      ],
+      function(err) {
+        if (err) {
+          console.error('Error adding supplier DP:', err);
+          return res.status(500).json({ error: 'Error menambah DP supplier' });
+        }
+        res.json({ message: 'DP supplier berhasil dicatat', id: this.lastID });
       }
-      res.json({ message: 'DP supplier berhasil dicatat', id: this.lastID });
-    }
-  );
+    );
+  });
 });
 
 router.put('/supplier-dp/:id', (req, res) => {
   const { id } = req.params;
-  const { supplier_name, amount, payment_date, notes } = req.body;
+  const { supplier_name, amount, payment_date, notes, party_kind, supplier_code } = req.body;
 
   if (!supplier_name || !String(supplier_name).trim()) {
     return res.status(400).json({ error: 'Nama supplier wajib diisi' });
@@ -1753,28 +1915,37 @@ router.put('/supplier-dp/:id', (req, res) => {
     return res.status(400).json({ error: 'Jumlah DP harus berupa angka lebih dari 0' });
   }
 
-  db.run(
-    `UPDATE supplier_dp
-     SET supplier_name = ?, amount = ?, payment_date = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    [
-      String(supplier_name).trim(),
-      amountNum,
-      payment_date,
-      notes ? String(notes).trim() : null,
-      id
-    ],
-    function(err) {
-      if (err) {
-        console.error('Error updating supplier DP:', err);
-        return res.status(500).json({ error: 'Error mengupdate DP supplier' });
+  const supplierName = String(supplier_name).trim();
+  const partyKind = normalizeDpPartyKind(party_kind);
+  const supplierCode = partyKind === 'supplier' ? normalizeDpSupplierCode(supplier_code) : '';
+
+  ensureSupplierDpPartyKind(() => {
+    db.run(
+      `UPDATE supplier_dp
+       SET supplier_name = ?, amount = ?, payment_date = ?, notes = ?,
+           party_kind = ?, supplier_code = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        supplierName,
+        amountNum,
+        payment_date,
+        notes ? String(notes).trim() : null,
+        partyKind,
+        supplierCode || null,
+        id,
+      ],
+      function(err) {
+        if (err) {
+          console.error('Error updating supplier DP:', err);
+          return res.status(500).json({ error: 'Error mengupdate DP supplier' });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ error: 'Data DP tidak ditemukan' });
+        }
+        res.json({ message: 'DP supplier berhasil diupdate' });
       }
-      if (this.changes === 0) {
-        return res.status(404).json({ error: 'Data DP tidak ditemukan' });
-      }
-      res.json({ message: 'DP supplier berhasil diupdate' });
-    }
-  );
+    );
+  });
 });
 
 router.delete('/supplier-dp/:id', (req, res) => {
@@ -2421,7 +2592,7 @@ router.post('/incoming-stock', (req, res) => {
           .catch((jErr) => console.error('Jurnal pembelian gagal:', jErr.message));
       }
 
-      reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
+      reconcileSupplierDpAfterNota(supplier_name, arrival_date, extractSupplierCodeFromItemCode(code), (dpErr) => {
         if (dpErr) {
           console.error('Warning: Error reconciling supplier DP:', dpErr);
         }
@@ -2638,7 +2809,7 @@ router.put('/incoming-stock/:id', (req, res) => {
           })
           .catch((jErr) => console.error('Jurnal update pembelian gagal:', jErr.message));
 
-        reconcileSupplierDpAfterNota(supplier_name, arrival_date, (dpErr) => {
+        reconcileSupplierDpAfterNota(supplier_name, arrival_date, extractSupplierCodeFromItemCode(code), (dpErr) => {
           if (dpErr) {
             console.error('Warning: Error reconciling supplier DP:', dpErr);
           }
@@ -2690,7 +2861,7 @@ router.delete('/incoming-stock/:id', (req, res) => {
 
       accountingPost.removePurchaseIncoming(id).catch(() => {});
 
-      reconcileSupplierDpRecords(data.supplier_name, (dpErr) => {
+      reconcileSupplierDpRecords(data.supplier_name, 'supplier', extractSupplierCodeFromItemCode(data.code), (dpErr) => {
         if (dpErr) {
           console.error('Warning: Error reconciling supplier DP:', dpErr);
         }
@@ -2739,7 +2910,7 @@ router.delete('/incoming-stock/by-date-supplier/:date/:supplier', (req, res) => 
           if (errors > 0) {
             return res.status(500).json({ error: `Error menghapus ${errors} dari ${scopedItems.length} data` });
           }
-          reconcileSupplierDpRecords(decodedSupplier, (dpErr) => {
+          reconcileSupplierDpRecords(decodedSupplier, 'supplier', supplierCode, (dpErr) => {
             if (dpErr) {
               console.error('Warning: Error reconciling supplier DP after bulk delete:', dpErr);
             }

@@ -31,6 +31,8 @@ interface SupplierDPRecord {
   notes?: string | null;
   status?: string;
   created_by_name?: string;
+  party_kind?: string | null;
+  supplier_code?: string | null;
 }
 
 interface SupplierDPSummary {
@@ -41,7 +43,27 @@ interface SupplierDPSummary {
   status: string;
   keterangan: string;
   payment_count: number;
+  party_kind?: string | null;
+  supplier_code?: string | null;
 }
+
+type DpPartyKind = 'supplier' | 'gelondong' | 'jasa';
+
+interface DpSupplierOption {
+  key: string;
+  supplier_name: string;
+  party_kind: DpPartyKind;
+  supplier_code: string;
+  label: string;
+}
+
+const normalizeCode = (value?: string | null) => String(value || '').trim().toUpperCase();
+
+const normalizePartyKind = (value?: string | null): DpPartyKind => {
+  const kind = String(value || '').trim().toLowerCase();
+  if (kind === 'gelondong' || kind === 'jasa') return kind;
+  return 'supplier';
+};
 
 const formatSupplierLabel = (
   supplier: {
@@ -68,7 +90,10 @@ const getDpKeterangan = (record: SupplierDPRecord) => {
 };
 
 const initialForm = {
+  party_key: '',
   supplier_name: '',
+  party_kind: 'supplier' as DpPartyKind,
+  supplier_code: '',
   amount: '',
   payment_date: '',
   notes: ''
@@ -124,15 +149,19 @@ const SupplierDP: React.FC = () => {
     fetchData();
   }, []);
 
-  const dpSupplierOptions = [
+  const dpSupplierOptions: DpSupplierOption[] = [
     ...supplierMasterList.map((supplier) => ({
       key: `s-${supplier.id}`,
       supplier_name: supplier.supplier_name,
+      party_kind: 'supplier' as const,
+      supplier_code: normalizeCode(supplier.supplier_code),
       label: formatSupplierLabel(supplier),
     })),
     ...gelondongSuppliers.map((supplier) => ({
       key: `g-${supplier.id}`,
       supplier_name: String(supplier.name || '').trim(),
+      party_kind: 'gelondong' as const,
+      supplier_code: '',
       label: `${formatSupplierLabel({
         supplier_name: supplier.name,
         address: supplier.address,
@@ -141,6 +170,8 @@ const SupplierDP: React.FC = () => {
     ...jasaGilingList.map((jasa) => ({
       key: `j-${jasa.id}`,
       supplier_name: String(jasa.name || '').trim(),
+      party_kind: 'jasa' as const,
+      supplier_code: '',
       label: `${formatSupplierLabel({
         supplier_name: jasa.name,
         address: jasa.address,
@@ -148,28 +179,43 @@ const SupplierDP: React.FC = () => {
     })),
   ].filter((option) => option.supplier_name);
 
-  const getSupplierDisplayName = (supplierName: string) => {
-    const master = supplierMasterList.find((s) => s.supplier_name === supplierName);
-    if (master) return formatSupplierLabel(master);
-    const gelondong = gelondongSuppliers.find(
-      (s) => String(s.name || '').trim() === String(supplierName || '').trim()
+  const matchDpOption = (party: {
+    supplier_name?: string | null;
+    party_kind?: string | null;
+    supplier_code?: string | null;
+  }) => {
+    const name = String(party.supplier_name || '').trim();
+    const kind = normalizePartyKind(party.party_kind);
+    const code = normalizeCode(party.supplier_code);
+    const sameKindName = dpSupplierOptions.filter(
+      (option) => option.party_kind === kind && option.supplier_name === name
     );
-    if (gelondong) {
-      return `${formatSupplierLabel({
-        supplier_name: gelondong.name,
-        address: gelondong.address,
-      })} (Gelondong)`;
+    if (kind === 'supplier' && code) {
+      return sameKindName.find((option) => option.supplier_code === code) || null;
     }
-    const jasa = jasaGilingList.find(
-      (s) => String(s.name || '').trim() === String(supplierName || '').trim()
-    );
-    if (jasa) {
-      return `${formatSupplierLabel({
-        supplier_name: jasa.name,
-        address: jasa.address,
-      })} (Jasa Giling)`;
-    }
-    return formatSupplierLabel({ supplier_name: supplierName });
+    if (sameKindName.length === 1) return sameKindName[0];
+    return null;
+  };
+
+  const getSupplierDisplayName = (party: {
+    supplier_name?: string | null;
+    party_kind?: string | null;
+    supplier_code?: string | null;
+  }) => {
+    const matched = matchDpOption(party);
+    if (matched) return matched.label;
+    const name = String(party.supplier_name || '').trim();
+    const code = normalizeCode(party.supplier_code);
+    const kind = normalizePartyKind(party.party_kind);
+    const base = formatSupplierLabel({ supplier_name: name, supplier_code: code });
+    if (kind === 'gelondong') return `${base} (Gelondong)`;
+    if (kind === 'jasa') return `${base} (Jasa Giling)`;
+    return base;
+  };
+
+  const selectedPartyKey = () => {
+    if (formData.party_key) return formData.party_key;
+    return matchDpOption(formData)?.key || '';
   };
 
   const resetForm = () => {
@@ -184,10 +230,16 @@ const SupplierDP: React.FC = () => {
       alert('Jumlah DP harus lebih dari 0');
       return;
     }
+    if (!formData.supplier_name.trim()) {
+      alert('Nama supplier wajib diisi');
+      return;
+    }
 
     try {
       const payload = {
         supplier_name: formData.supplier_name,
+        party_kind: formData.party_kind,
+        supplier_code: formData.party_kind === 'supplier' ? formData.supplier_code : '',
         amount,
         payment_date: formData.payment_date,
         notes: formData.notes
@@ -206,9 +258,13 @@ const SupplierDP: React.FC = () => {
   };
 
   const handleEdit = (record: SupplierDPRecord) => {
+    const matched = matchDpOption(record);
     setEditingId(record.id);
     setFormData({
+      party_key: matched?.key || '',
       supplier_name: record.supplier_name,
+      party_kind: normalizePartyKind(record.party_kind),
+      supplier_code: normalizeCode(record.supplier_code || matched?.supplier_code),
       amount: formatIntegerRupiahInput(String(Math.round(record.amount))),
       payment_date: record.payment_date,
       notes: record.notes || ''
@@ -242,14 +298,15 @@ const SupplierDP: React.FC = () => {
             <div className="form-group">
               <label>Nama *</label>
               <SearchableSelect
-                value={
-                  dpSupplierOptions.find((s) => s.supplier_name === formData.supplier_name)?.key || ''
-                }
+                value={selectedPartyKey()}
                 onChange={(value) => {
                   const selected = dpSupplierOptions.find((s) => s.key === String(value));
                   setFormData({
                     ...formData,
+                    party_key: selected?.key || '',
                     supplier_name: selected?.supplier_name || value,
+                    party_kind: selected?.party_kind || 'supplier',
+                    supplier_code: selected?.supplier_code || '',
                   });
                 }}
                 required
@@ -321,9 +378,9 @@ const SupplierDP: React.FC = () => {
             </thead>
             <tbody>
               {summary.map((item, index) => (
-                <tr key={item.supplier_name}>
+                <tr key={`${item.party_kind || 'supplier'}::${item.supplier_code || ''}::${item.supplier_name}`}>
                   <td>{index + 1}</td>
-                  <td>{getSupplierDisplayName(item.supplier_name)}</td>
+                  <td>{getSupplierDisplayName(item)}</td>
                   <td>Rp {item.total_credited.toLocaleString('id-ID')}</td>
                   <td>Rp {item.total_used.toLocaleString('id-ID')}</td>
                   <td className="amount-cell">Rp {item.remaining.toLocaleString('id-ID')}</td>
@@ -362,7 +419,7 @@ const SupplierDP: React.FC = () => {
                   records.map((record, index) => (
                     <tr key={record.id}>
                       <td>{index + 1}</td>
-                      <td>{getSupplierDisplayName(record.supplier_name)}</td>
+                      <td>{getSupplierDisplayName(record)}</td>
                       <td className="amount-cell">Rp {record.amount.toLocaleString('id-ID')}</td>
                       <td>{formatDateDisplayId(record.payment_date)}</td>
                       <td className={record.status === 'lunas' ? 'status-lunas' : ''}>

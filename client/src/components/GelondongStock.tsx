@@ -332,7 +332,7 @@ const GelondongStock: React.FC = () => {
     }
     try {
       const response = await axios.get(
-        `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}`
+        `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}?kind=gelondong`
       );
       const remaining =
         Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) || 0;
@@ -372,7 +372,7 @@ const GelondongStock: React.FC = () => {
     }
     try {
       const response = await axios.get(
-        `/api/purchasing/supplier-dp/total/${encodeURIComponent(name)}`
+        `/api/purchasing/supplier-dp/total/${encodeURIComponent(name)}?kind=jasa`
       );
       const remaining =
         Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) || 0;

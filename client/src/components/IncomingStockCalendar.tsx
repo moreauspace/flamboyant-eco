@@ -212,13 +212,16 @@ const formatSupplierLabel = (
   return base || address || 'Supplier';
 };
 
-const fetchSupplierDpFields = async (supplierName: string) => {
+const fetchSupplierDpFields = async (supplierName: string, supplierCode?: string | null) => {
   const empty = { dpAwal: '', sisaDp: '', latestAmount: 0, remaining: 0 };
   if (!String(supplierName || '').trim()) return empty;
 
   try {
+    const params = new URLSearchParams({ kind: 'supplier' });
+    const code = String(supplierCode || '').trim();
+    if (code) params.set('code', code);
     const response = await axios.get(
-      `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}`,
+      `/api/purchasing/supplier-dp/total/${encodeURIComponent(String(supplierName).trim())}?${params.toString()}`,
     );
     // Hanya sisa DP yang belum terpakai — jangan pakai nominal batch awal
     const remaining =
@@ -382,16 +385,18 @@ const IncomingStockCalendar: React.FC = () => {
     }
 
     const supplierName = formData.supplier_name;
-    if (dpAutoLoadRef.current === supplierName) {
+    const supplierCode = String(formData.supplier_code || '').trim();
+    const dpKey = `${supplierName}::${supplierCode}`;
+    if (dpAutoLoadRef.current === dpKey) {
       return;
     }
 
     let cancelled = false;
     (async () => {
-      const { dpAwal } = await fetchSupplierDpFields(supplierName);
+      const { dpAwal } = await fetchSupplierDpFields(supplierName, supplierCode);
       if (cancelled || !dpAwal) return;
 
-      dpAutoLoadRef.current = supplierName;
+      dpAutoLoadRef.current = dpKey;
       setFormData((prev) => {
         if (prev.supplier_name !== supplierName) return prev;
         return {
@@ -405,7 +410,7 @@ const IncomingStockCalendar: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [showNewForm, editingStockContext, formData.supplier_name, entryMode]);
+  }, [showNewForm, editingStockContext, formData.supplier_name, formData.supplier_code, entryMode]);
 
   const fetchDatesWithData = async () => {
     try {
@@ -878,9 +883,9 @@ const IncomingStockCalendar: React.FC = () => {
       findSupplierMasterById(supplierIdOrName) || findSupplierMaster(supplierIdOrName);
     const supplierName = selectedSupplier?.supplier_name || supplierIdOrName;
     const supplierCode = selectedSupplier?.supplier_code || '';
-    const { dpAwal } = await fetchSupplierDpFields(supplierName);
+    const { dpAwal } = await fetchSupplierDpFields(supplierName, supplierCode);
 
-    dpAutoLoadRef.current = supplierName;
+    dpAutoLoadRef.current = `${supplierName}::${supplierCode}`;
 
     setFormData((prev) => ({
       ...prev,
