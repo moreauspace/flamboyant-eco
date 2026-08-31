@@ -1828,9 +1828,11 @@ const IncomingStockCalendar: React.FC = () => {
     }
 
     return (
-      <div className="suppliers-container">
+      <div className="suppliers-container suppliers-container-wide">
         <button className="btn-back" onClick={handleBackToCalendar}>← Kembali ke Kalender</button>
-        <h2>Supplier untuk tanggal {selectedDate}</h2>
+        <div className="date-page-header">
+          <h2>Supplier · {selectedDate}</h2>
+        </div>
         {editingItem && renderSupplierItems()}
         {suppliers.length === 0 ? (
           <p>Tidak ada supplier untuk tanggal ini</p>

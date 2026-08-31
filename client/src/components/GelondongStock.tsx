@@ -776,7 +776,10 @@ const GelondongStock: React.FC = () => {
     return (
       <>
         <p className="supplier-nota-summary">
-          Total {formatNumber(group.total_kg)} kg · {formatRp(group.total_amount)} · DP {formatRp(group.dp_awal)} · Sisa DP {formatRp(group.sisa_dp)}
+          <span className="supplier-nota-chip"><strong>{formatNumber(group.total_kg)}</strong> kg</span>
+          <span className="supplier-nota-chip">{formatRp(group.total_amount)}</span>
+          <span className="supplier-nota-chip">DP {formatRp(group.dp_awal)}</span>
+          <span className="supplier-nota-chip">Sisa DP {formatRp(group.sisa_dp)}</span>
         </p>
         {openItems.length > 0 && (
           <div className="items-table-container">
@@ -787,10 +790,10 @@ const GelondongStock: React.FC = () => {
                   <th>No</th>
                   <th>Nama Barang</th>
                   <th>Berat (kg)</th>
-                  <th>Jumlah Karung</th>
-                  <th>Harga per kg</th>
-                  <th>Potongan %</th>
-                  <th>Total Harga</th>
+                  <th>Karung</th>
+                  <th>Harga/kg</th>
+                  <th>Pot %</th>
+                  <th>Total</th>
                   <th>Keterangan</th>
                   <th>Aksi</th>
                 </tr>
@@ -798,15 +801,15 @@ const GelondongStock: React.FC = () => {
               <tbody>
                 {openItems.map((item, index) => (
                   <tr key={item.id}>
-                    <td>{index + 1}</td>
-                    <td>{item.goods_name}</td>
-                    <td>{formatNumber(Number(item.weight))}</td>
-                    <td>{item.jumlah_karung || 0}</td>
-                    <td>{formatRp(Number(item.buy_price_per_kg) || 0)}</td>
-                    <td>{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
-                    <td>{formatRp(Number(item.buy_total) || 0)}</td>
+                    <td className="num">{index + 1}</td>
+                    <td className="col-name">{item.goods_name}</td>
+                    <td className="num">{formatNumber(Number(item.weight))}</td>
+                    <td className="num">{item.jumlah_karung || 0}</td>
+                    <td className="num">{formatRp(Number(item.buy_price_per_kg) || 0)}</td>
+                    <td className="num">{item.potongan_persen ? `${item.potongan_persen}%` : '-'}</td>
+                    <td className="num">{formatRp(Number(item.buy_total) || 0)}</td>
                     <td>{item.information || '-'}</td>
-                    <td>
+                    <td className="nota-row-actions">
                       <button type="button" className="gd-btn gd-btn-accent" onClick={() => openMillModal(item)} disabled={busyId === item.id}>Digiling</button>
                       <button type="button" className="btn-delete-row" onClick={() => handleDeleteItem(item)} title="Hapus">🗑️</button>
                     </td>
@@ -833,12 +836,12 @@ const GelondongStock: React.FC = () => {
               <tbody>
                 {milledItems.map((item, index) => (
                   <tr key={item.id}>
-                    <td>{index + 1}</td>
-                    <td>{item.goods_name}</td>
-                    <td>{item.milled_goods_name} · {GELONDONG_MILLED_WAREHOUSE_CODE}</td>
-                    <td>{formatNumber(Number(item.milled_weight || 0))}</td>
+                    <td className="num">{index + 1}</td>
+                    <td className="col-name">{item.goods_name}</td>
+                    <td className="col-name">{item.milled_goods_name} · {GELONDONG_MILLED_WAREHOUSE_CODE}</td>
+                    <td className="num">{formatNumber(Number(item.milled_weight || 0))}</td>
                     <td>{item.jasa_giling_name || '-'}</td>
-                    <td>
+                    <td className="nota-row-actions">
                       <button type="button" className="gd-btn gd-btn-quiet" onClick={() => handleRestore(item)} disabled={busyId === item.id}>Kembalikan</button>
                     </td>
                   </tr>
@@ -852,12 +855,12 @@ const GelondongStock: React.FC = () => {
   };
 
   const renderSuppliersList = () => (
-    <div className="suppliers-container">
+    <div className="suppliers-container suppliers-container-wide">
       <button type="button" className="btn-back" onClick={() => setSelectedDate(null)}>
         ← Kembali ke Kalender
       </button>
-      <div className="calendar-action-bar" style={{ maxWidth: 'none', margin: '0 0 16px', padding: 0 }}>
-        <h2 style={{ margin: 0 }}>Supplier gelondong untuk tanggal {formatDateDisplayId(selectedDate || '')}</h2>
+      <div className="date-page-header">
+        <h2>Supplier gelondong · {formatDateDisplayId(selectedDate || '')}</h2>
         <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm(selectedDate || undefined)}>
           + Catat Barang Masuk
         </button>
@@ -876,9 +879,11 @@ const GelondongStock: React.FC = () => {
                   {findSupplier(group.supplier_name)?.address
                     ? ` — ${findSupplier(group.supplier_name)?.address}`
                     : ''}
-                  <span className="return-label"> ({group.items.length} item · belum digiling {group.items.filter((i) => i.status !== 'milled').length})</span>
+                  <span className="supplier-item-count">
+                    {group.items.filter((i) => i.status !== 'milled').length} belum digiling
+                  </span>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div className="supplier-item-actions">
                   <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
                   <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
                   <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
@@ -895,9 +900,9 @@ const GelondongStock: React.FC = () => {
                   <div className="supplier-item">
                     <div className="supplier-name">
                       {group.supplier || '-'} → {group.jasa || '-'}
-                      <span className="return-label"> (DIGILING)</span>
+                      <span className="supplier-item-count">DIGILING</span>
                     </div>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div className="supplier-item-actions">
                       <button type="button" className="btn-print" onClick={() => printNotaJasa(group.items)} title="Nota jasa giling">🖨️</button>
                     </div>
                   </div>
