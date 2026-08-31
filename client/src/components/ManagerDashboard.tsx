@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { toNumber } from '../utils/numberFormat';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import AccountManagement from './AccountManagement';
@@ -457,7 +458,7 @@ const ManagerDashboard: React.FC = () => {
         )}
 
         {showModal && selectedPO && (
-          <div className="modal-overlay" onClick={closeModal}>
+          <div className="modal-overlay" {...overlayDismissProps(closeModal)}>
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h2>Detail Purchase Order</h2>
@@ -528,7 +529,7 @@ const ManagerDashboard: React.FC = () => {
         )}
 
         {showPurchasingModal && selectedPurchasingPO && (
-          <div className="modal-overlay" onClick={closePurchasingModal}>
+          <div className="modal-overlay" {...overlayDismissProps(closePurchasingModal)}>
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h2>Detail Purchase Order</h2>

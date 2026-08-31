@@ -4,6 +4,7 @@ import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import { printHtmlDocument } from '../utils/exportDocumentImage';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import { buildBarterHtml } from '../utils/barterHtml';
 import './BarterPage.css';
 
@@ -457,7 +458,7 @@ const BarterPage: React.FC = () => {
       </div>
 
       {detail && (
-        <div className="barter-modal-overlay" onClick={() => setDetail(null)}>
+        <div className="barter-modal-overlay" {...overlayDismissProps(() => setDetail(null))}>
           <div className="barter-modal" onClick={(e) => e.stopPropagation()}>
             <div className="barter-modal-header">
               <h2>{detail.barter_code}</h2>

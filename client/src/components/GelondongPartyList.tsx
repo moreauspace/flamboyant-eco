@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './GelondongPartyList.css';
 
 export type GelondongPartyKind = 'suppliers' | 'jasa';
@@ -220,7 +221,7 @@ const GelondongPartyList: React.FC<GelondongPartyListProps> = ({ kind }) => {
       </div>
 
       {showModal && (
-        <div className="gelondong-party-modal-overlay" onClick={closeModal}>
+        <div className="gelondong-party-modal-overlay" {...overlayDismissProps(closeModal)}>
           <div className="gelondong-party-modal" onClick={(e) => e.stopPropagation()}>
             <div className="gelondong-party-modal-header">
               <h2>{editingId ? `Edit ${config.label}` : `Tambah ${config.label}`}</h2>

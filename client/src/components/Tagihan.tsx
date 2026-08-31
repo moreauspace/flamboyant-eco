@@ -4,6 +4,7 @@ import { formatDateDisplayId } from '../utils/dateUtils';
 import { printHtmlDocument } from '../utils/exportDocumentImage';
 import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
 import { formatKgInput, formatKgFromNumber, parseKgNumber } from '../utils/numberFormat';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import SearchableSelect from './SearchableSelect';
 import './Tagihan.css';
 
@@ -886,7 +887,7 @@ const Tagihan: React.FC = () => {
       )}
 
       {notaDetail && !loadingDetail && (
-        <div className="confirm-overlay" onClick={closeNotaDetail}>
+        <div className="confirm-overlay" {...overlayDismissProps(closeNotaDetail)}>
           <div className="nota-detail-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Detail Nota Penjualan</h3>
@@ -1038,7 +1039,7 @@ const Tagihan: React.FC = () => {
       )}
 
       {ttNota && (
-        <div className="confirm-overlay" onClick={closeTandaTerima}>
+        <div className="confirm-overlay" {...overlayDismissProps(closeTandaTerima)}>
           <div className={`tt-dialog ${ttEditMode ? 'tt-dialog-wide' : ''}`} onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Tanda Terima{ttEditMode ? ' — Mode Edit' : ''}</h3>
@@ -1325,7 +1326,7 @@ const Tagihan: React.FC = () => {
       )}
 
       {returPartialRow && (
-        <div className="confirm-overlay tt-retur-partial-overlay" onClick={closeReturSebagian}>
+        <div className="confirm-overlay tt-retur-partial-overlay" {...overlayDismissProps(closeReturSebagian)}>
           <div className="tt-retur-partial-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Retur Sebagian — {returPartialRow.product_name}</h3>
@@ -1374,7 +1375,7 @@ const Tagihan: React.FC = () => {
       )}
 
       {confirmItem && (
-        <div className="confirm-overlay" onClick={closeConfirmPayment}>
+        <div className="confirm-overlay" {...overlayDismissProps(closeConfirmPayment)}>
           <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Konfirmasi Pembayaran</h3>

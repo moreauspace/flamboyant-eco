@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { formatDateDisplayId } from '../utils/dateUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './Tagihan.css';
 
 interface OngkosLine {
@@ -531,7 +532,7 @@ const TagihanSupplier: React.FC = () => {
       )}
 
       {notaDetail && !loadingDetail && (
-        <div className="confirm-overlay" onClick={closeNotaDetail}>
+        <div className="confirm-overlay" {...overlayDismissProps(closeNotaDetail)}>
           <div className="nota-detail-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Detail Nota Pembelian</h3>
@@ -745,7 +746,7 @@ const TagihanSupplier: React.FC = () => {
       )}
 
       {confirmItem && (
-        <div className="confirm-overlay" onClick={closeConfirmLunas}>
+        <div className="confirm-overlay" {...overlayDismissProps(closeConfirmLunas)}>
           <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="confirm-header">
               <h3>Konfirmasi Pembayaran</h3>

@@ -8,6 +8,7 @@ import {
   getJakartaToday,
 } from '../utils/dateUtils';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatSupplierReturnNotaName } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
@@ -2791,7 +2792,7 @@ const IncomingStockCalendar: React.FC = () => {
       {renderContent()}
 
       {showHargaBarangModal && (
-        <div className="harga-barang-overlay" onClick={closeHargaBarangModal}>
+        <div className="harga-barang-overlay" {...overlayDismissProps(closeHargaBarangModal)}>
           <div className="harga-barang-modal" onClick={(e) => e.stopPropagation()}>
             <div className="harga-barang-header">
               <div>
@@ -2854,7 +2855,7 @@ const IncomingStockCalendar: React.FC = () => {
       )}
 
       {showEntryTypeMenu && (
-        <div className="entry-type-overlay" onClick={() => setShowEntryTypeMenu(false)}>
+        <div className="entry-type-overlay" {...overlayDismissProps(() => setShowEntryTypeMenu(false))}>
           <div className="entry-type-modal" onClick={(e) => e.stopPropagation()}>
             <h3>Pilih Jenis Pencatatan</h3>
             <p>Silakan pilih jenis barang yang akan dicatat.</p>

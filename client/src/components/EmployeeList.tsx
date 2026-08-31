@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatCurrency, formatNumberDots, parseRupiahInput } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import RupiahInput from './RupiahInput';
 import './AccountingDashboard.css';
 
@@ -148,7 +149,7 @@ const EmployeeList: React.FC = () => {
         </div>
 
         {showForm && (
-          <div className="acct-modal-overlay" onClick={resetForm}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(resetForm)}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>{editingId ? 'Update Karyawan' : 'Tambah Karyawan'}</h3>

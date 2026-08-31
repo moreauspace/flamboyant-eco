@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { formatCurrency, formatNumberDots, parseRupiahInput } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import RupiahInput from './RupiahInput';
 import './AccountingDashboard.css';
 import './UtangKaryawan.css';
@@ -198,7 +199,7 @@ const UtangKaryawan: React.FC = () => {
 
   const addModal = showAddModal
     ? createPortal(
-        <div className="utang-modal-overlay" onClick={resetAddForm}>
+        <div className="utang-modal-overlay" {...overlayDismissProps(resetAddForm)}>
           <div className="utang-modal" onClick={(e) => e.stopPropagation()}>
             <div className="utang-modal-header">
               <h3>Tambah Utang</h3>
@@ -261,7 +262,7 @@ const UtangKaryawan: React.FC = () => {
 
   const payModal = payTarget
     ? createPortal(
-        <div className="utang-modal-overlay" onClick={() => setPayTarget(null)}>
+        <div className="utang-modal-overlay" {...overlayDismissProps(() => setPayTarget(null))}>
           <div className="utang-modal" onClick={(e) => e.stopPropagation()}>
             <div className="utang-modal-header">
               <h3>Bayar Utang — {payTarget.employee_name}</h3>
@@ -309,7 +310,7 @@ const UtangKaryawan: React.FC = () => {
 
   const editModal = editTarget
     ? createPortal(
-        <div className="utang-modal-overlay" onClick={() => setEditTarget(null)}>
+        <div className="utang-modal-overlay" {...overlayDismissProps(() => setEditTarget(null))}>
           <div className="utang-modal" onClick={(e) => e.stopPropagation()}>
             <div className="utang-modal-header">
               <h3>Edit Utang — {editTarget.employee_name}</h3>

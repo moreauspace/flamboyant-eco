@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatCurrency, parseRupiahInput, INCOME_CATEGORIES, OUTCOME_CATEGORIES } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import RupiahInput from './RupiahInput';
 import './AccountingDashboard.css';
 
@@ -234,7 +235,7 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
         </div>
 
         {showImport && (
-          <div className="acct-modal-overlay" onClick={() => !importing && setShowImport(false)}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(() => { if (!importing) setShowImport(false); })}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>Import Mutasi KlikBCA</h3>
@@ -328,7 +329,7 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
         </div>
 
         {showForm && (
-          <div className="acct-modal-overlay" onClick={() => setShowForm(false)}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(() => setShowForm(false))}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>Mutasi Manual</h3>
@@ -385,7 +386,7 @@ const MoneyMutations: React.FC<MoneyMutationsProps> = ({ accountType, title, des
         )}
 
         {showTransfer && (
-          <div className="acct-modal-overlay" onClick={() => setShowTransfer(false)}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(() => setShowTransfer(false))}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>Transfer antar Kas/Bank</h3>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './FactoryReturnList.css';
 
 interface FactoryReturnType {
@@ -171,7 +172,7 @@ const FactoryReturnList: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="factory-return-modal-overlay" onClick={closeModal}>
+        <div className="factory-return-modal-overlay" {...overlayDismissProps(closeModal)}>
           <div
             className="factory-return-modal"
             role="dialog"

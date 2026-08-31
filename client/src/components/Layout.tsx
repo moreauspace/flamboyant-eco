@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './Layout.css';
 
 interface LayoutProps {
@@ -45,7 +46,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         <span className="mobile-topbar-title">CV. Flamboyant Plastik</span>
       </header>
       {sidebarOpen && (
-        <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />
+        <div className="sidebar-backdrop" {...overlayDismissProps(() => setSidebarOpen(false))} />
       )}
       <nav className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`}>
         <div className="sidebar-header">

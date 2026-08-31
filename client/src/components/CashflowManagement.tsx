@@ -7,6 +7,7 @@ import {
   formatNumberDots,
   parseRupiahInput,
 } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import RupiahInput from './RupiahInput';
 import './AccountingDashboard.css';
 
@@ -253,7 +254,7 @@ const CashflowManagement: React.FC = () => {
         </div>
 
         {showForm && (
-          <div className="acct-modal-overlay" onClick={resetForm}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(resetForm)}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>{editingId ? 'Update Cashflow' : 'Tambah Cashflow'}</h3>

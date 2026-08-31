@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './SupplierList.css';
 
 interface Supplier {
@@ -193,7 +194,7 @@ const SupplierList: React.FC = () => {
       </div>
 
       {showFormModal && (
-        <div className="supplier-modal-overlay" onClick={closeFormModal}>
+        <div className="supplier-modal-overlay" {...overlayDismissProps(closeFormModal)}>
           <div className="supplier-modal" onClick={(e) => e.stopPropagation()}>
             <div className="supplier-modal-header">
               <h2>{editingId ? 'Edit Supplier' : 'Tambah Supplier'}</h2>

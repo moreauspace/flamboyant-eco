@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './SupplierReminder.css';
 
 interface ReminderRow {
@@ -344,7 +345,7 @@ const SupplierReminder: React.FC = () => {
       </div>
 
       {editRow && (
-        <div className="rm-modal-overlay" onClick={() => setEditRow(null)}>
+        <div className="rm-modal-overlay" {...overlayDismissProps(() => setEditRow(null))}>
           <div className="rm-modal" onClick={(e) => e.stopPropagation()}>
             <div className="rm-modal-header">
               <h3>Atur Reminder — {editRow.supplier_name}</h3>

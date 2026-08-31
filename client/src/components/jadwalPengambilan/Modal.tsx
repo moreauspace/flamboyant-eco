@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { overlayDismissProps } from '../../utils/overlayDismiss';
 
 interface ModalProps {
   title: string;
@@ -22,7 +23,7 @@ const Modal: React.FC<ModalProps> = ({ title, onClose, children }) => {
   }, [onClose]);
 
   return createPortal(
-    <div className="jp-modal-backdrop" onClick={onClose} role="presentation">
+    <div className="jp-modal-backdrop" {...overlayDismissProps(onClose)} role="presentation">
       <div
         className="jp-modal"
         role="dialog"

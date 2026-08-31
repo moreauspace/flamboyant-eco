@@ -9,6 +9,7 @@ import {
   GELONDONG_MILLED_WAREHOUSE_CODE,
 } from '../utils/notaGelondongHtml';
 import { calculateNotaTransfer } from '../utils/notaPembelianHtml';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import {
   buildCalendarDateStr,
   formatDateDisplayId,
@@ -1267,7 +1268,7 @@ const GelondongStock: React.FC = () => {
       </div>
 
       {millItem && (
-        <div className="acct-modal-overlay" onClick={() => setMillItem(null)}>
+        <div className="acct-modal-overlay" {...overlayDismissProps(() => setMillItem(null))}>
           <div className="acct-modal acct-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="acct-modal-header">
               <h3>Sudah Digiling → Masuk Stok Gudang</h3>

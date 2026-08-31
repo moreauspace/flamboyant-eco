@@ -8,6 +8,7 @@ import {
   getJakartaToday,
 } from '../utils/dateUtils';
 import { exportHtmlAsImage, printHtmlDocument } from '../utils/exportDocumentImage';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import { buildSuratJalanHtml } from '../utils/suratJalanHtml';
 import { buildInvoicePenjualanHtml } from '../utils/invoicePenjualanHtml';
 import SearchableSelect from './SearchableSelect';
@@ -3370,7 +3371,7 @@ const OutgoingStockCalendar: React.FC = () => {
                 }
               );
               return (
-                <div className="supplier-modal-overlay" onClick={() => setOpenSupplierDropdown(null)}>
+                <div className="supplier-modal-overlay" {...overlayDismissProps(() => setOpenSupplierDropdown(null))}>
                   <div className="supplier-modal-window" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
@@ -3613,7 +3614,7 @@ const OutgoingStockCalendar: React.FC = () => {
           )}
 
           {addStockModal && (
-            <div className="add-stock-modal-overlay" onClick={() => !addStockSaving && setAddStockModal(null)}>
+            <div className="add-stock-modal-overlay" {...overlayDismissProps(() => { if (!addStockSaving) setAddStockModal(null); })}>
               <div className="add-stock-modal" onClick={(e) => e.stopPropagation()}>
                 <div className="add-stock-modal-header">
                   <div>

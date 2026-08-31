@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './FactoryReturnStock.css';
 
 interface FactoryReturnItem {
@@ -468,7 +469,7 @@ const FactoryReturnStock: React.FC = () => {
       </div>
 
       {shipGroup && (
-        <div className="factory-return-ship-overlay" onClick={closeDirectShip}>
+        <div className="factory-return-ship-overlay" {...overlayDismissProps(closeDirectShip)}>
           <div
             className="factory-return-ship-modal"
             onClick={(e) => e.stopPropagation()}

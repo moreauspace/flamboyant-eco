@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './AccountingDashboard.css';
 import './AccountingFormal.css';
 
@@ -176,7 +177,7 @@ const ChartOfAccounts: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="modal-overlay" onClick={() => setShowModal(false)}>
+        <div className="modal-overlay" {...overlayDismissProps(() => setShowModal(false))}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2>{editId ? 'Edit Akun' : 'Tambah Akun'}</h2>
             {error && <div className="error-message">{error}</div>}

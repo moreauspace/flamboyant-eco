@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatCurrency, formatRupiahInput, parseRupiahInput } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './AccountingDashboard.css';
 import './AccountingFormal.css';
 
@@ -254,7 +255,7 @@ const GeneralJournal: React.FC = () => {
       </div>
 
       {detail && (
-        <div className="modal-overlay" onClick={() => setDetail(null)}>
+        <div className="modal-overlay" {...overlayDismissProps(() => setDetail(null))}>
           <div className="modal modal-lg" onClick={(ev) => ev.stopPropagation()}>
             <h2>{detail.entry_no}</h2>
             <p className="section-desc">
@@ -296,7 +297,7 @@ const GeneralJournal: React.FC = () => {
       )}
 
       {showForm && (
-        <div className="modal-overlay" onClick={() => setShowForm(false)}>
+        <div className="modal-overlay" {...overlayDismissProps(() => setShowForm(false))}>
           <div className="modal modal-lg" onClick={(ev) => ev.stopPropagation()}>
             <h2>Jurnal Manual</h2>
             {formError && <div className="error-message">{formError}</div>}

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import './ProductTypeList.css';
 
 interface ProductType {
@@ -171,7 +172,7 @@ const ProductTypeList: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="product-type-modal-overlay" onClick={closeModal}>
+        <div className="product-type-modal-overlay" {...overlayDismissProps(closeModal)}>
           <div
             className="product-type-modal"
             role="dialog"

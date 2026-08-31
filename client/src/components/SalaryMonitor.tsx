@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { formatCurrency, formatDaysPresent, formatNumberDots, parseRupiahInput } from '../utils/accountingUtils';
+import { overlayDismissProps } from '../utils/overlayDismiss';
 import RupiahInput from './RupiahInput';
 import {
   getWeekMonday,
@@ -257,7 +258,7 @@ const SalaryMonitor: React.FC = () => {
         )}
 
         {editingRow && (
-          <div className="acct-modal-overlay" onClick={() => setEditingRow(null)}>
+          <div className="acct-modal-overlay" {...overlayDismissProps(() => setEditingRow(null))}>
             <div className="acct-modal" onClick={(e) => e.stopPropagation()}>
               <div className="acct-modal-header">
                 <h3>Edit Gaji — {editingRow.name}</h3>
