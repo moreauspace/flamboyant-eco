@@ -78,6 +78,7 @@ interface FormItem {
 
 interface SupplierGroup {
   supplier_name: string;
+  arrival_date?: string;
   items: GelondongItem[];
   total_bal: number;
   total_kg: number;
@@ -149,6 +150,7 @@ const GelondongStock: React.FC = () => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [currentDate, setCurrentDate] = useState(getInitialCalendarDate());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [pageView, setPageView] = useState<'queue' | 'history'>('queue');
   const [showNewForm, setShowNewForm] = useState(false);
   const [editingNotaIds, setEditingNotaIds] = useState<number[] | null>(null);
   const [saving, setSaving] = useState(false);
@@ -219,33 +221,49 @@ const GelondongStock: React.FC = () => {
     return dates;
   }, [items]);
 
+  const groupItemsIntoNotas = (list: GelondongItem[]): SupplierGroup[] => {
+    const map = new Map<string, SupplierGroup>();
+    list.forEach((item) => {
+      const name = String(item.supplier_gelas_name || '').trim() || 'Tanpa supplier';
+      const date = String(item.arrival_date || '').slice(0, 10);
+      const key = `${date}::${name}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          supplier_name: name,
+          arrival_date: date,
+          items: [],
+          total_bal: 0,
+          total_kg: 0,
+          total_amount: 0,
+          dp_awal: Number(item.dp_awal) || 0,
+          sisa_dp: Number(item.sisa_dp) || 0,
+        });
+      }
+      const group = map.get(key)!;
+      group.items.push(item);
+      group.total_bal += Number(item.jumlah_karung) || 0;
+      group.total_kg += Number(item.weight) || 0;
+      group.total_amount += Number(item.buy_total) || 0;
+      group.dp_awal = Number(item.dp_awal) || group.dp_awal;
+      group.sisa_dp = Number(item.sisa_dp) || group.sisa_dp;
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const byDate = String(b.arrival_date || '').localeCompare(String(a.arrival_date || ''));
+      if (byDate) return byDate;
+      return a.supplier_name.localeCompare(b.supplier_name);
+    });
+  };
+
+  const openNotas = useMemo(
+    () => groupItemsIntoNotas(items.filter((item) => String(item.status) !== 'milled')),
+    [items]
+  );
+
   const supplierGroupsForDate = useMemo((): SupplierGroup[] => {
     if (!selectedDate) return [];
-    const map = new Map<string, SupplierGroup>();
-    items
-      .filter((item) => String(item.arrival_date || '').slice(0, 10) === selectedDate)
-      .forEach((item) => {
-        const name = String(item.supplier_gelas_name || '').trim() || 'Tanpa supplier';
-        if (!map.has(name)) {
-          map.set(name, {
-            supplier_name: name,
-            items: [],
-            total_bal: 0,
-            total_kg: 0,
-            total_amount: 0,
-            dp_awal: Number(item.dp_awal) || 0,
-            sisa_dp: Number(item.sisa_dp) || 0,
-          });
-        }
-        const group = map.get(name)!;
-        group.items.push(item);
-        group.total_bal += Number(item.jumlah_karung) || 0;
-        group.total_kg += Number(item.weight) || 0;
-        group.total_amount += Number(item.buy_total) || 0;
-        group.dp_awal = Number(item.dp_awal) || group.dp_awal;
-        group.sisa_dp = Number(item.sisa_dp) || group.sisa_dp;
-      });
-    return Array.from(map.values());
+    return groupItemsIntoNotas(
+      items.filter((item) => String(item.arrival_date || '').slice(0, 10) === selectedDate)
+    );
   }, [items, selectedDate]);
 
   const milledGroupsForDate = useMemo(() => {
@@ -334,13 +352,15 @@ const GelondongStock: React.FC = () => {
   };
 
   const openEditNota = (group: SupplierGroup) => {
-    setEditingNotaIds(group.items.map((item) => item.id));
-    setFormDate(String(group.items[0]?.arrival_date || selectedDate || getJakartaToday()).slice(0, 10));
+    const editable = group.items.filter((item) => String(item.status) !== 'milled');
+    const source = editable.length > 0 ? editable : group.items;
+    setEditingNotaIds(source.map((item) => item.id));
+    setFormDate(String(source[0]?.arrival_date || group.arrival_date || selectedDate || getJakartaToday()).slice(0, 10));
     setFormSupplier(group.supplier_name);
     setFormDpAwal(group.dp_awal ? formatIntegerRupiahInput(String(Math.round(group.dp_awal))) : '');
     setFormSisaDp(formatIntegerRupiahInput(String(Math.round(group.sisa_dp || 0))));
     setFormItems(
-      group.items.map((item) => ({
+      source.map((item) => ({
         id: item.id,
         key: String(item.id),
         goods_name: item.goods_name,
@@ -571,7 +591,12 @@ const GelondongStock: React.FC = () => {
 
       handleCloseForm();
       await fetchItems();
-      setSelectedDate(formDate);
+      if (pageView === 'history') {
+        setSelectedDate(formDate);
+      } else {
+        setSelectedDate(null);
+        setPageView('queue');
+      }
     } catch (error: any) {
       alert(getApiErrorMessage(error, 'Gagal menyimpan barang masuk gelondong'));
     } finally {
@@ -854,6 +879,56 @@ const GelondongStock: React.FC = () => {
     );
   };
 
+  const renderNotaCard = (group: SupplierGroup, showDate: boolean) => (
+    <div key={`${group.arrival_date || ''}::${group.supplier_name}`} className="supplier-nota-block">
+      <div className="supplier-item">
+        <div className="supplier-name">
+          {group.supplier_name}
+          {findSupplier(group.supplier_name)?.address
+            ? ` — ${findSupplier(group.supplier_name)?.address}`
+            : ''}
+          {showDate && group.arrival_date ? (
+            <span className="supplier-item-count">{formatDateDisplayId(group.arrival_date)}</span>
+          ) : null}
+          <span className="supplier-item-count">
+            {group.items.filter((i) => i.status !== 'milled').length} belum digiling
+          </span>
+        </div>
+        <div className="supplier-item-actions">
+          <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
+          <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
+          <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
+        </div>
+      </div>
+      {renderGroupItemTables(group)}
+    </div>
+  );
+
+  const renderQueue = () => (
+    <div className="suppliers-container suppliers-container-wide">
+      <div className="date-page-header">
+        <div>
+          <h2>Belum digiling</h2>
+          <p className="gd-queue-hint">
+            Harga, potongan %, DP, dan nota tetap tersimpan per supplier per tanggal. Tombol printer = lihat PNG nota.
+          </p>
+        </div>
+        <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm()}>
+          + Catat Barang Masuk
+        </button>
+      </div>
+      {loading ? (
+        <p>Memuat...</p>
+      ) : openNotas.length === 0 ? (
+        <p>Belum ada gelondong menunggu giling. Klik + Catat Barang Masuk untuk menambah.</p>
+      ) : (
+        <div className="suppliers-list">
+          {openNotas.map((group) => renderNotaCard(group, true))}
+        </div>
+      )}
+    </div>
+  );
+
   const renderSuppliersList = () => (
     <div className="suppliers-container suppliers-container-wide">
       <button type="button" className="btn-back" onClick={() => setSelectedDate(null)}>
@@ -871,27 +946,7 @@ const GelondongStock: React.FC = () => {
         <p>Tidak ada gelondong untuk tanggal ini. Klik + Catat Barang Masuk untuk menambah.</p>
       ) : (
         <div className="suppliers-list">
-          {supplierGroupsForDate.map((group) => (
-            <div key={group.supplier_name} className="supplier-nota-block">
-              <div className="supplier-item">
-                <div className="supplier-name">
-                  {group.supplier_name}
-                  {findSupplier(group.supplier_name)?.address
-                    ? ` — ${findSupplier(group.supplier_name)?.address}`
-                    : ''}
-                  <span className="supplier-item-count">
-                    {group.items.filter((i) => i.status !== 'milled').length} belum digiling
-                  </span>
-                </div>
-                <div className="supplier-item-actions">
-                  <button type="button" className="btn-edit-supplier" onClick={() => openEditNota(group)} title="Edit nota">✏️</button>
-                  <button type="button" className="btn-print" onClick={() => printNotaSupplier(group.items)} title="Lihat Nota (PNG)">🖨️</button>
-                  <button type="button" className="btn-delete-supplier" onClick={() => handleDeleteGroup(group)} title="Hapus nota">🗑️</button>
-                </div>
-              </div>
-              {renderGroupItemTables(group)}
-            </div>
-          ))}
+          {supplierGroupsForDate.map((group) => renderNotaCard(group, false))}
           {milledGroupsForDate.length > 0 && (
             <>
               <h3 style={{ marginTop: 24 }}>Sudah digiling hari ini</h3>
@@ -919,7 +974,10 @@ const GelondongStock: React.FC = () => {
     <div className="new-stock-form-container">
       <button type="button" className="btn-back" onClick={handleCloseForm}>← Kembali</button>
       <h2>{editingNotaIds ? 'Update Barang Masuk Gelondong' : 'Catat Barang Masuk Gelondong'}</h2>
-      <p className="form-hint">Gelondong adalah barang yang belum digiling. Setelah dicatat di sini, baru bisa digiling ke stok gudang.</p>
+      <p className="form-hint">
+        Isi harga, potongan %, DP, dan sisa DP seperti Stok Masuk. Setelah simpan, nota pembelian bisa dicetak PNG
+        (satu nota per supplier per tanggal). Barang tetap di antrian Belum Digiling sampai diklik Digiling.
+      </p>
       <form onSubmit={handleSaveForm}>
         <div className="form-section">
           <div className="form-row">
@@ -1074,26 +1132,54 @@ const GelondongStock: React.FC = () => {
 
   const renderContent = () => {
     if (showNewForm) return renderNewForm();
+    if (pageView === 'queue') return renderQueue();
     if (selectedDate) return renderSuppliersList();
     return renderCalendar();
   };
 
   return (
     <>
-      {!showNewForm && !selectedDate && (
-        <div className="calendar-action-bar">
-          <div className="calendar-action-group">
-            <Link to="/purchasing/gelondong-suppliers" className="btn-action-bar">Supplier Gelondong</Link>
-            <Link to="/purchasing/jasa-giling" className="btn-action-bar">Jasa Giling</Link>
+      {!showNewForm && (
+        <>
+          <div className="calendar-action-bar gd-top-bar">
+            <div className="calendar-action-group">
+              <Link to="/purchasing/gelondong-suppliers" className="btn-action-bar">Supplier Gelondong</Link>
+              <Link to="/purchasing/jasa-giling" className="btn-action-bar">Jasa Giling</Link>
+            </div>
+            {!(pageView === 'history' && selectedDate) && (
+              <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm()}>
+                + Catat Barang Masuk
+              </button>
+            )}
           </div>
-          <button type="button" className="btn-action-bar btn-action-bar-primary" onClick={() => openNewForm()}>
-            + Catat Barang Masuk
-          </button>
-        </div>
+          <div className="gd-tabs" role="tablist" aria-label="Tampilan stok gelondong">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pageView === 'queue'}
+              className={`gd-tab${pageView === 'queue' ? ' active' : ''}`}
+              onClick={() => {
+                setPageView('queue');
+                setSelectedDate(null);
+              }}
+            >
+              Belum Digiling
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pageView === 'history'}
+              className={`gd-tab${pageView === 'history' ? ' active' : ''}`}
+              onClick={() => setPageView('history')}
+            >
+              Riwayat
+            </button>
+          </div>
+        </>
       )}
-      {!showNewForm && !selectedDate && summary.length > 0 && (
-        <section className="gd-summary" aria-label="Ringkasan stok belum digiling" style={{ padding: '0 20px 8px' }}>
-          <div className="gd-summary-label">Belum digiling (di jasa / menunggu giling)</div>
+      {!showNewForm && pageView === 'queue' && summary.length > 0 && (
+        <section className="gd-summary" aria-label="Ringkasan stok belum digiling">
+          <div className="gd-summary-label">Total belum digiling</div>
           <div className="gd-summary-row">
             {summary.map((row) => (
               <div className="gd-summary-chip" key={row.goods_name}>
