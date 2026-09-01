@@ -13,6 +13,10 @@ const {
   runForecast,
   runForecastAuto
 } = require('../utils/demandForecastEngine');
+const {
+  buildForecastCategories,
+  filterRowsByCategory,
+} = require('../utils/demandProductCategories');
 
 const router = express.Router();
 
@@ -49,6 +53,31 @@ router.get('/products', (req, res) => {
       return res.status(500).json({ error: 'Error mengambil jenis barang' });
     }
     res.json({ data: (rows || []).map((row) => ({ id: row.id, name: row.name })) });
+  });
+});
+
+/** Kategori forecast (PP, GELAS, MESRAN, ...): varian digabung. */
+router.get('/categories', (req, res) => {
+  listProductTypes((err, rows) => {
+    if (err) {
+      console.error('Error fetching product types for forecast categories:', err);
+      return res.status(500).json({ error: 'Error mengambil kategori forecast' });
+    }
+
+    const fromTypes = (rows || []).map((row) => row.name);
+    db.all(
+      `SELECT DISTINCT product_name FROM demand_history ORDER BY product_name ASC`,
+      [],
+      (histErr, histRows) => {
+        if (histErr) {
+          console.error('Error reading demand products for categories:', histErr);
+          return res.status(500).json({ error: 'Error mengambil kategori forecast' });
+        }
+        const fromHistory = (histRows || []).map((row) => row.product_name);
+        const categories = buildForecastCategories([...fromTypes, ...fromHistory]);
+        res.json({ data: categories });
+      }
+    );
   });
 });
 
@@ -214,53 +243,61 @@ router.delete('/demand', (req, res) => {
 // ---------------------------------------------------------------- forecast
 
 router.post('/run', (req, res) => {
-  const productName = String(req.body?.product_name || '').trim();
+  // product_name di body = nama kategori forecast (PP, GELAS, ...), bukan SKU tunggal
+  const categoryName = String(req.body?.product_name || req.body?.category || '').trim();
   const method = String(req.body?.method || 'auto').trim().toLowerCase();
   const horizon = Math.max(1, Math.min(24, Number(req.body?.horizon_months) || 3));
   const save = req.body?.save === true || req.body?.save === 'true';
 
-  if (!productName) {
-    return res.status(400).json({ error: 'Jenis barang wajib dipilih' });
+  if (!categoryName) {
+    return res.status(400).json({ error: 'Kategori barang wajib dipilih' });
   }
   if (method !== 'auto' && !FORECAST_METHODS.includes(method)) {
     return res.status(400).json({ error: 'Metode forecast tidak dikenal' });
   }
 
   db.all(
-    `SELECT record_date, quantity FROM demand_history
-     WHERE product_name = ?
+    `SELECT product_name, record_date, quantity FROM demand_history
      ORDER BY record_date ASC`,
-    [productName],
+    [],
     (err, rows) => {
       if (err) {
         console.error('Error loading demand for forecast:', err);
         return res.status(500).json({ error: 'Error mengambil data demand' });
       }
 
+      const categoryRows = filterRowsByCategory(rows || [], categoryName);
+      const memberProducts = [
+        ...new Set(categoryRows.map((row) => String(row.product_name || '').trim()).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b));
+
       const series = aggregateDemandByMonth(
-        (rows || []).map((row) => ({
+        categoryRows.map((row) => ({
           date: String(row.record_date).slice(0, 10),
-          value: Number(row.quantity) || 0
+          value: Number(row.quantity) || 0,
         }))
       );
 
       if (series.length < 3) {
         return res.status(400).json({
-          error: `Minimal 3 bulan data historis dibutuhkan (tersedia ${series.length})`
+          error: `Minimal 3 bulan data historis dibutuhkan untuk kategori ${categoryName} (tersedia ${series.length})`,
         });
       }
 
       let result;
       try {
-        result = method === 'auto'
-          ? runForecastAuto(series, horizon, 'month')
-          : { ...runForecast(series, method, horizon, 'month'), method, comparison: [] };
+        result =
+          method === 'auto'
+            ? runForecastAuto(series, horizon, 'month')
+            : { ...runForecast(series, method, horizon, 'month'), method, comparison: [] };
       } catch (forecastErr) {
         return res.status(400).json({ error: forecastErr.message });
       }
 
       const payload = {
-        product_name: productName,
+        product_name: categoryName,
+        category: categoryName,
+        member_products: memberProducts,
         requested_method: method,
         method: result.method,
         method_label: METHOD_LABELS[result.method] || result.method,
@@ -269,7 +306,7 @@ router.post('/run', (req, res) => {
         points: result.points,
         mape: result.mape,
         mse: result.mse,
-        comparison: result.comparison || []
+        comparison: result.comparison || [],
       };
 
       if (!save) return res.json({ data: payload });
@@ -280,13 +317,13 @@ router.post('/run', (req, res) => {
          (product_name, method, horizon_months, forecast_date, result_json, mape, mse)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
-          productName,
+          categoryName,
           result.method,
           horizon,
           forecastDate,
           JSON.stringify(payload),
           result.mape,
-          result.mse
+          result.mse,
         ],
         function (saveErr) {
           if (saveErr) {

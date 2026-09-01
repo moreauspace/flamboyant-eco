@@ -1,17 +1,16 @@
 /**
- * Mesin forecast demand (tanpa harga).
- * Port dari KPPM Forecast (TypeScript) ke CommonJS.
+ * Mesin forecast demand.
+ * Metode: Double Moving Average, Double Exponential Smoothing, Regresi Linear.
  */
 
 const METHOD_LABELS = {
   auto: 'Auto (error terendah)',
-  sma: 'Simple Moving Average',
-  ema: 'Exponential Moving Average',
+  dma: 'Double Moving Average',
+  des: 'Double Exponential Smoothing',
   linear: 'Regresi Linear',
-  holt: 'Holt Linear Trend'
 };
 
-const FORECAST_METHODS = ['sma', 'ema', 'linear', 'holt'];
+const FORECAST_METHODS = ['dma', 'des', 'linear'];
 
 const mean = (arr) => {
   if (!arr.length) return 0;
@@ -33,13 +32,13 @@ const toIsoDate = (d) => {
 };
 
 const addMonths = (dateStr, months) => {
-  const d = new Date(String(dateStr).slice(0, 10) + 'T00:00:00');
+  const d = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
   d.setMonth(d.getMonth() + months);
   return toIsoDate(d);
 };
 
 const addWeeks = (dateStr, weeks) => {
-  const d = new Date(String(dateStr).slice(0, 10) + 'T00:00:00');
+  const d = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
   d.setDate(d.getDate() + weeks * 7);
   return toIsoDate(d);
 };
@@ -71,7 +70,7 @@ const mape = (actual, predicted) => {
   for (let i = 0; i < n; i++) {
     if (actual[i] === 0) continue;
     sum += Math.abs((actual[i] - predicted[i]) / actual[i]);
-    count++;
+    count += 1;
   }
   return count ? Math.round((sum / count) * 100 * 100) / 100 : null;
 };
@@ -91,67 +90,133 @@ const mse = (actual, predicted) => {
 const metrics = (actual, predicted, points) => ({
   points,
   mape: mape(actual, predicted),
-  mse: mse(actual, predicted)
+  mse: mse(actual, predicted),
 });
 
-/** Simple Moving Average */
-const forecastSMA = (series, horizon, period = 'month', window = 3) => {
-  const values = series.map((s) => s.value);
-  const lastDate = series[series.length - 1].date;
-  const w = Math.min(window, values.length);
-  const avg = mean(values.slice(-w));
-  const sigma = stdDev(values);
+const buildPoints = (lastDate, horizon, period, forecastFn, sigma) => {
   const points = [];
-
-  for (let i = 1; i <= horizon; i++) {
+  for (let h = 1; h <= horizon; h++) {
+    const val = forecastFn(h);
+    const se = typeof sigma === 'function' ? sigma(h, val) : sigma;
     points.push({
-      date: addPeriods(lastDate, i, period),
-      value: Math.round(avg * 100) / 100,
-      lower: Math.round(Math.max(0, avg - 1.96 * sigma) * 100) / 100,
-      upper: Math.round((avg + 1.96 * sigma) * 100) / 100
+      date: addPeriods(lastDate, h, period),
+      value: Math.round(Math.max(0, val) * 100) / 100,
+      lower: Math.round(Math.max(0, val - 1.96 * se) * 100) / 100,
+      upper: Math.round((val + 1.96 * se) * 100) / 100,
     });
   }
+  return points;
+};
 
-  // backtest: rolling SMA
-  const predicted = [];
-  const actual = [];
-  for (let i = w; i < values.length; i++) {
-    predicted.push(mean(values.slice(i - w, i)));
-    actual.push(values[i]);
+/**
+ * Double Moving Average (Brown).
+ * S't = MA(n), S''t = MA(S'), a = 2S'-S'', b = 2/(n-1)*(S'-S'')
+ * F(t+m) = a + b*m
+ */
+const forecastDMA = (series, horizon, period = 'month', window = 3) => {
+  const values = series.map((s) => s.value);
+  const lastDate = series[series.length - 1].date;
+  let n = Math.min(window, Math.max(2, Math.floor(values.length / 2)));
+  if (values.length < n * 2) {
+    n = Math.max(2, Math.min(window, Math.floor(values.length / 2) || 2));
   }
 
+  const firstMA = new Array(values.length).fill(null);
+  for (let i = n - 1; i < values.length; i++) {
+    firstMA[i] = mean(values.slice(i - n + 1, i + 1));
+  }
+
+  const secondMA = new Array(values.length).fill(null);
+  for (let i = 2 * n - 2; i < values.length; i++) {
+    const slice = firstMA.slice(i - n + 1, i + 1);
+    if (slice.some((v) => v == null)) continue;
+    secondMA[i] = mean(slice);
+  }
+
+  const lastIdx = values.length - 1;
+  let S1 = firstMA[lastIdx];
+  let S2 = secondMA[lastIdx];
+
+  // Jika data pendek, pakai MA terakhir yang tersedia
+  if (S1 == null || S2 == null) {
+    for (let i = lastIdx; i >= 0; i--) {
+      if (S1 == null && firstMA[i] != null) S1 = firstMA[i];
+      if (S2 == null && secondMA[i] != null) S2 = secondMA[i];
+    }
+  }
+  if (S1 == null) S1 = mean(values);
+  if (S2 == null) S2 = S1;
+
+  const a = 2 * S1 - S2;
+  const b = n <= 1 ? 0 : (2 / (n - 1)) * (S1 - S2);
+
+  // Backtest one-step
+  const actual = [];
+  const predicted = [];
+  for (let t = 2 * n - 2; t < values.length - 1; t++) {
+    if (firstMA[t] == null || secondMA[t] == null) continue;
+    const at = 2 * firstMA[t] - secondMA[t];
+    const bt = (2 / (n - 1)) * (firstMA[t] - secondMA[t]);
+    predicted.push(at + bt);
+    actual.push(values[t + 1]);
+  }
+
+  const residuals = actual.map((v, i) => v - predicted[i]);
+  const sigma = residuals.length ? stdDev(residuals) : stdDev(values);
+
+  const points = buildPoints(lastDate, horizon, period, (h) => a + b * h, (h) => sigma * Math.sqrt(h));
   return metrics(actual, predicted, points);
 };
 
-/** Exponential Moving Average */
-const forecastEMA = (series, horizon, period = 'month', alpha = 0.3) => {
+/**
+ * Double Exponential Smoothing (Brown).
+ * S't = α y + (1-α) S't-1
+ * S''t = α S't + (1-α) S''t-1
+ * a = 2S'-S'', b = α/(1-α)*(S'-S'')
+ * F(t+m) = a + b*m
+ */
+const forecastDES = (series, horizon, period = 'month', alpha = 0.3) => {
   const values = series.map((s) => s.value);
   const lastDate = series[series.length - 1].date;
+  const aParam = Math.min(0.9, Math.max(0.05, alpha));
 
-  let ema = values[0];
-  const fitted = [ema];
-  for (let i = 1; i < values.length; i++) {
-    ema = alpha * values[i] + (1 - alpha) * ema;
-    fitted.push(ema);
+  let s1 = values[0];
+  let s2 = values[0];
+  const fitted = [];
+  const actual = [];
+  const predicted = [];
+
+  for (let i = 0; i < values.length; i++) {
+    if (i === 0) {
+      fitted.push(values[0]);
+      continue;
+    }
+    const prevA = 2 * s1 - s2;
+    const prevB = (aParam / (1 - aParam)) * (s1 - s2);
+    predicted.push(prevA + prevB);
+    actual.push(values[i]);
+
+    s1 = aParam * values[i] + (1 - aParam) * s1;
+    s2 = aParam * s1 + (1 - aParam) * s2;
+    fitted.push(2 * s1 - s2 + (aParam / (1 - aParam)) * (s1 - s2));
   }
 
-  const residuals = values.map((v, i) => v - fitted[i]);
-  const sigma = stdDev(residuals);
-  const points = [];
+  const level = 2 * s1 - s2;
+  const trend = (aParam / (1 - aParam)) * (s1 - s2);
+  const residuals = actual.map((v, i) => v - predicted[i]);
+  const sigma = residuals.length ? stdDev(residuals) : stdDev(values);
 
-  for (let i = 1; i <= horizon; i++) {
-    points.push({
-      date: addPeriods(lastDate, i, period),
-      value: Math.round(ema * 100) / 100,
-      lower: Math.round(Math.max(0, ema - 1.96 * sigma) * 100) / 100,
-      upper: Math.round((ema + 1.96 * sigma) * 100) / 100
-    });
-  }
-
-  return metrics(values.slice(1), fitted.slice(1), points);
+  const points = buildPoints(
+    lastDate,
+    horizon,
+    period,
+    (h) => level + trend * h,
+    (h) => sigma * Math.sqrt(h)
+  );
+  return metrics(actual, predicted, points);
 };
 
-/** Regresi Linear */
+/** Regresi Linear (trend terhadap indeks waktu) */
 const forecastLinear = (series, horizon, period = 'month') => {
   const values = series.map((s) => s.value);
   const n = values.length;
@@ -182,44 +247,11 @@ const forecastLinear = (series, horizon, period = 'month') => {
       date: addPeriods(lastDate, i, period),
       value: Math.round(Math.max(0, val) * 100) / 100,
       lower: Math.round(Math.max(0, val - 1.96 * se) * 100) / 100,
-      upper: Math.round((val + 1.96 * se) * 100) / 100
+      upper: Math.round((val + 1.96 * se) * 100) / 100,
     });
   }
 
   return metrics(values, fitted, points);
-};
-
-/** Holt Linear Trend (double exponential smoothing) */
-const forecastHolt = (series, horizon, period = 'month', alpha = 0.4, beta = 0.3) => {
-  const values = series.map((s) => s.value);
-  const lastDate = series[series.length - 1].date;
-
-  let level = values[0];
-  let trend = values.length > 1 ? values[1] - values[0] : 0;
-  const fitted = [level];
-
-  for (let i = 1; i < values.length; i++) {
-    const prevLevel = level;
-    level = alpha * values[i] + (1 - alpha) * (level + trend);
-    trend = beta * (level - prevLevel) + (1 - beta) * trend;
-    fitted.push(level + trend);
-  }
-
-  const residuals = values.map((v, i) => v - fitted[i]);
-  const sigma = stdDev(residuals);
-  const points = [];
-
-  for (let h = 1; h <= horizon; h++) {
-    const val = level + h * trend;
-    points.push({
-      date: addPeriods(lastDate, h, period),
-      value: Math.round(Math.max(0, val) * 100) / 100,
-      lower: Math.round(Math.max(0, val - 1.96 * sigma * Math.sqrt(h)) * 100) / 100,
-      upper: Math.round((val + 1.96 * sigma * Math.sqrt(h)) * 100) / 100
-    });
-  }
-
-  return metrics(values.slice(1), fitted.slice(1), points);
 };
 
 const runForecast = (series, method, horizon, period = 'month') => {
@@ -228,15 +260,14 @@ const runForecast = (series, method, horizon, period = 'month') => {
   }
 
   switch (method) {
-    case 'sma':
-      return forecastSMA(series, horizon, period);
-    case 'ema':
-      return forecastEMA(series, horizon, period);
+    case 'dma':
+      return forecastDMA(series, horizon, period);
+    case 'des':
+      return forecastDES(series, horizon, period);
     case 'linear':
       return forecastLinear(series, horizon, period);
-    case 'holt':
     default:
-      return forecastHolt(series, horizon, period);
+      throw new Error(`Metode forecast tidak dikenal: ${method}`);
   }
 };
 
@@ -252,7 +283,7 @@ const runForecastAuto = (series, horizon, period = 'month') => {
       method,
       mape: result.mape,
       mse: result.mse,
-      points: result.points
+      points: result.points,
     };
   });
 
@@ -265,7 +296,7 @@ const runForecastAuto = (series, horizon, period = 'month') => {
 
   const best =
     ranked.find((r) => r.mape != null) ||
-    comparison.find((r) => r.method === 'holt') ||
+    comparison.find((r) => r.method === 'des') ||
     comparison[0];
 
   return {
@@ -273,7 +304,7 @@ const runForecastAuto = (series, horizon, period = 'month') => {
     mape: best.mape,
     mse: best.mse,
     method: best.method,
-    comparison: comparison.map(({ method, mape: m, mse: s }) => ({ method, mape: m, mse: s }))
+    comparison: comparison.map(({ method, mape: m, mse: s }) => ({ method, mape: m, mse: s })),
   };
 };
 
@@ -282,5 +313,5 @@ module.exports = {
   FORECAST_METHODS,
   aggregateDemandByMonth,
   runForecast,
-  runForecastAuto
+  runForecastAuto,
 };

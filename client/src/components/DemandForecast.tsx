@@ -17,10 +17,9 @@ const API_BASE = '/api/sales/demand-forecast';
 
 const METHOD_OPTIONS = [
   { value: 'auto', label: 'Auto (error terendah)' },
-  { value: 'sma', label: 'Simple Moving Average' },
-  { value: 'ema', label: 'Exponential Moving Average' },
-  { value: 'linear', label: 'Regresi Linear' },
-  { value: 'holt', label: 'Holt Linear Trend' }
+  { value: 'dma', label: 'Double Moving Average' },
+  { value: 'des', label: 'Double Exponential Smoothing' },
+  { value: 'linear', label: 'Regresi Linear' }
 ];
 
 const METHOD_LABELS: Record<string, string> = METHOD_OPTIONS.reduce(
@@ -31,6 +30,11 @@ const METHOD_LABELS: Record<string, string> = METHOD_OPTIONS.reduce(
 interface ProductType {
   id: number;
   name: string;
+}
+
+interface ForecastCategory {
+  category: string;
+  products: string[];
 }
 
 interface DemandRecord {
@@ -63,6 +67,8 @@ interface MethodComparison {
 interface ForecastResult {
   id?: number;
   product_name: string;
+  category?: string;
+  member_products?: string[];
   method: string;
   method_label: string;
   horizon_months: number;
@@ -129,6 +135,7 @@ const emptyForm = {
 const DemandForecast: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'data' | 'forecast'>('data');
   const [products, setProducts] = useState<ProductType[]>([]);
+  const [categories, setCategories] = useState<ForecastCategory[]>([]);
   const [message, setMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   // --- Data Demand
@@ -145,7 +152,7 @@ const DemandForecast: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // --- Forecast
-  const [forecastProduct, setForecastProduct] = useState('');
+  const [forecastCategory, setForecastCategory] = useState('');
   const [method, setMethod] = useState('auto');
   const [horizon, setHorizon] = useState(3);
   const [running, setRunning] = useState(false);
@@ -162,6 +169,15 @@ const DemandForecast: React.FC = () => {
       setProducts(response.data.data || []);
     } catch (error) {
       notify('error', extractErrorMessage(error, 'Gagal memuat jenis barang'));
+    }
+  }, [notify]);
+
+  const fetchCategories = useCallback(async () => {
+    try {
+      const response = await axios.get(`${API_BASE}/categories`);
+      setCategories(response.data.data || []);
+    } catch (error) {
+      notify('error', extractErrorMessage(error, 'Gagal memuat kategori forecast'));
     }
   }, [notify]);
 
@@ -191,8 +207,9 @@ const DemandForecast: React.FC = () => {
 
   useEffect(() => {
     fetchProducts();
+    fetchCategories();
     fetchSavedForecasts();
-  }, [fetchProducts, fetchSavedForecasts]);
+  }, [fetchProducts, fetchCategories, fetchSavedForecasts]);
 
   useEffect(() => {
     fetchDemand();
@@ -319,6 +336,7 @@ const DemandForecast: React.FC = () => {
       }
 
       await fetchDemand();
+      await fetchCategories();
 
       if (errors.length === 0) {
         notify(
@@ -347,6 +365,7 @@ const DemandForecast: React.FC = () => {
       const response = await axios.post(`${API_BASE}/sync-from-outgoing`);
       notify('success', response.data.message || 'Sinkronisasi dari stok keluar selesai');
       await fetchDemand();
+      await fetchCategories();
     } catch (error) {
       notify('error', extractErrorMessage(error, 'Gagal sinkronisasi dari stok keluar'));
     } finally {
@@ -355,15 +374,16 @@ const DemandForecast: React.FC = () => {
   };
 
   const handleRunForecast = async (save: boolean) => {
-    if (!forecastProduct) {
-      notify('error', 'Pilih jenis barang terlebih dahulu');
+    if (!forecastCategory) {
+      notify('error', 'Pilih kategori barang terlebih dahulu');
       return;
     }
 
     setRunning(true);
     try {
       const response = await axios.post(`${API_BASE}/run`, {
-        product_name: forecastProduct,
+        product_name: forecastCategory,
+        category: forecastCategory,
         method,
         horizon_months: horizon,
         save
@@ -638,22 +658,36 @@ const DemandForecast: React.FC = () => {
     </>
   );
 
+  const selectedCategoryInfo = useMemo(
+    () => categories.find((item) => item.category === forecastCategory) || null,
+    [categories, forecastCategory]
+  );
+
   const renderForecastTab = () => (
     <>
       <div className="df-card">
         <h3>Jalankan Forecast</h3>
         <p className="df-card-subtitle">
-          Minimal 3 bulan data historis dibutuhkan. Metode Auto membandingkan semua metode dan memilih MAPE terendah.
+          Forecast memakai kategori gabungan (contoh: semua PPW digabung jadi PP).
+          Minimal 3 bulan data historis. Metode Auto membandingkan DMA, DES, dan Regresi Linear, lalu memilih MAPE terendah.
         </p>
         <div className="df-form-grid">
           <div className="form-group">
-            <label>Jenis Barang</label>
-            <select value={forecastProduct} onChange={(e) => setForecastProduct(e.target.value)}>
-              <option value="">-- Pilih Jenis Barang --</option>
-              {productOptions.map((name) => (
-                <option key={name} value={name}>{name}</option>
+            <label>Kategori Barang</label>
+            <select value={forecastCategory} onChange={(e) => setForecastCategory(e.target.value)}>
+              <option value="">-- Pilih Kategori --</option>
+              {categories.map((item) => (
+                <option key={item.category} value={item.category}>
+                  {item.category}
+                  {item.products.length > 1 ? ` (${item.products.length} jenis)` : ''}
+                </option>
               ))}
             </select>
+            {selectedCategoryInfo && selectedCategoryInfo.products.length > 0 && (
+              <p className="df-hint" style={{ marginTop: 8 }}>
+                Termasuk: {selectedCategoryInfo.products.join(', ')}
+              </p>
+            )}
           </div>
           <div className="form-group">
             <label>Metode</label>
@@ -718,6 +752,15 @@ const DemandForecast: React.FC = () => {
               <div className="stat-hint">ton</div>
             </div>
           </div>
+
+          {!!(result.member_products && result.member_products.length) && (
+            <div className="df-card">
+              <h3>Anggota Kategori {result.category || result.product_name}</h3>
+              <p className="df-card-subtitle">
+                Demand digabung dari: {result.member_products.join(', ')}
+              </p>
+            </div>
+          )}
 
           <div className="df-card">
             <h3>Grafik Demand &amp; Prediksi — {result.product_name}</h3>
@@ -838,7 +881,7 @@ const DemandForecast: React.FC = () => {
             <thead>
               <tr>
                 <th>Tanggal</th>
-                <th>Jenis Barang</th>
+                <th>Kategori</th>
                 <th>Metode</th>
                 <th className="num">Horizon</th>
                 <th className="num">MAPE (%)</th>
@@ -863,7 +906,7 @@ const DemandForecast: React.FC = () => {
                       onClick={() => {
                         if (!item.result) return;
                         setResult(item.result);
-                        setForecastProduct(item.product_name);
+                        setForecastCategory(item.product_name);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                     >
