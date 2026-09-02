@@ -938,12 +938,24 @@ const IncomingStockCalendar: React.FC = () => {
     setSupplierItems([]);
   };
 
+  const handleSupplierClick = (supplier: SupplierGroup) => {
+    setSelectedSupplier(supplier.supplier_name);
+    setSelectedSupplierCode(groupSupplierCode(supplier));
+  };
+
   const handleBackToCalendar = () => {
     setSelectedDate(null);
     setSelectedSupplier(null);
     setSelectedSupplierCode('');
     setSupplierItems([]);
     setSuppliers([]);
+  };
+
+  const handleBackToSuppliers = () => {
+    setSelectedSupplier(null);
+    setSelectedSupplierCode('');
+    setSupplierItems([]);
+    setEditingItem(null);
   };
 
   const parseApiErrorMessage = (error: any, fallback: string) => {
@@ -1834,21 +1846,20 @@ const IncomingStockCalendar: React.FC = () => {
     }
 
     return (
-      <div className="suppliers-container suppliers-container-wide">
+      <div className="suppliers-container">
         <button className="btn-back" onClick={handleBackToCalendar}>← Kembali ke Kalender</button>
-        <div className="date-page-header">
-          <h2>Supplier · {selectedDate}</h2>
-        </div>
-        {editingItem && renderSupplierItems()}
+        <h2>Supplier untuk tanggal {selectedDate}</h2>
         {suppliers.length === 0 ? (
           <p>Tidak ada supplier untuk tanggal ini</p>
         ) : (
           <div className="suppliers-list">
             {suppliers.map((supplier, index) => (
-              <div key={`${supplier.supplier_name}::${groupSupplierCode(supplier) || index}`} className="supplier-nota-block">
-                <div className="supplier-item">
+              <div key={`${supplier.supplier_name}::${groupSupplierCode(supplier) || index}`} className="supplier-item">
                   <div
                     className={`supplier-name${supplier.is_factory_return ? ' supplier-name-return' : ''}`}
+                    onClick={() => handleSupplierClick(supplier)}
+                    style={{ cursor: 'pointer' }}
+                    title="Klik untuk lihat detail barang"
                   >
                     {(() => {
                       const code = groupSupplierCode(supplier);
@@ -1905,8 +1916,6 @@ const IncomingStockCalendar: React.FC = () => {
                       🗑️
                     </button>
                   </div>
-                </div>
-                {renderIncomingItemTables(supplier.items || [])}
               </div>
             ))}
           </div>
@@ -1917,9 +1926,23 @@ const IncomingStockCalendar: React.FC = () => {
 
   // Render supplier items
   const renderSupplierItems = () => {
-    if (!editingItem) return null;
+    if (loading) {
+      return <div className="loading">Memuat...</div>;
+    }
 
     return (
+      <div className="supplier-items-container">
+        <button className="btn-back" onClick={handleBackToSuppliers}>← Kembali ke Daftar Supplier</button>
+        <h2>
+          Barang dari{' '}
+          {formatSupplierLabel({
+            supplier_name: selectedSupplier || '',
+            supplier_code: selectedSupplierCode,
+            address: getSupplierAddress(selectedSupplier || '', selectedSupplierCode),
+          })}{' '}
+          - {selectedDate}
+        </h2>
+        {editingItem && (
           <div className="edit-stock-form">
             <h3>Update Data Barang</h3>
             <div className="form-row">
@@ -2024,6 +2047,9 @@ const IncomingStockCalendar: React.FC = () => {
               <button className="btn-back" onClick={handleCancelEdit}>Batal</button>
             </div>
           </div>
+        )}
+        {renderIncomingItemTables(supplierItems)}
+      </div>
     );
   };
 
@@ -2070,8 +2096,8 @@ const IncomingStockCalendar: React.FC = () => {
 
       await axios.put(`/api/purchasing/incoming-stock/${editingItem.id}`, dataToSend);
       setEditingItem(null);
-      if (selectedDate) {
-        fetchSuppliersByDate(selectedDate);
+      if (selectedDate && selectedSupplier) {
+        fetchSupplierItems(selectedDate, selectedSupplier, selectedSupplierCode);
       }
       showNotification('Data berhasil diupdate!');
     } catch (error: any) {
@@ -2098,7 +2124,8 @@ const IncomingStockCalendar: React.FC = () => {
       await axios.delete(`/api/purchasing/incoming-stock/${id}`);
       // Refresh dates with data to update blue indicators
       await fetchDatesWithData();
-      if (selectedDate) {
+      if (selectedDate && selectedSupplier) {
+        await fetchSupplierItems(selectedDate, selectedSupplier, selectedSupplierCode);
         await fetchSuppliersByDate(selectedDate);
       }
       
@@ -2765,6 +2792,10 @@ const IncomingStockCalendar: React.FC = () => {
   const renderContent = () => {
     if (showNewForm) {
       return renderNewForm();
+    }
+
+    if (selectedSupplier && selectedDate) {
+      return renderSupplierItems();
     }
 
     if (selectedDate) {
