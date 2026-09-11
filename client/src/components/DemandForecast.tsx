@@ -470,6 +470,8 @@ const DemandForecast: React.FC = () => {
               <label>Periode (Bulan)</label>
               <input
                 type="month"
+                min="2010-01"
+                max={`${new Date().getFullYear() + 2}-12`}
                 value={form.record_month}
                 onChange={(e) => setForm({ ...form, record_month: e.target.value })}
               />
@@ -513,8 +515,8 @@ const DemandForecast: React.FC = () => {
         <p className="df-card-subtitle">
           Mendukung file .xlsx, .xls, dan .csv (bisa pilih lebih dari satu sekaligus). Format bulanan:
           kolom jenis barang + kolom per bulan ("Januari 2025", "Februari 2025", ...), atau format baris:
-          Jenis Barang, Tanggal, Jumlah. Pilih satuan Kg bila file memakai kilogram (otomatis dibagi
-          1.000 menjadi ton).
+          Jenis Barang, Tanggal, Jumlah. Header bulan harus teks periode (bukan angka tonase).
+          Pilih satuan Kg bila file memakai kilogram (otomatis dibagi 1.000 menjadi ton).
         </p>
         <div className="df-form-grid">
           <div className="form-group">

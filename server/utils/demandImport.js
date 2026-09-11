@@ -10,8 +10,34 @@ const MONTH_NAMES_EN = [
   'july', 'august', 'september', 'october', 'november', 'december'
 ];
 
+/** Batas wajar periode demand (cegah serial Excel/kg terbaca sebagai tahun 20xx jauh). */
+const getDemandYearBounds = () => {
+  const current = new Date().getFullYear();
+  return {
+    minYear: Math.min(2010, current - 20),
+    maxYear: current + 2,
+  };
+};
+
+const isPlausibleDemandYear = (year) => {
+  const y = Number(year);
+  if (!Number.isInteger(y)) return false;
+  const { minYear, maxYear } = getDemandYearBounds();
+  return y >= minYear && y <= maxYear;
+};
+
+const formatMonthStart = (year, monthIndex0) => {
+  if (!isPlausibleDemandYear(year)) return null;
+  const month = Number(monthIndex0) + 1;
+  if (month < 1 || month > 12) return null;
+  return `${year}-${String(month).padStart(2, '0')}-01`;
+};
+
 const monthIndexFromName = (text) => {
-  const clean = String(text || '').trim().toLowerCase();
+  const clean = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\./g, '');
   if (clean.length < 3) return -1;
   const findIn = (list) => list.findIndex((name) => name.startsWith(clean) || clean.startsWith(name));
   const id = findIn(MONTH_NAMES_ID);
@@ -19,14 +45,56 @@ const monthIndexFromName = (text) => {
   return findIn(MONTH_NAMES_EN);
 };
 
-/** Semua tanggal demand disimpan sebagai tanggal 1 (data bulanan). */
-const normalizeMonthDate = (value) => {
+/**
+ * Tahun 2 digit: 00–69 → 2000–2069, 70–99 → 1970–1999.
+ * Untuk demand modern, tahun < minYear tetap ditolak oleh formatMonthStart.
+ */
+const expandTwoDigitYear = (yy) => {
+  const n = Number(yy);
+  if (!Number.isInteger(n) || n < 0 || n > 99) return null;
+  return n <= 69 ? 2000 + n : 1900 + n;
+};
+
+const looksLikeMonthHeaderText = (text) => {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (/^\d{4}[-/]\d{1,2}/.test(raw)) return true;
+  if (/^\d{1,2}[-/]\d{4}$/.test(raw)) return true;
+  if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(raw)) return true;
+  const named = raw.match(/^([A-Za-z.]+)\s*[-/ ]\s*(\d{2,4})$/);
+  if (named && monthIndexFromName(named[1]) >= 0) return true;
+  // Hanya nama bulan (jarang) — jangan anggap angka murni sebagai header bulan
+  if (/^[A-Za-z.]+$/.test(raw) && monthIndexFromName(raw) >= 0) return true;
+  return false;
+};
+
+/**
+ * Semua tanggal demand disimpan sebagai tanggal 1 (data bulanan).
+ * @param {*} value
+ * @param {{ allowExcelSerial?: boolean }} [options]
+ */
+const normalizeMonthDate = (value, options = {}) => {
+  const allowExcelSerial = options.allowExcelSerial !== false;
+
   if (value === undefined || value === null || value === '') return null;
 
+  // SheetJS cellDates:true → Date UTC; pakai UTC agar tidak geser bulan.
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const y = value.getFullYear();
-    const m = String(value.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}-01`;
+    return formatMonthStart(value.getUTCFullYear(), value.getUTCMonth());
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    // Angka 5+ digit hampir selalu tonase/kg, bukan label bulan — hanya terima
+    // sebagai serial Excel jika diizinkan DAN hasil tahunnya wajar.
+    if (!allowExcelSerial) return null;
+    if (value >= 10000) {
+      const parsed = XLSX.SSF.parse_date_code(value);
+      if (parsed && isPlausibleDemandYear(parsed.y)) {
+        return formatMonthStart(parsed.y, parsed.m - 1);
+      }
+      return null;
+    }
+    return null;
   }
 
   const text = String(value).trim();
@@ -35,36 +103,39 @@ const normalizeMonthDate = (value) => {
   // 2025-01-15 / 2025-01 / 2025/01
   const iso = text.match(/^(\d{4})[-/](\d{1,2})/);
   if (iso) {
-    const month = Number(iso[2]);
-    if (month >= 1 && month <= 12) return `${iso[1]}-${String(month).padStart(2, '0')}-01`;
+    return formatMonthStart(Number(iso[1]), Number(iso[2]) - 1);
   }
 
   // 01/2025 atau 01-2025
   const numeric = text.match(/^(\d{1,2})[-/](\d{4})$/);
   if (numeric) {
-    const month = Number(numeric[1]);
-    if (month >= 1 && month <= 12) return `${numeric[2]}-${String(month).padStart(2, '0')}-01`;
+    return formatMonthStart(Number(numeric[2]), Number(numeric[1]) - 1);
   }
 
-  // 15/01/2025
-  const dmy = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  // 15/01/2025 atau 15/01/25
+  const dmy = text.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
   if (dmy) {
-    const month = Number(dmy[2]);
-    if (month >= 1 && month <= 12) return `${dmy[3]}-${String(month).padStart(2, '0')}-01`;
+    const yearRaw = dmy[3];
+    const year = yearRaw.length === 2 ? expandTwoDigitYear(Number(yearRaw)) : Number(yearRaw);
+    return formatMonthStart(year, Number(dmy[2]) - 1);
   }
 
-  // "Januari 2025", "Jan-2025", "Januari - 2025"
-  const named = text.match(/^([A-Za-z]+)\s*[-/ ]\s*(\d{4})$/);
+  // "Januari 2025", "Jan-2025", "Des-25", "Januari - 2025"
+  const named = text.match(/^([A-Za-z.]+)\s*[-/ ]\s*(\d{2,4})$/);
   if (named) {
     const monthIndex = monthIndexFromName(named[1]);
-    if (monthIndex >= 0) return `${named[2]}-${String(monthIndex + 1).padStart(2, '0')}-01`;
+    if (monthIndex >= 0) {
+      const yearRaw = named[2];
+      const year = yearRaw.length === 2 ? expandTwoDigitYear(Number(yearRaw)) : Number(yearRaw);
+      return formatMonthStart(year, monthIndex);
+    }
   }
 
-  // Serial date Excel (sel tanggal tanpa format)
-  if (/^\d{5}(\.\d+)?$/.test(text)) {
+  // Serial date Excel sebagai teks ("44927") — tolak jika di luar rentang wajar
+  if (allowExcelSerial && /^\d{5}(\.\d+)?$/.test(text)) {
     const parsed = XLSX.SSF.parse_date_code(Number(text));
-    if (parsed && parsed.y >= 1900) {
-      return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-01`;
+    if (parsed && isPlausibleDemandYear(parsed.y)) {
+      return formatMonthStart(parsed.y, parsed.m - 1);
     }
   }
 
@@ -100,11 +171,49 @@ const PRODUCT_HEADER_PATTERN = /(jenis|produk|product|barang|item|material|nama)
 const DATE_HEADER_PATTERN = /(tanggal|date|bulan|periode|period)/i;
 const QTY_HEADER_PATTERN = /(jumlah|qty|quantity|tonase|tonnage|berat|weight|demand|volume|total)/i;
 
-const cellText = (value) => (value === undefined || value === null ? '' : String(value).trim());
+const cellText = (value) => {
+  if (value === undefined || value === null) return '';
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getUTCFullYear();
+    const m = String(value.getUTCMonth() + 1).padStart(2, '0');
+    return `${y}-${m}-01`;
+  }
+  return String(value).trim();
+};
 
 const toTon = (quantity, unit) => {
   const converted = unit === 'kg' ? quantity / 1000 : quantity;
   return Math.round(converted * 1000) / 1000;
+};
+
+/**
+ * Deteksi kolom bulan di baris header.
+ * Tidak memakai angka serial mentah dari baris data (bisa jadi tonase kg → tahun 209x).
+ */
+const detectMonthColumns = (row) => {
+  const cells = row || [];
+  const months = [];
+  for (let col = 0; col < cells.length; col++) {
+    const cell = cells[col];
+    if (cell === undefined || cell === null || cell === '') continue;
+
+    // Date object dari Excel (header tanggal) — OK jika tahun wajar
+    if (cell instanceof Date) {
+      const date = normalizeMonthDate(cell);
+      if (date) months.push({ col, date, header: cellText(cell) });
+      continue;
+    }
+
+    // Label teks bulan ("Januari 2025", "2025-01", ...) — OK
+    // Angka murni / serial diabaikan di header agar tonase tidak jadi "Des 2093"
+    if (typeof cell === 'number') continue;
+    const text = String(cell).trim();
+    if (!looksLikeMonthHeaderText(text)) continue;
+
+    const date = normalizeMonthDate(text, { allowExcelSerial: false });
+    if (date) months.push({ col, date, header: text });
+  }
+  return months;
 };
 
 /**
@@ -121,12 +230,7 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
   let monthColumns = [];
 
   for (let i = 0; i < headerScanLimit; i++) {
-    const months = (matrix[i] || [])
-      .map((cell, col) => {
-        const date = normalizeMonthDate(cell);
-        return date ? { col, date, header: cellText(cell) } : null;
-      })
-      .filter(Boolean);
+    const months = detectMonthColumns(matrix[i] || []);
     if (months.length > monthColumns.length) {
       monthColumns = months;
       headerIndex = i;
@@ -159,7 +263,7 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
           product_name: productName,
           record_date: date,
           quantity: toTon(quantity, unit),
-          unit: 'ton'
+          unit: 'ton',
         });
       });
     }
@@ -204,7 +308,7 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
       product_name: productName,
       record_date: recordDate,
       quantity: toTon(quantity, qtyUnit),
-      unit: 'ton'
+      unit: 'ton',
     });
   }
 
@@ -225,14 +329,38 @@ const parseDemandWorkbook = (fileBase64, defaultUnit = 'ton') => {
     header: 1,
     raw: true,
     defval: null,
-    blankrows: false
+    blankrows: false,
   });
   return extractRowsFromSheet(matrix, defaultUnit);
+};
+
+/** Hapus baris demand_history dengan tahun di luar rentang wajar (mis. 2093). */
+const cleanupImplausibleDemandDates = (db, callback) => {
+  const done = typeof callback === 'function' ? callback : () => {};
+  const { minYear, maxYear } = getDemandYearBounds();
+  const minDate = `${minYear}-01-01`;
+  const maxDate = `${maxYear}-12-31`;
+  db.run(
+    `DELETE FROM demand_history
+     WHERE record_date < ? OR record_date > ?`,
+    [minDate, maxDate],
+    function (err) {
+      if (err) return done(err);
+      const removed = this?.changes || 0;
+      if (removed > 0) {
+        console.log(`🧹 Menghapus ${removed} baris demand dengan periode tidak wajar (<${minYear} atau >${maxYear})`);
+      }
+      done(null, removed);
+    }
+  );
 };
 
 module.exports = {
   normalizeMonthDate,
   parseQuantity,
   extractRowsFromSheet,
-  parseDemandWorkbook
+  parseDemandWorkbook,
+  isPlausibleDemandYear,
+  getDemandYearBounds,
+  cleanupImplausibleDemandDates,
 };
