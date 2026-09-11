@@ -489,6 +489,49 @@ sequenceDiagram
   API-->>UI: sukses
 ```
 
+## Gambar 5.3 — Alur Pemrosesan Data Transaksi dan Perhitungan Forecasting
+
+Sumber mermaid siap-export: [`gambar-5-3-alur-forecast.mmd`](./gambar-5-3-alur-forecast.mmd)
+
+```mermaid
+flowchart TB
+  Start([Mulai]) --> A[Catat transaksi stok masuk<br/>atau stok keluar]
+  A --> B[Simpan ke basis data<br/>incoming_stock / outgoing_stock]
+  B --> C[Sinkronisasi kuantitas<br/>stok gudang]
+  C --> D{Transaksi penjualan<br/>stok keluar?}
+  D -->|Tidak| EndStok([Selesai pemrosesan stok])
+  D -->|Ya| E[Abaikan MIX STOK<br/>dan koreksi stok]
+  E --> F[Jumlahkan berat kg<br/>per produk per bulan]
+  F --> G[Konversi kg menjadi ton]
+  G --> H[(demand_history)]
+  I[Input manual / import Excel] --> H
+  H --> J[Pilih kategori forecast<br/>PP, GELAS, MESRAN, dst.]
+  J --> K[Gabungkan varian produk<br/>dalam satu kategori]
+  K --> L[Agregasi demand bulanan]
+  L --> M{Data historis<br/>minimal 3 bulan?}
+  M -->|Tidak| Err[Tampil pesan:<br/>data historis kurang]
+  Err --> EndErr([Selesai])
+  M -->|Ya| N{Metode perhitungan?}
+  N -->|DMA| DMA[Double Moving Average<br/>F t+m = a + b·m]
+  N -->|DES| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
+  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = α + βx]
+  N -->|Auto| AUTO[Hitung DMA, DES, dan Linear]
+  AUTO --> CMP[Bandingkan nilai MAPE]
+  CMP --> BEST[Pilih metode error terendah]
+  DMA --> O[Hitung ramalan F t+m<br/>dan interval 95%]
+  DES --> O
+  LIN --> O
+  BEST --> O
+  O --> P[Hitung MAPE dan MSE]
+  P --> Q[Tampilkan hasil forecast]
+  Q --> R{Simpan hasil?}
+  R -->|Ya| S[(demand_forecasts)]
+  R -->|Tidak| EndAll([Selesai])
+  S --> EndAll
+```
+
+**Keterangan:** demand historis berasal dari stok keluar nyata (bukan mix/koreksi), ditambah input manual atau impor Excel. Forecast dihitung per kategori (varian digabung) dengan DMA, DES, regresi linear, atau Auto (MAPE terendah).
+
 ## C6. Sequence — DP Customer
 
 ```mermaid
@@ -995,6 +1038,7 @@ flowchart TB
 | Proses bisnis | Activity B2–B4, C2–C3, D2–D4, E2–E3 |
 | Implementasi interaksi | Sequence semua bagian B–F |
 | Status data | State G1–G3 |
+| Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA/DES/linear |
 
 **Rumus nota pembelian:**  
 `Jumlah Transfer = Total − (Total DP − Sisa DP) − Ongkos` (boleh negatif)

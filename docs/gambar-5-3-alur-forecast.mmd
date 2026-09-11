@@ -1,0 +1,35 @@
+%% Gambar 5.3 Diagram Alur Pemrosesan Data Transaksi dan Perhitungan Forecasting
+flowchart TB
+  Start([Mulai]) --> A[Catat transaksi stok masuk<br/>atau stok keluar]
+  A --> B[Simpan ke basis data<br/>incoming_stock / outgoing_stock]
+  B --> C[Sinkronisasi kuantitas<br/>stok gudang]
+  C --> D{Transaksi penjualan<br/>stok keluar?}
+  D -->|Tidak| EndStok([Selesai pemrosesan stok])
+  D -->|Ya| E[Abaikan MIX STOK<br/>dan koreksi stok]
+  E --> F[Jumlahkan berat kg<br/>per produk per bulan]
+  F --> G[Konversi kg menjadi ton]
+  G --> H[(demand_history)]
+  I[Input manual / import Excel] --> H
+  H --> J[Pilih kategori forecast<br/>PP, GELAS, MESRAN, dst.]
+  J --> K[Gabungkan varian produk<br/>dalam satu kategori]
+  K --> L[Agregasi demand bulanan]
+  L --> M{Data historis<br/>minimal 3 bulan?}
+  M -->|Tidak| Err[Tampil pesan:<br/>data historis kurang]
+  Err --> EndErr([Selesai])
+  M -->|Ya| N{Metode perhitungan?}
+  N -->|DMA| DMA[Double Moving Average<br/>F t+m = a + b·m]
+  N -->|DES| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
+  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = α + βx]
+  N -->|Auto| AUTO[Hitung DMA, DES, dan Linear]
+  AUTO --> CMP[Bandingkan nilai MAPE]
+  CMP --> BEST[Pilih metode error terendah]
+  DMA --> O[Hitung ramalan F t+m<br/>dan interval 95%]
+  DES --> O
+  LIN --> O
+  BEST --> O
+  O --> P[Hitung MAPE dan MSE]
+  P --> Q[Tampilkan hasil forecast]
+  Q --> R{Simpan hasil?}
+  R -->|Ya| S[(demand_forecasts)]
+  R -->|Tidak| EndAll([Selesai])
+  S --> EndAll
