@@ -532,6 +532,22 @@ flowchart TB
 
 **Keterangan:** demand historis berasal dari stok keluar nyata (bukan mix/koreksi), ditambah input manual atau impor Excel. Forecast dihitung per kategori (varian digabung) dengan DMA, DES, regresi linear, atau Auto (MAPE terendah).
 
+## Gambar 5.4 — Antarmuka Modul Komparasi Metode Forecasting (DMA, DES, dan Regresi Linier)
+
+File: [`gambar-5-4-komparasi-forecast.png`](./gambar-5-4-komparasi-forecast.png)
+
+Caption Word: *Gambar 5.4 Antarmuka Modul Komparasi Metode Forecasting (DMA, DES, dan Regresi Linier)*
+
+Tab Forecast, metode Auto, kategori PP. Kartu hasil menampilkan metode terpilih (Regresi Linear), MAPE, MSE, dan total prediksi. Tabel **Perbandingan Metode** menampilkan DMA, DES, dan regresi linear beserta MAPE/MSE; baris terpilih ditandai.
+
+## Gambar 5.5 — Antarmuka Pengelolaan Data Transaksi Sales Order dan Pelanggan Manufaktur
+
+File: [`gambar-5-5-sales-order-customer.png`](./gambar-5-5-sales-order-customer.png)
+
+Caption Word: *Gambar 5.5 Antarmuka Pengelolaan Data Transaksi Sales Order dan Pelanggan Manufaktur*
+
+(a) Kalender Stok Keluar (sales order) — tanggal bertanda biru memiliki transaksi. (b) Daftar Customer manufaktur (tambah/edit/hapus).
+
 ## C6. Sequence — DP Customer
 
 ```mermaid
@@ -1038,7 +1054,8 @@ flowchart TB
 | Proses bisnis | Activity B2–B4, C2–C3, D2–D4, E2–E3 |
 | Implementasi interaksi | Sequence semua bagian B–F |
 | Status data | State G1–G3 |
-| Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA/DES/linear |
+| Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA/DES/linear; Gambar 5.4 antarmuka komparasi metode |
+| Sales order & pelanggan | Gambar 5.5 kalender stok keluar + daftar customer |
 
 **Rumus nota pembelian:**  
 `Jumlah Transfer = Total − (Total DP − Sisa DP) − Ongkos` (boleh negatif)

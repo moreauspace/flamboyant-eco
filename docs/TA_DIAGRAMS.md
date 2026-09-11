@@ -36,8 +36,12 @@ Cara pakai: salin blok Mermaid ke [mermaid.live](https://mermaid.live) → Expor
 | 17 | DFD Level 1 | Analisis |
 | 18 | State Diagram — Status DP / Pembayaran | Perilaku data |
 | 19 | Gambar 5.3 Alur transaksi & forecasting | Hasil / pembahasan |
+| 20 | Gambar 5.4 Antarmuka komparasi forecast | Hasil / pembahasan |
+| 21 | Gambar 5.5 Antarmuka sales order & pelanggan | Hasil / pembahasan |
 
 File gambar: [`docs/gambar-5-3-alur-forecast.png`](./gambar-5-3-alur-forecast.png) (PNG) · [`docs/gambar-5-3-alur-forecast.svg`](./gambar-5-3-alur-forecast.svg) (SVG)
+
+Screenshot antarmuka: [`docs/gambar-5-4-komparasi-forecast.png`](./gambar-5-4-komparasi-forecast.png) · [`docs/gambar-5-5-sales-order-customer.png`](./gambar-5-5-sales-order-customer.png)
 
 ---
 
