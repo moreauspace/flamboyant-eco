@@ -110,6 +110,19 @@ const normalizeIncomingStockRow = (row) => {
       String(row.ongkos_ditanggung_non_tonase || row.ongkos_ditanggung || 'supplier').toLowerCase() === 'company'
         ? 'company'
         : 'supplier',
+    ongkos_extra: (() => {
+      if (!row.ongkos_extra) return [];
+      if (Array.isArray(row.ongkos_extra)) return row.ongkos_extra;
+      if (typeof row.ongkos_extra === 'string') {
+        try {
+          const parsed = JSON.parse(row.ongkos_extra);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }
+      return [];
+    })(),
     payment_paid_amount: toNumber(row.payment_paid_amount),
     is_return_goods: row.is_return_goods === 1 || row.is_return_goods === true,
     return_type: row.return_type || null,

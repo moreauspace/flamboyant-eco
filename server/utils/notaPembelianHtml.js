@@ -4,6 +4,38 @@ const { toNumber } = require('./numberFormat');
 const normalizeDitanggung = (value) =>
   String(value || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
 
+const parseOngkosExtra = (raw) => {
+  if (!raw) return [];
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((row) => {
+      const kind = String(row?.kind || '').trim();
+      if (kind !== 'tonase' && kind !== 'non_tonase') return null;
+      return {
+        kind,
+        harga: Number(row?.harga) || 0,
+        keterangan: String(row?.keterangan || '').trim(),
+        ditanggung: normalizeDitanggung(row?.ditanggung),
+      };
+    })
+    .filter(Boolean);
+};
+
+const stringifyOngkosExtra = (raw) => {
+  const rows = parseOngkosExtra(raw);
+  return rows.length > 0 ? JSON.stringify(rows) : null;
+};
+
 const buildOngkosLines = (params) => {
   const modes = new Set(
     String(params.ongkos_mode || '')
@@ -47,6 +79,30 @@ const buildOngkosLines = (params) => {
       });
     }
   }
+
+  parseOngkosExtra(params.ongkos_extra).forEach((row) => {
+    if (row.kind === 'tonase') {
+      const berat = Number(params.total_berat) || 0;
+      const total = berat * row.harga;
+      if (total > 0 || row.keterangan) {
+        lines.push({
+          label: row.keterangan.toUpperCase(),
+          harga: row.harga,
+          total,
+          ditanggung: row.ditanggung,
+        });
+      }
+      return;
+    }
+    if (row.harga > 0 || row.keterangan) {
+      lines.push({
+        label: row.keterangan.toUpperCase(),
+        harga: null,
+        total: row.harga,
+        ditanggung: row.ditanggung,
+      });
+    }
+  });
 
   return lines;
 };
@@ -405,6 +461,8 @@ const buildNotaPembelianHtml = (data) => {
 
 module.exports = {
   buildOngkosLines,
+  parseOngkosExtra,
+  stringifyOngkosExtra,
   summarizeOngkosLines,
   calculateNotaTransfer,
   buildNotaPembelianHtml,

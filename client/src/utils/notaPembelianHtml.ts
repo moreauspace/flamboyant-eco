@@ -42,6 +42,43 @@ export interface NotaOngkosLine {
   ditanggung?: OngkosDitanggung;
 }
 
+export interface StoredOngkosExtraRow {
+  kind: 'tonase' | 'non_tonase';
+  harga: number;
+  keterangan: string;
+  ditanggung: OngkosDitanggung;
+}
+
+const normalizeDitanggung = (value?: string | null): OngkosDitanggung =>
+  String(value || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
+
+export const parseOngkosExtra = (raw: unknown): StoredOngkosExtraRow[] => {
+  if (!raw) return [];
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((row) => {
+      const kind = String(row?.kind || '').trim();
+      if (kind !== 'tonase' && kind !== 'non_tonase') return null;
+      return {
+        kind,
+        harga: Number(row?.harga) || 0,
+        keterangan: String(row?.keterangan || '').trim(),
+        ditanggung: normalizeDitanggung(row?.ditanggung),
+      };
+    })
+    .filter((row): row is StoredOngkosExtraRow => Boolean(row));
+};
+
 export interface NotaPembelianData {
   supplier_name: string;
   supplier_address?: string;
@@ -59,9 +96,6 @@ export interface NotaPembelianData {
   title?: string;
 }
 
-const normalizeDitanggung = (value?: string | null): OngkosDitanggung =>
-  String(value || 'supplier').toLowerCase() === 'company' ? 'company' : 'supplier';
-
 export const buildOngkosLines = (params: {
   ongkos_mode?: string;
   ongkos_harga_tonase?: number;
@@ -73,6 +107,7 @@ export const buildOngkosLines = (params: {
   ongkos_ditanggung?: OngkosDitanggung | string;
   ongkos_ditanggung_tonase?: OngkosDitanggung | string;
   ongkos_ditanggung_non_tonase?: OngkosDitanggung | string;
+  ongkos_extra?: unknown;
 }): NotaOngkosLine[] => {
   const modes = new Set(
     String(params.ongkos_mode || '')
@@ -116,6 +151,30 @@ export const buildOngkosLines = (params: {
       });
     }
   }
+
+  parseOngkosExtra(params.ongkos_extra).forEach((row) => {
+    if (row.kind === 'tonase') {
+      const berat = Number(params.total_berat) || 0;
+      const total = berat * row.harga;
+      if (total > 0 || row.keterangan) {
+        lines.push({
+          label: row.keterangan.toUpperCase(),
+          harga: row.harga,
+          total,
+          ditanggung: row.ditanggung,
+        });
+      }
+      return;
+    }
+    if (row.harga > 0 || row.keterangan) {
+      lines.push({
+        label: row.keterangan.toUpperCase(),
+        harga: null,
+        total: row.harga,
+        ditanggung: row.ditanggung,
+      });
+    }
+  });
 
   return lines;
 };

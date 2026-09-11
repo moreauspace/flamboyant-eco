@@ -9,7 +9,7 @@ import {
 } from '../utils/dateUtils';
 import { exportHtmlAsImage } from '../utils/exportDocumentImage';
 import { overlayDismissProps } from '../utils/overlayDismiss';
-import { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatSupplierReturnNotaName } from '../utils/notaPembelianHtml';
+import { buildNotaPembelianHtml, buildOngkosLines, calculateNotaTransfer, formatSupplierReturnNotaName, parseOngkosExtra } from '../utils/notaPembelianHtml';
 import {
   formatThousandsInput,
   parseThousandsNumber,
@@ -52,6 +52,7 @@ interface IncomingStockItem {
   ongkos_ditanggung_non_tonase?: string;
   ongkos_keterangan?: string;
   ongkos_keterangan_non_tonase?: string;
+  ongkos_extra?: unknown;
   created_by_name: string;
 }
 
@@ -96,6 +97,16 @@ interface SupplierReturnItem {
   goods_name: string;
   jumlah_karung: string;
   return_reason: string;
+}
+
+type OngkosExtraKind = '' | 'tonase' | 'non_tonase';
+
+interface OngkosExtraFormRow {
+  key: string;
+  kind: OngkosExtraKind;
+  harga: string;
+  keterangan: string;
+  ditanggung: 'supplier' | 'company';
 }
 
 interface SupplierMaster {
@@ -325,6 +336,35 @@ const IncomingStockCalendar: React.FC = () => {
     return_reason: '',
   });
 
+  const createEmptyOngkosExtraRow = (): OngkosExtraFormRow => ({
+    key: `ox-${allocRowKey()}`,
+    kind: '',
+    harga: '',
+    keterangan: '',
+    ditanggung: 'supplier',
+  });
+
+  const hydrateOngkosExtraRows = (raw: unknown): OngkosExtraFormRow[] =>
+    parseOngkosExtra(raw).map((row) => ({
+      key: `ox-${allocRowKey()}`,
+      kind: row.kind,
+      harga: row.harga ? formatIntegerRupiahInput(String(Math.round(row.harga))) : '',
+      keterangan: row.keterangan,
+      ditanggung: row.ditanggung,
+    }));
+
+  const serializeOngkosExtraRows = (rows: OngkosExtraFormRow[]) =>
+    rows
+      .filter((row): row is OngkosExtraFormRow & { kind: 'tonase' | 'non_tonase' } =>
+        row.kind === 'tonase' || row.kind === 'non_tonase'
+      )
+      .map((row) => ({
+        kind: row.kind,
+        harga: parseMoneyDisplayToNumber(row.harga || ''),
+        keterangan: String(row.keterangan || '').trim(),
+        ditanggung: row.ditanggung,
+      }));
+
   // Form state for new input
   const [formData, setFormData] = useState<{
     supplier_name: string;
@@ -339,6 +379,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_keterangan_non_tonase: string;
     ongkos_ditanggung_tonase: 'supplier' | 'company';
     ongkos_ditanggung_non_tonase: 'supplier' | 'company';
+    ongkos_extra: OngkosExtraFormRow[];
     items: FormItem[];
     supplier_return_items: SupplierReturnItem[];
     return_items: ReturnItem[];
@@ -355,6 +396,7 @@ const IncomingStockCalendar: React.FC = () => {
     ongkos_keterangan_non_tonase: '',
     ongkos_ditanggung_tonase: 'supplier',
     ongkos_ditanggung_non_tonase: 'supplier',
+    ongkos_extra: [],
     items: [],
     supplier_return_items: [],
     return_items: []
@@ -674,6 +716,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_keterangan_non_tonase: '',
       ongkos_ditanggung_tonase: 'supplier',
       ongkos_ditanggung_non_tonase: 'supplier',
+      ongkos_extra: [],
       items: [],
       supplier_return_items: [],
       return_items: []
@@ -749,6 +792,7 @@ const IncomingStockCalendar: React.FC = () => {
         ).toLowerCase() === 'company'
           ? 'company'
           : 'supplier',
+      ongkos_extra: hydrateOngkosExtraRows(firstItem?.ongkos_extra),
       items: regular.map((item) => ({
         id: item.id,
         rowKey: item.id ?? allocRowKey(),
@@ -842,6 +886,7 @@ const IncomingStockCalendar: React.FC = () => {
       ongkos_keterangan_non_tonase: '',
       ongkos_ditanggung_tonase: 'supplier',
       ongkos_ditanggung_non_tonase: 'supplier',
+      ongkos_extra: [],
       items: mode === 'new' ? [createEmptyFormItem()] : [],
       supplier_return_items: [],
       return_items: mode === 'return' ? [createEmptyReturnItem()] : [],
@@ -1245,6 +1290,29 @@ const IncomingStockCalendar: React.FC = () => {
     });
   };
 
+  const handleAddOngkosExtraRow = () => {
+    setFormData((prev) => ({
+      ...prev,
+      ongkos_extra: [...(prev.ongkos_extra || []), createEmptyOngkosExtraRow()],
+    }));
+  };
+
+  const handleUpdateOngkosExtraRow = (key: string, patch: Partial<OngkosExtraFormRow>) => {
+    setFormData((prev) => ({
+      ...prev,
+      ongkos_extra: (prev.ongkos_extra || []).map((row) =>
+        row.key === key ? { ...row, ...patch } : row
+      ),
+    }));
+  };
+
+  const handleDeleteOngkosExtraRow = (key: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      ongkos_extra: (prev.ongkos_extra || []).filter((row) => row.key !== key),
+    }));
+  };
+
   const calculateTotalAmount = () => {
     return formData.items.reduce((sum, item, index) => {
       if (!item.goods_name) return sum;
@@ -1270,11 +1338,18 @@ const IncomingStockCalendar: React.FC = () => {
     const ongkosHargaNonTonase = parseMoneyDisplayToNumber(formData.ongkos_harga_non_tonase || '');
     const tonaseTotal = modeSet.has('tonase') ? calculateTotalWeight() * ongkosHargaTonase : 0;
     const nonTonaseTotal = modeSet.has('non_tonase') ? ongkosHargaNonTonase : 0;
+    const extraTotal = (formData.ongkos_extra || []).reduce((sum, row) => {
+      if (row.kind !== 'tonase' && row.kind !== 'non_tonase') return sum;
+      const harga = parseMoneyDisplayToNumber(row.harga || '');
+      const total = row.kind === 'tonase' ? calculateTotalWeight() * harga : harga;
+      if (onlyDeductibleFromNota && row.ditanggung === 'company') return sum;
+      return sum + total;
+    }, 0);
     if (!onlyDeductibleFromNota) {
-      return tonaseTotal + nonTonaseTotal;
+      return tonaseTotal + nonTonaseTotal + extraTotal;
     }
     // Hanya ongkos ditanggung supplier yang dipotong dari nota
-    let deductible = 0;
+    let deductible = extraTotal;
     if (modeSet.has('tonase') && formData.ongkos_ditanggung_tonase !== 'company') {
       deductible += tonaseTotal;
     }
@@ -1297,6 +1372,7 @@ const IncomingStockCalendar: React.FC = () => {
       total_berat: calculateTotalWeight(),
       ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
       ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
+      ongkos_extra: serializeOngkosExtraRows(formData.ongkos_extra || []),
     });
     return calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkosLines);
   };
@@ -1336,6 +1412,7 @@ const IncomingStockCalendar: React.FC = () => {
           total_berat: calculateTotalWeight(),
           ongkos_ditanggung_tonase: formData.ongkos_ditanggung_tonase,
           ongkos_ditanggung_non_tonase: formData.ongkos_ditanggung_non_tonase,
+          ongkos_extra: serializeOngkosExtraRows(formData.ongkos_extra || []),
         });
     const finalPayment = calculateNotaTransfer(totalAmount, dpAwal, sisaDp, ongkos_lines);
 
@@ -1449,6 +1526,7 @@ const IncomingStockCalendar: React.FC = () => {
       const ongkosTotalBeratSave = modeSetSave.has('tonase') ? calculateTotalWeight() : 0;
       const ongkosTotalSave = calculateOngkosTotal();
       const ongkosHargaSave = ongkosHargaTonaseSave + ongkosHargaNonTonaseSave;
+      const ongkosExtraSave = serializeOngkosExtraRows(formData.ongkos_extra || []);
 
       const itemsToSave = dedupedItems
         .filter(item => item.goods_name)
@@ -1482,6 +1560,7 @@ const IncomingStockCalendar: React.FC = () => {
             formData.ongkos_ditanggung_non_tonase === 'company'
               ? formData.ongkos_ditanggung_tonase
               : 'supplier',
+          ongkos_extra: ongkosExtraSave,
         }));
 
       const supplierReturnItemsToSave = dedupedSupplierReturns
@@ -1517,6 +1596,7 @@ const IncomingStockCalendar: React.FC = () => {
             formData.ongkos_ditanggung_non_tonase === 'company'
               ? formData.ongkos_ditanggung_tonase
               : 'supplier',
+          ongkos_extra: ongkosExtraSave,
         }));
 
       const returnItemsToSave = dedupedReturnItems
@@ -1552,6 +1632,7 @@ const IncomingStockCalendar: React.FC = () => {
             formData.ongkos_ditanggung_non_tonase === 'company'
               ? formData.ongkos_ditanggung_tonase
               : 'supplier',
+          ongkos_extra: ongkosExtraSave,
         }));
 
       const allToSave =
@@ -2092,6 +2173,7 @@ const IncomingStockCalendar: React.FC = () => {
         ongkos_harga_non_tonase: editingItem.ongkos_harga_non_tonase ?? 0,
         ongkos_keterangan: editingItem.ongkos_keterangan || '',
         ongkos_keterangan_non_tonase: editingItem.ongkos_keterangan_non_tonase || '',
+        ongkos_extra: editingItem.ongkos_extra || [],
       };
 
       await axios.put(`/api/purchasing/incoming-stock/${editingItem.id}`, dataToSend);
@@ -2413,9 +2495,141 @@ const IncomingStockCalendar: React.FC = () => {
                           </select>
                         </td>
                       </tr>
+                      {(formData.ongkos_extra || []).map((row) => {
+                        const extraHargaNum = parseMoneyDisplayToNumber(row.harga || '');
+                        return (
+                          <tr key={row.key}>
+                            <td>
+                              <div className="ongkos-extra-kind">
+                                <select
+                                  className="ongkos-ditanggung-select"
+                                  value={row.kind}
+                                  onChange={(e) => {
+                                    const kind =
+                                      e.target.value === 'tonase' || e.target.value === 'non_tonase'
+                                        ? e.target.value
+                                        : '';
+                                    handleUpdateOngkosExtraRow(row.key, { kind, harga: '' });
+                                  }}
+                                >
+                                  <option value="">Pilih jenis</option>
+                                  <option value="tonase">Tonase</option>
+                                  <option value="non_tonase">Non Tonase</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  className="btn-delete-row"
+                                  title="Hapus baris ini"
+                                  onClick={() => handleDeleteOngkosExtraRow(row.key)}
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </td>
+                            <td>
+                              {row.kind === 'tonase' ? (
+                                <input
+                                  type="text"
+                                  readOnly
+                                  value={totalBeratOngkos.toLocaleString('id-ID')}
+                                  placeholder="Total Tonase"
+                                />
+                              ) : row.kind === 'non_tonase' ? (
+                                <input type="text" readOnly value="" placeholder="<empty>" />
+                              ) : null}
+                            </td>
+                            <td>
+                              {row.kind === 'tonase' ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={row.harga}
+                                  onChange={(e) =>
+                                    handleUpdateOngkosExtraRow(row.key, {
+                                      harga: formatIntegerRupiahInput(e.target.value),
+                                    })
+                                  }
+                                  placeholder="Harga per Kg"
+                                />
+                              ) : row.kind === 'non_tonase' ? (
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={row.harga}
+                                  onChange={(e) =>
+                                    handleUpdateOngkosExtraRow(row.key, {
+                                      harga: formatIntegerRupiahInput(e.target.value),
+                                    })
+                                  }
+                                  placeholder="Input Manual"
+                                />
+                              ) : null}
+                            </td>
+                            <td>
+                              {row.kind === 'tonase' ? (
+                                <input
+                                  type="text"
+                                  readOnly
+                                  value={`= ${totalBeratOngkos.toLocaleString('id-ID')} x ${extraHargaNum.toLocaleString('id-ID')}`}
+                                  placeholder="= Total Berat x Harga"
+                                />
+                              ) : row.kind === 'non_tonase' ? (
+                                <input
+                                  type="text"
+                                  readOnly
+                                  value={`= ${extraHargaNum.toLocaleString('id-ID')}`}
+                                  placeholder="= Input Manual"
+                                />
+                              ) : null}
+                            </td>
+                            <td>
+                              {row.kind ? (
+                                <input
+                                  type="text"
+                                  value={row.keterangan}
+                                  onChange={(e) =>
+                                    handleUpdateOngkosExtraRow(row.key, {
+                                      keterangan: e.target.value,
+                                    })
+                                  }
+                                  placeholder={
+                                    row.kind === 'tonase'
+                                      ? 'Contoh: Ongkos Pengambilan'
+                                      : 'Contoh: Ongkos Bongkar'
+                                  }
+                                />
+                              ) : null}
+                            </td>
+                            <td>
+                              {row.kind ? (
+                                <select
+                                  className="ongkos-ditanggung-select"
+                                  value={row.ditanggung}
+                                  onChange={(e) =>
+                                    handleUpdateOngkosExtraRow(row.key, {
+                                      ditanggung:
+                                        e.target.value === 'company' ? 'company' : 'supplier',
+                                    })
+                                  }
+                                >
+                                  <option value="supplier">Supplier (potong nota)</option>
+                                  <option value="company">Perusahaan (tambah transfer)</option>
+                                </select>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
+                <button
+                  type="button"
+                  className="ongkos-add-row-btn"
+                  onClick={handleAddOngkosExtraRow}
+                >
+                  + Tambah baris
+                </button>
                 <div className="payment-summary" style={{ marginTop: '10px' }}>
                   <div><strong>Total Beban Ongkos:</strong> Rp {ongkosTotalNum.toLocaleString('id-ID')}</div>
                   <div style={{ marginTop: 4, color: '#64748b', fontSize: '0.9rem' }}>

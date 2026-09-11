@@ -66,7 +66,6 @@ const MixStock: React.FC = () => {
   const [mixDate, setMixDate] = useState(today());
   const [resultGoods, setResultGoods] = useState('');
   const [information, setInformation] = useState('');
-  const [ongkosMix, setOngkosMix] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -186,11 +185,8 @@ const MixStock: React.FC = () => {
     return { weight, karung, avg };
   }, [sources]);
 
-  const ongkosMixPerKg = parseFloat(ongkosMix) || 0;
-  const finalPricePerKg = totals.avg + ongkosMixPerKg;
-
   const avgPriceLabel =
-    finalPricePerKg > 0 ? `Rp ${finalPricePerKg.toLocaleString('id-ID')}` : '-';
+    totals.avg > 0 ? `Rp ${totals.avg.toLocaleString('id-ID')}` : '-';
 
   const mixCodePreview = buildMixCodePreview(resultGoods, mixDate);
 
@@ -229,7 +225,7 @@ const MixStock: React.FC = () => {
         mix_date: mixDate,
         result_goods_name: resultGoods.trim().toUpperCase(),
         information: information.trim(),
-        ongkos_mix_per_kg: ongkosMixPerKg,
+        ongkos_mix_per_kg: 0,
         sources: sources.map((s) => ({
           product_name: s.product_name,
           supplier_code: s.supplier_code,
@@ -247,7 +243,6 @@ const MixStock: React.FC = () => {
       });
       setSources([]);
       setInformation('');
-      setOngkosMix('');
       if (sourceProduct) {
         const lotsRes = await axios.get('/api/purchasing/mix-stock/lots', {
           params: { product: sourceProduct },
@@ -469,32 +464,14 @@ const MixStock: React.FC = () => {
                 <input type="text" value={mixCodePreview} readOnly className="mix-code-preview" />
               </div>
               <div className="form-group">
-                <label>Ongkos Mix / kg</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={ongkosMix}
-                  onChange={(e) => setOngkosMix(e.target.value)}
-                  placeholder="0"
-                />
-              </div>
-            </div>
-            <div className="form-row">
-              <div className="form-group">
-                <label>Harga (average + ongkos)</label>
+                <label>Harga (average)</label>
                 <input
                   type="text"
-                  value={finalPricePerKg > 0 ? `${avgPriceLabel}/kg` : '-'}
+                  value={totals.avg > 0 ? `${avgPriceLabel}/kg` : '-'}
                   readOnly
                   className="mix-price-preview"
-                  title="Rata-rata tertimbang + ongkos mix per kg"
+                  title="Rata-rata tertimbang harga beli lot sumber"
                 />
-                {ongkosMixPerKg > 0 && totals.avg > 0 && (
-                  <small className="field-hint">
-                    Average Rp {totals.avg.toLocaleString('id-ID')} + Ongkos Rp {ongkosMixPerKg.toLocaleString('id-ID')}
-                  </small>
-                )}
               </div>
               <div className="form-group">
                 <label>Keterangan</label>

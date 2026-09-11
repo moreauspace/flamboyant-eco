@@ -164,6 +164,7 @@ const mapSupplierTagihanRow = (row) => {
         ongkos_ditanggung: row.ongkos_ditanggung,
         ongkos_ditanggung_tonase: row.ongkos_ditanggung_tonase,
         ongkos_ditanggung_non_tonase: row.ongkos_ditanggung_non_tonase,
+        ongkos_extra: row.ongkos_extra,
       });
   const { supplierTotal, companyTotal, allTotal: ongkosTotal } = summarizeOngkosLines(ongkosLines);
   const tagihanSebelumDp = isBarter
@@ -226,6 +227,7 @@ const aggregateIncomingNotaRows = (rows) => {
   let ongkos_ditanggung = null;
   let ongkos_ditanggung_tonase = null;
   let ongkos_ditanggung_non_tonase = null;
+  let ongkos_extra = null;
   let created_at = null;
   let created_by_name = '';
   let code = '';
@@ -261,6 +263,7 @@ const aggregateIncomingNotaRows = (rows) => {
     if (row.ongkos_ditanggung_non_tonase) {
       ongkos_ditanggung_non_tonase = row.ongkos_ditanggung_non_tonase;
     }
+    if (row.ongkos_extra) ongkos_extra = row.ongkos_extra;
     if (!created_at || (row.created_at && row.created_at < created_at)) {
       created_at = row.created_at;
     }
@@ -296,6 +299,7 @@ const aggregateIncomingNotaRows = (rows) => {
     ongkos_ditanggung,
     ongkos_ditanggung_tonase,
     ongkos_ditanggung_non_tonase,
+    ongkos_extra,
     created_at,
     created_by_name,
     barter_id,

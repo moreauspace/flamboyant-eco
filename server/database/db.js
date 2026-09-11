@@ -148,6 +148,14 @@ if (!forceSqlite && hasMySqlEnv) {
                                    WHERE ongkos_ditanggung IS NOT NULL`,
                                   () => {}
                                 );
+                                pool.query(
+                                  'ALTER TABLE incoming_stock ADD COLUMN ongkos_extra TEXT NULL',
+                                  (extraErr) => {
+                                    if (extraErr && !/duplicate column/i.test(extraErr.message)) {
+                                      console.error('incoming_stock ongkos_extra alter:', extraErr.message);
+                                    }
+                                  }
+                                );
                               }
                             );
                           }

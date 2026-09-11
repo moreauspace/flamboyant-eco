@@ -1176,6 +1176,39 @@
   margin: 0;
 }
 
+.ongkos-add-row-btn {
+  margin-top: 10px;
+  padding: 7px 14px;
+  background: #2563eb;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.ongkos-add-row-btn:hover {
+  background: #1d4ed8;
+}
+
+.ongkos-extra-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ongkos-extra-kind .ongkos-ditanggung-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.ongkos-extra-kind .btn-delete-row {
+  flex-shrink: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
 .ongkos-ditanggung-select {
   width: 100%;
   min-width: 170px;

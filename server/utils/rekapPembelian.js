@@ -39,6 +39,10 @@ const buildRekapPembelian = (rows, month, year) => {
         ongkos_harga_non_tonase: 0,
         ongkos_keterangan: row.ongkos_keterangan,
         ongkos_keterangan_non_tonase: row.ongkos_keterangan_non_tonase,
+        ongkos_ditanggung: row.ongkos_ditanggung,
+        ongkos_ditanggung_tonase: row.ongkos_ditanggung_tonase,
+        ongkos_ditanggung_non_tonase: row.ongkos_ditanggung_non_tonase,
+        ongkos_extra: row.ongkos_extra,
         ongkos_total_berat: 0,
         ongkos_total: 0,
         payment_paid_amount: 0,
@@ -55,6 +59,10 @@ const buildRekapPembelian = (rows, month, year) => {
     nota.ongkos_total_berat = Math.max(nota.ongkos_total_berat, Number(row.ongkos_total_berat) || 0);
     nota.ongkos_total = Math.max(nota.ongkos_total, Number(row.ongkos_total) || 0);
     nota.payment_paid_amount = Math.max(nota.payment_paid_amount, Number(row.payment_paid_amount) || 0);
+    if (row.ongkos_ditanggung) nota.ongkos_ditanggung = row.ongkos_ditanggung;
+    if (row.ongkos_ditanggung_tonase) nota.ongkos_ditanggung_tonase = row.ongkos_ditanggung_tonase;
+    if (row.ongkos_ditanggung_non_tonase) nota.ongkos_ditanggung_non_tonase = row.ongkos_ditanggung_non_tonase;
+    if (row.ongkos_extra) nota.ongkos_extra = row.ongkos_extra;
     if (row.information && !nota.information) {
       nota.information = row.information;
     }
@@ -83,7 +91,8 @@ const buildRekapPembelian = (rows, month, year) => {
       total_berat: nota.ongkos_total_berat || totalBerat,
       ongkos_ditanggung: nota.ongkos_ditanggung,
       ongkos_ditanggung_tonase: nota.ongkos_ditanggung_tonase,
-      ongkos_ditanggung_non_tonase: nota.ongkos_ditanggung_non_tonase
+      ongkos_ditanggung_non_tonase: nota.ongkos_ditanggung_non_tonase,
+      ongkos_extra: nota.ongkos_extra
     });
     const { supplierTotal, companyTotal } = summarizeOngkosLines(ongkosLines);
     const dpAwal = Number(nota.dp_awal) || 0;
