@@ -74,30 +74,36 @@ const aggregateDemandByMonth = (rows) => {
     .map(([date, value]) => ({ date, value: Math.round(value * 1000) / 1000 }));
 };
 
-/** MAPE Excel: AVERAGE(|Dt−Ft|/Dt)*100 — baris Dt=0 dilewati */
+/** Baris Dt ≤ 0 dilewati (MAPE tidak terdefinisi jika dibagi 0). */
+const isPositiveActual = (value) => Number(value) > 0;
+
+/** MAPE Excel: AVERAGE(|Dt−Ft|/Dt)*100 — baris Dt≤0 dilewati */
 const mape = (actual, predicted) => {
   const n = Math.min(actual.length, predicted.length);
   if (n === 0) return null;
   let sum = 0;
   let count = 0;
   for (let i = 0; i < n; i++) {
-    if (actual[i] === 0) continue;
+    if (!isPositiveActual(actual[i])) continue;
     sum += Math.abs((actual[i] - predicted[i]) / actual[i]);
     count += 1;
   }
   return count ? Math.round((sum / count) * 100 * 100) / 100 : null;
 };
 
-/** MSE Excel: AVERAGE((Dt−Ft)^2) */
+/** MSE: AVERAGE((Dt−Ft)^2) pada baris yang sama dengan MAPE (Dt>0) */
 const mse = (actual, predicted) => {
   const n = Math.min(actual.length, predicted.length);
   if (n === 0) return null;
   let sum = 0;
+  let count = 0;
   for (let i = 0; i < n; i++) {
+    if (!isPositiveActual(actual[i])) continue;
     const err = actual[i] - predicted[i];
     sum += err * err;
+    count += 1;
   }
-  return Math.round((sum / n) * 100) / 100;
+  return count ? Math.round((sum / count) * 100) / 100 : null;
 };
 
 const metrics = (actual, predicted, points) => ({
@@ -269,21 +275,24 @@ const forecastLinear = (series, horizon, period = 'month') => {
 };
 
 const runForecast = (series, method, horizon, period = 'month') => {
-  if (!Array.isArray(series) || series.length < 3) {
-    throw new Error('Minimal 3 data historis dibutuhkan untuk forecast');
+  const cleanSeries = (Array.isArray(series) ? series : []).filter(
+    (point) => point && point.date && Number(point.value) > 0
+  );
+  if (cleanSeries.length < 3) {
+    throw new Error('Minimal 3 data historis dengan demand > 0 dibutuhkan untuk forecast');
   }
 
   switch (normalizeMethod(method)) {
     case 'dma3':
-      return forecastDMA(series, horizon, period, 3);
+      return forecastDMA(cleanSeries, horizon, period, 3);
     case 'dma4':
-      return forecastDMA(series, horizon, period, 4);
+      return forecastDMA(cleanSeries, horizon, period, 4);
     case 'des03':
-      return forecastDES(series, horizon, period, 0.3);
+      return forecastDES(cleanSeries, horizon, period, 0.3);
     case 'des04':
-      return forecastDES(series, horizon, period, 0.4);
+      return forecastDES(cleanSeries, horizon, period, 0.4);
     case 'linear':
-      return forecastLinear(series, horizon, period);
+      return forecastLinear(cleanSeries, horizon, period);
     default:
       throw new Error(`Metode forecast tidak dikenal: ${method}`);
   }
@@ -319,11 +328,14 @@ const compareAllMethods = (series, horizon, period = 'month') =>
 
 /** Bandingkan semua metode Excel, pilih MAPE terendah. */
 const runForecastAuto = (series, horizon, period = 'month') => {
-  if (!Array.isArray(series) || series.length < 3) {
-    throw new Error('Minimal 3 data historis dibutuhkan untuk forecast');
+  const cleanSeries = (Array.isArray(series) ? series : []).filter(
+    (point) => point && point.date && Number(point.value) > 0
+  );
+  if (cleanSeries.length < 3) {
+    throw new Error('Minimal 3 data historis dengan demand > 0 dibutuhkan untuk forecast');
   }
 
-  const comparison = compareAllMethods(series, horizon, period);
+  const comparison = compareAllMethods(cleanSeries, horizon, period);
   const ranked = [...comparison].sort((a, b) => {
     if (a.mape == null && b.mape == null) return 0;
     if (a.mape == null) return 1;

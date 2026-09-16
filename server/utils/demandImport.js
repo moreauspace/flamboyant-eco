@@ -261,7 +261,7 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
       monthColumns.forEach(({ col, date, header }) => {
         const unit = /kg/i.test(header) ? 'kg' : defaultUnit;
         const quantity = parseQuantity(row[col], unit);
-        if (quantity === null) return;
+        if (quantity === null || !(quantity > 0)) return;
         rows.push({
           product_name: productName,
           record_date: date,
@@ -322,7 +322,7 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
     if (/^(total|jumlah|grand total|subtotal)$/i.test(productName)) continue;
     const recordDate = normalizeMonthDate(row[dateCol]);
     const quantity = parseQuantity(row[qtyCol], qtyUnit);
-    if (!productName || !recordDate || quantity === null) continue;
+    if (!productName || !recordDate || quantity === null || !(quantity > 0)) continue;
     rows.push({
       product_name: productName,
       record_date: recordDate,

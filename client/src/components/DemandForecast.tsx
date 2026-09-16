@@ -293,6 +293,10 @@ const DemandForecast: React.FC = () => {
       notify('error', 'Jenis barang, periode, dan jumlah wajib diisi');
       return;
     }
+    if (!(Number(form.quantity) > 0)) {
+      notify('error', 'Jumlah demand harus lebih dari 0. Dt = 0 membuat MAPE tidak terdefinisi.');
+      return;
+    }
 
     setSaving(true);
     const payload = {
@@ -834,6 +838,7 @@ const DemandForecast: React.FC = () => {
           <p className="df-card-subtitle">
             Setelah melihat demand aktual di atas, pilih metode lalu jalankan prediksi.
             Rumus MAPE/MSE sama dengan Excel: Ft historis vs Dt (DMA one-step, DES one-step, regresi Ft = a + b·t).
+            Baris Dt = 0 dilewati (tidak boleh dibagi 0).
           </p>
           <div className="df-form-grid">
             <div className="form-group">
@@ -1010,6 +1015,7 @@ const DemandForecast: React.FC = () => {
               <p className="df-card-subtitle">
                 Hitungan Excel: DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan regresi linear (t = 1…n).
                 MAPE = rata-rata |Dt−Ft|/Dt×100; MSE = rata-rata (Dt−Ft)².
+                Baris Dt = 0 dilewati.
               </p>
               <table className="df-table">
                 <thead>

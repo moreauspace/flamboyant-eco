@@ -167,6 +167,10 @@ const normalizeDemandItems = (rawItems) => {
       errors.push(`Baris ${i + 1}: jumlah tidak valid`);
       return;
     }
+    if (!(quantity > 0)) {
+      errors.push(`Baris ${i + 1}: jumlah 0 dilewati karena MAPE tidak bisa dibagi Dt=0`);
+      return;
+    }
 
     items.push({
       product_name: productName,
