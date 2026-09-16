@@ -1722,6 +1722,70 @@ const respondSupplierDpTotal = (res, supplierName, partyKind, supplierCode, bala
   });
 };
 
+const remainingJasaGilingDp = (jasaName, callback) => {
+  const name = String(jasaName || '').trim();
+  if (!name) return callback(null, 0);
+  getSupplierDpBalance(name, 'jasa', '', (err, jasaBal) => {
+    if (err) return callback(err, 0);
+    const jasaRem = Math.max(0, Number(jasaBal?.remaining) || 0);
+    if (jasaRem > 0) return callback(null, jasaRem);
+    getSupplierDpBalance(name, 'supplier', '', (err2, supplierBal) => {
+      if (err2) return callback(null, 0);
+      callback(null, Math.max(0, Number(supplierBal?.remaining) || 0));
+    });
+  });
+};
+
+const persistJasaNotaDp = (jasaName, millDate, dpAwal, sisaDp, callback) => {
+  const name = String(jasaName || '').trim();
+  const date = String(millDate || '').slice(0, 10);
+  if (!name || !date) return callback && callback(null);
+  db.run(
+    `UPDATE gelondong_stock
+     SET jasa_dp_awal = ?, jasa_sisa_dp = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE TRIM(jasa_giling_name) = ? AND milled_date = ? AND status = 'milled'`,
+    [Math.max(0, Number(dpAwal) || 0), Math.max(0, Number(sisaDp) || 0), name, date],
+    (err) => callback && callback(err)
+  );
+};
+
+/** DP nota jasa giling: isian user, DP nota hari itu, atau sisa DP jasa. Jangan timpa DP nota dengan 0. */
+const resolveJasaGilingNotaDp = (jasaName, millDate, requestedAwal, requestedSisa, callback) => {
+  const name = String(jasaName || '').trim();
+  const date = String(millDate || '').slice(0, 10);
+  const reqAwal = Math.max(0, Number(requestedAwal) || 0);
+  const reqSisa = Math.max(0, Number(requestedSisa) || 0);
+  if (reqAwal > 0) {
+    return callback(null, { jasa_dp_awal: reqAwal, jasa_sisa_dp: reqSisa });
+  }
+
+  const fromRemaining = () => {
+    remainingJasaGilingDp(name, (err, remaining) => {
+      if (err) return callback(null, { jasa_dp_awal: 0, jasa_sisa_dp: 0 });
+      callback(null, { jasa_dp_awal: remaining, jasa_sisa_dp: 0 });
+    });
+  };
+
+  if (!name || !date) return fromRemaining();
+
+  db.get(
+    `SELECT MAX(COALESCE(jasa_dp_awal, 0)) AS dp_awal,
+            MAX(COALESCE(jasa_sisa_dp, 0)) AS sisa_dp
+     FROM gelondong_stock
+     WHERE TRIM(jasa_giling_name) = ? AND milled_date = ? AND status = 'milled'`,
+    [name, date],
+    (err, row) => {
+      if (err) return fromRemaining();
+      const existingAwal = Math.max(0, Number(row?.dp_awal) || 0);
+      const existingSisa = Math.max(0, Number(row?.sisa_dp) || 0);
+      if (existingAwal > 0) {
+        return callback(null, { jasa_dp_awal: existingAwal, jasa_sisa_dp: existingSisa });
+      }
+      fromRemaining();
+    }
+  );
+};
+
 router.get('/supplier-dp', (req, res) => {
   ensureSupplierDpPartyKind(() => {
     reconcileAllSupplierDpData((reconcileErr) => {
@@ -1837,6 +1901,22 @@ router.get('/supplier-dp/total/:supplier', (req, res) => {
         if (err) {
           console.error('Error fetching supplier DP total:', err);
           return res.status(500).json({ error: 'Error mengambil total DP supplier' });
+        }
+        const remaining = Math.max(0, Number(balance?.remaining) || 0);
+        if (partyKind === 'jasa' && remaining <= 0) {
+          return getSupplierDpBalance(supplierName, 'supplier', '', (fallbackErr, fallbackBal) => {
+            if (fallbackErr) {
+              return respondSupplierDpTotal(res, supplierName, partyKind, code, balance);
+            }
+            const fallbackRemaining = Math.max(0, Number(fallbackBal?.remaining) || 0);
+            respondSupplierDpTotal(
+              res,
+              supplierName,
+              partyKind,
+              code,
+              fallbackRemaining > 0 ? fallbackBal : balance
+            );
+          });
         }
         respondSupplierDpTotal(res, supplierName, partyKind, code, balance);
       });
@@ -3448,6 +3528,41 @@ const parseGelondongMoney = (value, fallback = 0) => {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
+router.get('/gelondong-stock/jasa-nota-dp', (req, res) => {
+  ensureGelondongStockTable((readyErr) => {
+    if (readyErr) {
+      return res.status(500).json({ error: 'Tabel stok gelondong belum siap' });
+    }
+    const jasaName = String(req.query.jasa || req.query.jasa_giling_name || '').trim();
+    const millDate = String(req.query.date || req.query.milled_date || '').slice(0, 10);
+    if (!jasaName) {
+      return res.status(400).json({ error: 'Nama jasa giling wajib diisi' });
+    }
+    resolveJasaGilingNotaDp(jasaName, millDate, 0, 0, (err, dp) => {
+      if (err) {
+        console.error('Error resolving jasa nota DP:', err);
+        return res.status(500).json({ error: 'Error mengambil DP jasa giling' });
+      }
+      const jasa_dp_awal = Math.max(0, Number(dp?.jasa_dp_awal) || 0);
+      const jasa_sisa_dp = Math.max(0, Number(dp?.jasa_sisa_dp) || 0);
+      const respond = () =>
+        res.json({
+          jasa_giling_name: jasaName,
+          milled_date: millDate,
+          jasa_dp_awal,
+          jasa_sisa_dp,
+        });
+      if (jasa_dp_awal <= 0 || !millDate) return respond();
+      persistJasaNotaDp(jasaName, millDate, jasa_dp_awal, jasa_sisa_dp, (persistErr) => {
+        if (persistErr) {
+          console.error('Warning: persist jasa nota DP failed:', persistErr);
+        }
+        respond();
+      });
+    });
+  });
+});
+
 router.get('/gelondong-stock', (req, res) => {
   ensureGelondongStockTable((readyErr) => {
     if (readyErr) {
@@ -3858,8 +3973,6 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
       const milledCode = 'DW';
       const jasaName = String(jasa_giling_name).trim();
       const supplierName = jasaName;
-      const jasaDpAwal = Math.max(0, Number(jasa_dp_awal) || 0);
-      const jasaSisaDp = Math.max(0, Number(jasa_sisa_dp) || 0);
       const susutKg = Math.round((inWeight - outWeight) * 1000) / 1000;
       const infoText =
         information != null && String(information).trim()
@@ -3870,6 +3983,13 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
             `; beli Rp ${buyTotal.toLocaleString('id-ID')} + ongkos Rp ${ongkosTotal.toLocaleString('id-ID')}` +
             ` = HPP Rp ${hppPerKg.toLocaleString('id-ID')}/kg)` +
             `${row.information ? ` — ${row.information}` : ''}`;
+
+      resolveJasaGilingNotaDp(jasaName, millDate, jasa_dp_awal, jasa_sisa_dp, (dpResolveErr, dpFields) => {
+        if (dpResolveErr) {
+          console.error('Warning: resolve jasa giling DP failed:', dpResolveErr);
+        }
+        const jasaDpAwal = Math.max(0, Number(dpFields?.jasa_dp_awal) || 0);
+        const jasaSisaDp = Math.max(0, Number(dpFields?.jasa_sisa_dp) || 0);
 
       // Masuk stok gudang via incoming_stock (akan dihitung ulang seperti stok biasa)
       db.run(
@@ -3978,6 +4098,7 @@ router.put('/gelondong-stock/:id/milled', (req, res) => {
           );
         }
       );
+      });
     });
   });
 });
