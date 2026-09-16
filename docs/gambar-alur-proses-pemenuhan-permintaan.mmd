@@ -1,0 +1,46 @@
+%% Diagram Alur Proses Pemenuhan Permintaan Gilingan Plastik
+%% Gaya swimlane (kolom per divisi), mengikuti process flow chart of requirements
+flowchart TB
+  subgraph SM["Sales & Marketing"]
+    direction TB
+    Start([Mulai])
+    Inquiry["Terima inquiry & spesifikasi<br/>gilingan plastik dari<br/>pabrik manufaktur"]
+    Confirm["Konfirmasi penerimaan material<br/>& penanganan feedback pelanggan"]
+    EndNode([Selesai])
+  end
+
+  subgraph WH["Warehouse & Logistics"]
+    direction TB
+    Cek["Pengecekan fisik dan verifikasi<br/>ketersediaan stok material"]
+    Cukup{Stok mencukupi?}
+    QI["Quality Inspection<br/>uji sampel & kelayakan"]
+    Lolos{Lolos QI?}
+    Simpan["Barang disimpan di gudang"]
+    Kirim["Siapkan material dan kirim<br/>ke pabrik pelanggan"]
+  end
+
+  subgraph PUR["Purchasing (Pengadaan)"]
+    direction TB
+    Beli["Cari & beli material gilingan<br/>ke grinding suppliers"]
+    Retur["Barang dikembalikan<br/>ke supplier"]
+  end
+
+  subgraph FIN["Sales Admin & Finance"]
+    direction TB
+    SO["Terbitkan Sales Order (SO) resmi<br/>dan proses pembayaran/penagihan"]
+  end
+
+  Start --> Inquiry
+  Inquiry --> Cek
+  Cek --> Cukup
+  Cukup -->|Tidak| Beli
+  Beli --> QI
+  QI --> Lolos
+  Lolos -->|Retur| Retur
+  Retur --> Beli
+  Lolos -->|Lolos| Simpan
+  Simpan --> SO
+  Cukup -->|Ya| SO
+  SO --> Kirim
+  Kirim --> Confirm
+  Confirm --> EndNode

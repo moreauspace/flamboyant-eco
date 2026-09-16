@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1440" viewBox="0 0 1680 1440">
+<defs>
+<marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+<path d="M0,0 L8,3 L0,6 Z" fill="#141414"/>
+</marker>
+</defs>
+<rect x="18" y="18" width="1644" height="1404" fill="#fff" stroke="#141414" stroke-width="3"/>
+<rect x="18" y="18" width="1644" height="52" fill="#d6b3f0" stroke="#141414" stroke-width="3"/>
+<text x="840.0" y="50.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="22" font-weight="700">Diagram Alur Proses Pemenuhan Permintaan Gilingan Plastik</text>
+<rect x="18.0" y="70" width="411.0" height="46" fill="rgb(191, 219, 254)" stroke="#141414" stroke-width="2"/>
+<text x="223.5" y="98.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="15" font-weight="700">Sales &amp; Marketing</text>
+<rect x="429.0" y="70" width="411.0" height="46" fill="rgb(249, 168, 212)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="98.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="15" font-weight="700">Warehouse &amp; Logistics</text>
+<line x1="429.0" y1="70" x2="429.0" y2="1422" stroke="#141414" stroke-width="2"/>
+<rect x="840.0" y="70" width="411.0" height="46" fill="rgb(187, 247, 208)" stroke="#141414" stroke-width="2"/>
+<text x="1045.5" y="98.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="15" font-weight="700">Purchasing (Pengadaan)</text>
+<line x1="840.0" y1="70" x2="840.0" y2="1422" stroke="#141414" stroke-width="2"/>
+<rect x="1251.0" y="70" width="411.0" height="46" fill="rgb(253, 186, 116)" stroke="#141414" stroke-width="2"/>
+<text x="1456.5" y="98.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="15" font-weight="700">Sales Admin &amp; Finance</text>
+<line x1="1251.0" y1="70" x2="1251.0" y2="1422" stroke="#141414" stroke-width="2"/>
+<path d="M223.5,189.0 L223.5,217.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M375.5,255.0 L482.5,255.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M634.5,293.0 L634.5,325.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M709.5,400.0 L893.5,400.0 L893.5,545.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="773.5" y="389.0" width="56" height="22" rx="4" fill="#fff" stroke="#141414"/>
+<text x="801.5" y="404.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="12" font-weight="700">Tidak</text>
+<path d="M893.5,545.0 L786.5,545.0 L786.5,685.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M634.5,723.0 L634.5,765.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M709.5,840.0 L893.5,840.0 L893.5,995.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="773.5" y="829.0" width="56" height="22" rx="4" fill="#fff" stroke="#141414"/>
+<text x="801.5" y="844.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="12" font-weight="700">Retur</text>
+<path d="M1045.5,957.0 L1045.5,583.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M634.5,915.0 L634.5,957.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="606.5" y="925.0" width="56" height="22" rx="4" fill="#fff" stroke="#141414"/>
+<text x="634.5" y="940.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="12" font-weight="700">Lolos</text>
+<path d="M634.5,1033.0 L634.5,1070.0 L1456.5,1070.0 L1456.5,1107.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M634.5,475.0 L634.5,487.0 L1456.5,487.0 L1456.5,1107.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="1440.5" y="786.0" width="32" height="22" rx="4" fill="#fff" stroke="#141414"/>
+<text x="1456.5" y="801.0" text-anchor="middle" font-family="Segoe UI, Arial" font-size="12" font-weight="700">Ya</text>
+<path d="M1304.5,1145.0 L786.5,1145.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M482.5,1145.0 L375.5,1145.0 L375.5,1285.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M223.5,1323.0 L223.5,1358.0" fill="none" stroke="#141414" stroke-width="2" marker-end="url(#arrow)"/>
+<ellipse cx="223.5" cy="162" rx="85.0" ry="27.0" fill="rgb(124, 220, 90)" stroke="#141414" stroke-width="2"/>
+<text x="223.5" y="167" text-anchor="middle" font-family="Segoe UI, Arial" font-size="16" font-weight="700">Mulai</text>
+<rect x="71.5" y="217.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="223.5" y="245" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Terima inquiry &amp; spesifikasi gilingan plastik</text>
+<text x="223.5" y="263" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">dari pabrik manufaktur</text>
+<rect x="482.5" y="217.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="245" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Pengecekan fisik dan verifikasi ketersediaan</text>
+<text x="634.5" y="263" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">stok material di gudang</text>
+<polygon points="634.5,325.0 709.5,400 634.5,475.0 559.5,400" fill="rgb(255, 224, 102)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="392" text-anchor="middle" font-family="Segoe UI, Arial" font-size="13" font-weight="700">Stok</text>
+<text x="634.5" y="408" text-anchor="middle" font-family="Segoe UI, Arial" font-size="13" font-weight="700">mencukupi?</text>
+<rect x="893.5" y="507.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="1045.5" y="535" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Cari &amp; beli material gilingan plastik ke</text>
+<text x="1045.5" y="553" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">grinding suppliers</text>
+<rect x="482.5" y="647.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="675" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Quality Inspection: uji sampel &amp; kelayakan</text>
+<text x="634.5" y="693" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">material dari supplier</text>
+<polygon points="634.5,765.0 709.5,840 634.5,915.0 559.5,840" fill="rgb(255, 224, 102)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="840" text-anchor="middle" font-family="Segoe UI, Arial" font-size="13" font-weight="700">Lolos QI?</text>
+<rect x="482.5" y="957.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="994" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Barang disimpan di gudang (warehouse)</text>
+<rect x="893.5" y="957.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="1045.5" y="994" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Barang dikembalikan ke supplier (retur)</text>
+<rect x="482.5" y="1107.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="634.5" y="1135" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Siapkan material dan lakukan pengiriman ke</text>
+<text x="634.5" y="1153" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">pabrik pelanggan</text>
+<rect x="1304.5" y="1107.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="1456.5" y="1135" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Terbitkan Sales Order (SO) resmi dan proses</text>
+<text x="1456.5" y="1153" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">pembayaran / penagihan</text>
+<rect x="71.5" y="1247.0" width="304" height="76" rx="10" fill="rgb(126, 224, 234)" stroke="#141414" stroke-width="2"/>
+<text x="223.5" y="1275" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">Konfirmasi penerimaan material &amp;</text>
+<text x="223.5" y="1293" text-anchor="middle" font-family="Segoe UI, Arial" font-size="14">penanganan feedback pelanggan</text>
+<ellipse cx="223.5" cy="1385" rx="85.0" ry="27.0" fill="rgb(124, 220, 90)" stroke="#141414" stroke-width="2"/>
+<text x="223.5" y="1390" text-anchor="middle" font-family="Segoe UI, Arial" font-size="16" font-weight="700">Selesai</text>
+</svg>

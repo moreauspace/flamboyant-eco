@@ -548,6 +548,23 @@ Caption Word: *Gambar 5.5 Antarmuka Pengelolaan Data Transaksi Sales Order dan P
 
 (a) Kalender Stok Keluar (sales order) — tanggal bertanda biru memiliki transaksi. (b) Daftar Customer manufaktur (tambah/edit/hapus).
 
+## Diagram Alur Proses Pemenuhan Permintaan Gilingan Plastik
+
+File: [`gambar-alur-proses-pemenuhan-permintaan.png`](./gambar-alur-proses-pemenuhan-permintaan.png) · [`gambar-alur-proses-pemenuhan-permintaan.svg`](./gambar-alur-proses-pemenuhan-permintaan.svg) · sumber mermaid: [`gambar-alur-proses-pemenuhan-permintaan.mmd`](./gambar-alur-proses-pemenuhan-permintaan.mmd)
+
+Caption Word: *Diagram Alur Proses Pemenuhan Permintaan Gilingan Plastik*
+
+Swimlane per divisi (gaya process flow chart):
+
+1. **Sales & Marketing** menerima inquiry dan spesifikasi dari pabrik manufaktur.
+2. **Warehouse & Logistics** mengecek fisik dan ketersediaan stok.
+3. Jika stok tidak cukup, **Purchasing** mencari dan membeli ke grinding suppliers, lalu gudang melakukan Quality Inspection; retur kembali ke supplier, lolos disimpan di warehouse.
+4. Jika stok cukup (atau setelah barang lolos QI), **Sales Admin & Finance** menerbitkan SO dan memproses pembayaran/penagihan.
+5. Warehouse menyiapkan material dan mengirim ke pabrik pelanggan.
+6. Sales meminta konfirmasi penerimaan dan menangani feedback.
+
+## C6. Sequence — DP Customer
+
 ## C6. Sequence — DP Customer
 
 ```mermaid
@@ -1051,7 +1068,7 @@ flowchart TB
 | Perancangan arsitektur | A3, A4, Component di docs lama |
 | Perancangan per role | B1, C1, D1, E1 |
 | Basis data | A6 ERD + class B8/C7/D9 |
-| Proses bisnis | Activity B2–B4, C2–C3, D2–D4, E2–E3 |
+| Proses bisnis | Activity B2–B4, C2–C3, D2–D4, E2–E3; swimlane pemenuhan permintaan gilingan |
 | Implementasi interaksi | Sequence semua bagian B–F |
 | Status data | State G1–G3 |
 | Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA/DES/linear; Gambar 5.4 antarmuka komparasi metode |
