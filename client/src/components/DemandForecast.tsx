@@ -37,6 +37,14 @@ interface ForecastCategory {
   products: string[];
 }
 
+interface ActualHistoryData {
+  category: string;
+  member_products: string[];
+  history: SeriesPoint[];
+  months: number;
+  total: number;
+}
+
 interface DemandRecord {
   id: number;
   product_name: string;
@@ -158,6 +166,8 @@ const DemandForecast: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ForecastResult | null>(null);
   const [savedForecasts, setSavedForecasts] = useState<SavedForecast[]>([]);
+  const [actualHistory, setActualHistory] = useState<ActualHistoryData | null>(null);
+  const [loadingActual, setLoadingActual] = useState(false);
 
   const notify = useCallback((type: 'error' | 'success', text: string) => {
     setMessage({ type, text });
@@ -205,6 +215,25 @@ const DemandForecast: React.FC = () => {
     }
   }, [notify]);
 
+  const fetchActualHistory = useCallback(async (category: string) => {
+    if (!category) {
+      setActualHistory(null);
+      return;
+    }
+    setLoadingActual(true);
+    try {
+      const response = await axios.get(`${API_BASE}/history`, {
+        params: { category }
+      });
+      setActualHistory(response.data.data || null);
+    } catch (error) {
+      setActualHistory(null);
+      notify('error', extractErrorMessage(error, 'Gagal memuat grafik demand aktual'));
+    } finally {
+      setLoadingActual(false);
+    }
+  }, [notify]);
+
   useEffect(() => {
     fetchProducts();
     fetchCategories();
@@ -214,6 +243,11 @@ const DemandForecast: React.FC = () => {
   useEffect(() => {
     fetchDemand();
   }, [fetchDemand]);
+
+  useEffect(() => {
+    setResult(null);
+    fetchActualHistory(forecastCategory);
+  }, [forecastCategory, fetchActualHistory]);
 
   useEffect(() => {
     if (!message) return;
@@ -337,6 +371,7 @@ const DemandForecast: React.FC = () => {
 
       await fetchDemand();
       await fetchCategories();
+      if (forecastCategory) await fetchActualHistory(forecastCategory);
 
       if (errors.length === 0) {
         notify(
@@ -366,6 +401,7 @@ const DemandForecast: React.FC = () => {
       notify('success', response.data.message || 'Sinkronisasi dari stok keluar selesai');
       await fetchDemand();
       await fetchCategories();
+      if (forecastCategory) await fetchActualHistory(forecastCategory);
     } catch (error) {
       notify('error', extractErrorMessage(error, 'Gagal sinkronisasi dari stok keluar'));
     } finally {
@@ -439,6 +475,15 @@ const DemandForecast: React.FC = () => {
 
     return rows;
   }, [result]);
+
+  const actualChartData = useMemo(
+    () =>
+      (actualHistory?.history || []).map((point) => ({
+        label: formatMonthLabel(point.date),
+        aktual: point.value
+      })),
+    [actualHistory]
+  );
 
   const forecastTotal = useMemo(
     () => (result?.points || []).reduce((sum, point) => sum + (Number(point.value) || 0), 0),
@@ -670,6 +715,7 @@ const DemandForecast: React.FC = () => {
       <div className="df-card">
         <h3>Jalankan Forecast</h3>
         <p className="df-card-subtitle">
+          Pilih kategori terlebih dahulu untuk melihat grafik demand aktual.
           Forecast memakai kategori gabungan (contoh: semua PPW digabung jadi PP).
           Minimal 3 bulan data historis. Metode Auto membandingkan DMA, DES, dan Regresi Linear, lalu memilih MAPE terendah.
         </p>
@@ -691,44 +737,132 @@ const DemandForecast: React.FC = () => {
               </p>
             )}
           </div>
-          <div className="form-group">
-            <label>Metode</label>
-            <select value={method} onChange={(e) => setMethod(e.target.value)}>
-              {METHOD_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </div>
-          <div className="form-group">
-            <label>Horizon (bulan)</label>
-            <input
-              type="number"
-              min="1"
-              max="24"
-              value={horizon}
-              onChange={(e) => setHorizon(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
-            />
-          </div>
-        </div>
-        <div className="df-actions" style={{ marginTop: 18 }}>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => handleRunForecast(false)}
-            disabled={running}
-          >
-            {running ? 'Memproses...' : 'Jalankan Forecast'}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => handleRunForecast(true)}
-            disabled={running}
-          >
-            Jalankan &amp; Simpan
-          </button>
         </div>
       </div>
+
+      {forecastCategory && (
+        <div className="df-card">
+          <h3>Grafik Demand Aktual — {forecastCategory}</h3>
+          <p className="df-card-subtitle">
+            Data historis sebelum metode forecasting diterapkan
+            {actualHistory?.member_products?.length
+              ? ` (digabung dari: ${actualHistory.member_products.join(', ')})`
+              : ''}
+            .
+          </p>
+          {loadingActual ? (
+            <p className="df-hint">Memuat demand aktual...</p>
+          ) : !actualChartData.length ? (
+            <div className="empty-state">Belum ada data demand aktual untuk kategori ini.</div>
+          ) : (
+            <>
+              <div className="stats-grid" style={{ marginBottom: 16 }}>
+                <div className="stat-card">
+                  <h3>Jumlah Bulan</h3>
+                  <div className="stat-value">{actualHistory?.months || 0}</div>
+                </div>
+                <div className="stat-card">
+                  <h3>Total Demand Aktual</h3>
+                  <div className="stat-value">{formatNumber(actualHistory?.total)}</div>
+                  <div className="stat-hint">ton</div>
+                </div>
+              </div>
+              <div className="df-chart-wrapper">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={actualChartData} margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                    <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+                    <YAxis tick={{ fontSize: 12 }} />
+                    <Tooltip
+                      formatter={(value: any) => [`${formatNumber(Number(value))} ton`, 'Demand Aktual']}
+                    />
+                    <Legend />
+                    <Line
+                      type="monotone"
+                      dataKey="aktual"
+                      name="Demand Aktual"
+                      stroke="#1e3a8a"
+                      strokeWidth={2}
+                      dot={{ r: 3 }}
+                      connectNulls
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="table-container" style={{ marginTop: 16 }}>
+                <table className="df-table">
+                  <thead>
+                    <tr>
+                      <th>Periode</th>
+                      <th className="num">Demand Aktual (ton)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(actualHistory?.history || []).map((point) => (
+                      <tr key={point.date}>
+                        <td>{formatMonthLabel(point.date)}</td>
+                        <td className="num">{formatNumber(point.value)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {forecastCategory && (
+        <div className="df-card">
+          <h3>Terapkan Metode Forecasting</h3>
+          <p className="df-card-subtitle">
+            Setelah melihat demand aktual di atas, pilih metode lalu jalankan prediksi.
+          </p>
+          <div className="df-form-grid">
+            <div className="form-group">
+              <label>Metode</label>
+              <select value={method} onChange={(e) => setMethod(e.target.value)}>
+                {METHOD_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Horizon (bulan)</label>
+              <input
+                type="number"
+                min="1"
+                max="24"
+                value={horizon}
+                onChange={(e) => setHorizon(Math.max(1, Math.min(24, Number(e.target.value) || 1)))}
+              />
+            </div>
+          </div>
+          <div className="df-actions" style={{ marginTop: 18 }}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => handleRunForecast(false)}
+              disabled={running || (actualHistory?.months || 0) < 3}
+            >
+              {running ? 'Memproses...' : 'Jalankan Forecast'}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => handleRunForecast(true)}
+              disabled={running || (actualHistory?.months || 0) < 3}
+            >
+              Jalankan &amp; Simpan
+            </button>
+          </div>
+          {(actualHistory?.months || 0) > 0 && (actualHistory?.months || 0) < 3 && (
+            <p className="df-hint" style={{ marginTop: 12 }}>
+              Minimal 3 bulan data historis dibutuhkan (tersedia {actualHistory?.months || 0}).
+            </p>
+          )}
+        </div>
+      )}
 
       {result && (
         <>

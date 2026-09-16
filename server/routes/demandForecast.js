@@ -240,6 +240,52 @@ router.delete('/demand', (req, res) => {
   });
 });
 
+// -------------------------------------------------------- actual history
+
+/** Demand aktual bulanan per kategori (sebelum forecast dijalankan). */
+router.get('/history', (req, res) => {
+  const categoryName = String(req.query.category || req.query.product_name || '').trim();
+  if (!categoryName) {
+    return res.status(400).json({ error: 'Kategori barang wajib dipilih' });
+  }
+
+  db.all(
+    `SELECT product_name, record_date, quantity FROM demand_history
+     ORDER BY record_date ASC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Error loading demand history for chart:', err);
+        return res.status(500).json({ error: 'Error mengambil data demand aktual' });
+      }
+
+      const categoryRows = filterRowsByCategory(rows || [], categoryName);
+      const memberProducts = [
+        ...new Set(categoryRows.map((row) => String(row.product_name || '').trim()).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b));
+
+      const history = aggregateDemandByMonth(
+        categoryRows.map((row) => ({
+          date: String(row.record_date).slice(0, 10),
+          value: Number(row.quantity) || 0,
+        }))
+      );
+
+      const total = history.reduce((sum, point) => sum + (Number(point.value) || 0), 0);
+
+      res.json({
+        data: {
+          category: categoryName,
+          member_products: memberProducts,
+          history,
+          months: history.length,
+          total: Math.round(total * 1000) / 1000,
+        },
+      });
+    }
+  );
+});
+
 // ---------------------------------------------------------------- forecast
 
 router.post('/run', (req, res) => {
