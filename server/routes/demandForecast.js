@@ -9,9 +9,12 @@ const { backfillDemandFromOutgoing } = require('../utils/syncDemandFromOutgoing'
 const {
   METHOD_LABELS,
   FORECAST_METHODS,
+  normalizeMethod,
+  isForecastMethod,
   aggregateDemandByMonth,
   runForecast,
-  runForecastAuto
+  runForecastAuto,
+  compareAllMethods,
 } = require('../utils/demandForecastEngine');
 const {
   buildForecastCategories,
@@ -291,14 +294,15 @@ router.get('/history', (req, res) => {
 router.post('/run', (req, res) => {
   // product_name di body = nama kategori forecast (PP, GELAS, ...), bukan SKU tunggal
   const categoryName = String(req.body?.product_name || req.body?.category || '').trim();
-  const method = String(req.body?.method || 'auto').trim().toLowerCase();
+  const requestedMethod = String(req.body?.method || 'auto').trim().toLowerCase();
+  const method = requestedMethod === 'auto' ? 'auto' : normalizeMethod(requestedMethod);
   const horizon = Math.max(1, Math.min(24, Number(req.body?.horizon_months) || 3));
   const save = req.body?.save === true || req.body?.save === 'true';
 
   if (!categoryName) {
     return res.status(400).json({ error: 'Kategori barang wajib dipilih' });
   }
-  if (method !== 'auto' && !FORECAST_METHODS.includes(method)) {
+  if (method !== 'auto' && !isForecastMethod(method)) {
     return res.status(400).json({ error: 'Metode forecast tidak dikenal' });
   }
 
@@ -332,10 +336,20 @@ router.post('/run', (req, res) => {
 
       let result;
       try {
-        result =
-          method === 'auto'
-            ? runForecastAuto(series, horizon, 'month')
-            : { ...runForecast(series, method, horizon, 'month'), method, comparison: [] };
+        if (method === 'auto') {
+          result = runForecastAuto(series, horizon, 'month');
+        } else {
+          const single = runForecast(series, method, horizon, 'month');
+          result = {
+            ...single,
+            method,
+            comparison: compareAllMethods(series, horizon, 'month').map((item) => ({
+              method: item.method,
+              mape: item.mape,
+              mse: item.mse,
+            })),
+          };
+        }
       } catch (forecastErr) {
         return res.status(400).json({ error: forecastErr.message });
       }
@@ -352,6 +366,10 @@ router.post('/run', (req, res) => {
         points: result.points,
         mape: result.mape,
         mse: result.mse,
+        intercept: result.intercept ?? null,
+        slope: result.slope ?? null,
+        alpha: result.alpha ?? null,
+        window: result.window ?? null,
         comparison: result.comparison || [],
       };
 

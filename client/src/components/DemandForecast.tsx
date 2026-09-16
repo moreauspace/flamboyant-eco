@@ -15,17 +15,25 @@ import './DemandForecast.css';
 
 const API_BASE = '/api/sales/demand-forecast';
 
-const METHOD_OPTIONS = [
-  { value: 'auto', label: 'Auto (error terendah)' },
-  { value: 'dma', label: 'Double Moving Average' },
-  { value: 'des', label: 'Double Exponential Smoothing' },
-  { value: 'linear', label: 'Regresi Linear' }
-];
+const METHOD_LABELS: Record<string, string> = {
+  auto: 'Auto (error terendah)',
+  dma: 'DMA 3×3',
+  dma3: 'DMA 3×3',
+  dma4: 'DMA 4×4',
+  des: 'DES α=0,3',
+  des03: 'DES α=0,3',
+  des04: 'DES α=0,4',
+  linear: 'Regresi Linear'
+};
 
-const METHOD_LABELS: Record<string, string> = METHOD_OPTIONS.reduce(
-  (acc, option) => ({ ...acc, [option.value]: option.label }),
-  {}
-);
+const METHOD_OPTIONS = [
+  { value: 'auto', label: METHOD_LABELS.auto },
+  { value: 'dma3', label: METHOD_LABELS.dma3 },
+  { value: 'dma4', label: METHOD_LABELS.dma4 },
+  { value: 'des03', label: METHOD_LABELS.des03 },
+  { value: 'des04', label: METHOD_LABELS.des04 },
+  { value: 'linear', label: METHOD_LABELS.linear }
+];
 
 interface ProductType {
   id: number;
@@ -84,6 +92,10 @@ interface ForecastResult {
   points: ForecastPoint[];
   mape: number | null;
   mse: number | null;
+  intercept?: number | null;
+  slope?: number | null;
+  alpha?: number | null;
+  window?: number | null;
   comparison: MethodComparison[];
 }
 
@@ -717,7 +729,7 @@ const DemandForecast: React.FC = () => {
         <p className="df-card-subtitle">
           Pilih kategori terlebih dahulu untuk melihat grafik demand aktual.
           Forecast memakai kategori gabungan (contoh: semua PPW digabung jadi PP).
-          Minimal 3 bulan data historis. Metode Auto membandingkan DMA, DES, dan Regresi Linear, lalu memilih MAPE terendah.
+          Minimal 3 bulan data historis. Metode Auto membandingkan DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan Regresi Linear, lalu memilih MAPE terendah.
         </p>
         <div className="df-form-grid">
           <div className="form-group">
@@ -817,6 +829,7 @@ const DemandForecast: React.FC = () => {
           <h3>Terapkan Metode Forecasting</h3>
           <p className="df-card-subtitle">
             Setelah melihat demand aktual di atas, pilih metode lalu jalankan prediksi.
+            Rumus MAPE/MSE sama dengan Excel: Ft historis vs Dt (DMA one-step, DES one-step, regresi Ft = a + b·t).
           </p>
           <div className="df-form-grid">
             <div className="form-group">
@@ -882,6 +895,19 @@ const DemandForecast: React.FC = () => {
               <h3>MSE</h3>
               <div className="stat-value">{formatNumber(result.mse)}</div>
             </div>
+            {(result.intercept != null || result.slope != null) && (
+              <div className="stat-card">
+                <h3>{result.method === 'linear' ? 'a (INTERCEPT) / b (SLOPE)' : 'a / b terakhir'}</h3>
+                <div className="stat-value" style={{ fontSize: 18 }}>
+                  {formatNumber(result.intercept)} / {formatNumber(result.slope)}
+                </div>
+                <div className="stat-hint">
+                  {result.window ? `DMA ${result.window}×${result.window}` : ''}
+                  {result.alpha != null ? `α = ${String(result.alpha).replace('.', ',')}` : ''}
+                  {result.method === 'linear' ? 't = 1…n' : ''}
+                </div>
+              </div>
+            )}
             <div className="stat-card">
               <h3>Total Prediksi {result.horizon_months} Bulan</h3>
               <div className="stat-value">{formatNumber(forecastTotal)}</div>
@@ -977,6 +1003,10 @@ const DemandForecast: React.FC = () => {
           {result.comparison && result.comparison.length > 0 && (
             <div className="df-card">
               <h3>Perbandingan Metode</h3>
+              <p className="df-card-subtitle">
+                Hitungan Excel: DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan regresi linear (t = 1…n).
+                MAPE = rata-rata |Dt−Ft|/Dt×100; MSE = rata-rata (Dt−Ft)².
+              </p>
               <table className="df-table">
                 <thead>
                   <tr>

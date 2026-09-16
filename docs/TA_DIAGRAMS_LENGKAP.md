@@ -512,10 +512,10 @@ flowchart TB
   M -->|Tidak| Err[Tampil pesan:<br/>data historis kurang]
   Err --> EndErr([Selesai])
   M -->|Ya| N{Metode perhitungan?}
-  N -->|DMA| DMA[Double Moving Average<br/>F t+m = a + b·m]
-  N -->|DES| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
-  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = α + βx]
-  N -->|Auto| AUTO[Hitung DMA, DES, dan Linear]
+  N -->|DMA 3×3 / 4×4| DMA[Double Moving Average<br/>F t+m = a + b·m]
+  N -->|DES α=0,3 / 0,4| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
+  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = a + b·t]
+  N -->|Auto| AUTO[Hitung DMA 3×3, DMA 4×4,<br/>DES 0,3, DES 0,4, dan Linear]
   AUTO --> CMP[Bandingkan nilai MAPE]
   CMP --> BEST[Pilih metode error terendah]
   DMA --> O[Hitung ramalan F t+m<br/>dan interval 95%]
@@ -530,7 +530,7 @@ flowchart TB
   S --> EndAll
 ```
 
-**Keterangan:** demand historis berasal dari stok keluar nyata (bukan mix/koreksi), ditambah input manual atau impor Excel. Forecast dihitung per kategori (varian digabung) dengan DMA, DES, regresi linear, atau Auto (MAPE terendah).
+**Keterangan:** demand historis berasal dari stok keluar nyata (bukan mix/koreksi), ditambah input manual atau impor Excel. Forecast dihitung per kategori (varian digabung) dengan DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, regresi linear (t = 1…n), atau Auto (MAPE terendah).
 
 ## Gambar 5.4 — Antarmuka Modul Komparasi Metode Forecasting (DMA, DES, dan Regresi Linier)
 
@@ -538,7 +538,7 @@ File: [`gambar-5-4-komparasi-forecast.png`](./gambar-5-4-komparasi-forecast.png)
 
 Caption Word: *Gambar 5.4 Antarmuka Modul Komparasi Metode Forecasting (DMA, DES, dan Regresi Linier)*
 
-Tab Forecast, metode Auto, kategori PP. Kartu hasil menampilkan metode terpilih (Regresi Linear), MAPE, MSE, dan total prediksi. Tabel **Perbandingan Metode** menampilkan DMA, DES, dan regresi linear beserta MAPE/MSE; baris terpilih ditandai.
+Tab Forecast, metode Auto, kategori PP. Kartu hasil menampilkan metode terpilih, MAPE, MSE, dan total prediksi. Tabel **Perbandingan Metode** menampilkan DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan regresi linear beserta MAPE/MSE; baris terpilih ditandai.
 
 ## Gambar 5.5 — Antarmuka Pengelolaan Data Transaksi Sales Order dan Pelanggan Manufaktur
 
@@ -1071,7 +1071,7 @@ flowchart TB
 | Proses bisnis | Activity B2–B4, C2–C3, D2–D4, E2–E3; swimlane pemenuhan permintaan gilingan |
 | Implementasi interaksi | Sequence semua bagian B–F |
 | Status data | State G1–G3 |
-| Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA/DES/linear; Gambar 5.4 antarmuka komparasi metode |
+| Forecasting | Gambar 5.3 alur transaksi → demand_history → DMA 3×3/4×4, DES 0,3/0,4, linear; Gambar 5.4 antarmuka komparasi metode |
 | Sales order & pelanggan | Gambar 5.5 kalender stok keluar + daftar customer |
 
 **Rumus nota pembelian:**  
