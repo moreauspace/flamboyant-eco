@@ -153,7 +153,7 @@ const normalizeDemandItems = (rawItems) => {
   (Array.isArray(rawItems) ? rawItems : []).forEach((raw, i) => {
     const productName = String(raw?.product_name || '').trim();
     const recordDate = normalizeMonthDate(raw?.record_date);
-    const quantity = parseQuantity(raw?.quantity);
+    const quantity = parseQuantity(raw?.quantity, raw?.unit || 'ton');
 
     if (!productName) {
       errors.push(`Baris ${i + 1}: jenis barang kosong`);
@@ -487,7 +487,7 @@ router.post('/import', (req, res) => {
     }
   } else if (defaultUnit === 'kg') {
     rawRows = rawRows.map((row) => {
-      const quantity = parseQuantity(row?.quantity);
+      const quantity = parseQuantity(row?.quantity, 'kg');
       return { ...row, quantity: quantity === null ? null : quantity / 1000, unit: 'ton' };
     });
   }

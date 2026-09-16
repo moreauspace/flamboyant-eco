@@ -142,7 +142,7 @@ const normalizeMonthDate = (value, options = {}) => {
   return null;
 };
 
-const parseQuantity = (value) => {
+const parseQuantity = (value, unit = 'ton') => {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
 
@@ -159,8 +159,11 @@ const parseQuantity = (value) => {
   } else if (text.includes(',')) {
     text = text.replace(',', '.');
   } else if (/^\d{1,3}(\.\d{3})+$/.test(text)) {
-    // 1.234 / 12.345.678 → pemisah ribuan, bukan desimal
-    text = text.replace(/\./g, '');
+    const groups = text.split('.');
+    // 1.234.567 atau angka kg "5.000" = ribuan. "21.525" ton = desimal 3 angka.
+    if (groups.length >= 3 || String(unit).toLowerCase() === 'kg') {
+      text = text.replace(/\./g, '');
+    }
   }
 
   const num = Number(text);
@@ -168,7 +171,7 @@ const parseQuantity = (value) => {
 };
 
 const PRODUCT_HEADER_PATTERN = /(jenis|produk|product|barang|item|material|nama)/i;
-const DATE_HEADER_PATTERN = /(tanggal|date|bulan|periode|period)/i;
+const DATE_HEADER_PATTERN = /(tanggal|date|bulan|periode|period|waktu|month|bln)/i;
 const QTY_HEADER_PATTERN = /(jumlah|qty|quantity|tonase|tonnage|berat|weight|demand|volume|total)/i;
 
 const cellText = (value) => {
@@ -256,9 +259,9 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
       if (/^(total|jumlah|grand total|subtotal)$/i.test(productName)) continue;
 
       monthColumns.forEach(({ col, date, header }) => {
-        const quantity = parseQuantity(row[col]);
-        if (quantity === null) return;
         const unit = /kg/i.test(header) ? 'kg' : defaultUnit;
+        const quantity = parseQuantity(row[col], unit);
+        if (quantity === null) return;
         rows.push({
           product_name: productName,
           record_date: date,
@@ -287,9 +290,24 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
   }
 
   const headerCells = (matrix[longHeaderIndex] || []).map(cellText);
-  const productCol = headerCells.findIndex((c) => PRODUCT_HEADER_PATTERN.test(c));
-  const dateCol = headerCells.findIndex((c) => DATE_HEADER_PATTERN.test(c));
-  const qtyCol = headerCells.findIndex((c) => QTY_HEADER_PATTERN.test(c));
+  let productCol = headerCells.findIndex((c) => PRODUCT_HEADER_PATTERN.test(c));
+  let dateCol = headerCells.findIndex((c) => DATE_HEADER_PATTERN.test(c));
+  let qtyCol = headerCells.findIndex((c) => QTY_HEADER_PATTERN.test(c));
+
+  if (dateCol < 0 && productCol >= 0 && qtyCol >= 0) {
+    const candidateCols = headerCells
+      .map((_, idx) => idx)
+      .filter((idx) => idx !== productCol && idx !== qtyCol);
+    let best = { col: -1, hits: 0 };
+    candidateCols.forEach((col) => {
+      let hits = 0;
+      for (let r = longHeaderIndex + 1; r < matrix.length; r++) {
+        if (normalizeMonthDate((matrix[r] || [])[col])) hits += 1;
+      }
+      if (hits > best.hits) best = { col, hits };
+    });
+    if (best.hits >= 3) dateCol = best.col;
+  }
 
   if (productCol < 0 || qtyCol < 0 || dateCol < 0) {
     warnings.push('Kolom jenis barang, tanggal, atau jumlah tidak ditemukan.');
@@ -301,8 +319,9 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
   for (let r = longHeaderIndex + 1; r < matrix.length; r++) {
     const row = matrix[r] || [];
     const productName = cellText(row[productCol]);
+    if (/^(total|jumlah|grand total|subtotal)$/i.test(productName)) continue;
     const recordDate = normalizeMonthDate(row[dateCol]);
-    const quantity = parseQuantity(row[qtyCol]);
+    const quantity = parseQuantity(row[qtyCol], qtyUnit);
     if (!productName || !recordDate || quantity === null) continue;
     rows.push({
       product_name: productName,
@@ -315,6 +334,26 @@ const extractRowsFromSheet = (matrix, defaultUnit = 'ton') => {
   return { rows, warnings, format: 'long' };
 };
 
+/** Perluas !ref agar baris terakhir di luar used-range Excel tetap terbaca. */
+const expandSheetRange = (sheet) => {
+  if (!sheet || typeof sheet !== 'object') return;
+  let maxRow = 0;
+  let maxCol = 0;
+  Object.keys(sheet).forEach((key) => {
+    if (key.startsWith('!')) return;
+    const cell = XLSX.utils.decode_cell(key);
+    if (cell.r > maxRow) maxRow = cell.r;
+    if (cell.c > maxCol) maxCol = cell.c;
+  });
+  const current = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null;
+  const start = current ? current.s : { r: 0, c: 0 };
+  const end = {
+    r: Math.max(current ? current.e.r : 0, maxRow),
+    c: Math.max(current ? current.e.c : 0, maxCol),
+  };
+  sheet['!ref'] = XLSX.utils.encode_range({ s: start, e: end });
+};
+
 /** Parse file .xlsx/.xls/.csv (base64) menjadi baris demand bulanan dalam ton. */
 const parseDemandWorkbook = (fileBase64, defaultUnit = 'ton') => {
   const payload = String(fileBase64 || '');
@@ -325,7 +364,9 @@ const parseDemandWorkbook = (fileBase64, defaultUnit = 'ton') => {
   if (!sheetName) {
     return { rows: [], warnings: ['File tidak memiliki sheet.'], format: 'unknown' };
   }
-  const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+  const sheet = workbook.Sheets[sheetName];
+  expandSheetRange(sheet);
+  const matrix = XLSX.utils.sheet_to_json(sheet, {
     header: 1,
     raw: true,
     defval: null,

@@ -73,15 +73,36 @@ const rebuildDemandForProductMonth = (productName, dateStr, callback) => {
       const tons = Math.round((totalKg / 1000) * 1000) / 1000;
 
       if (tons <= 0) {
-        db.run(
-          'DELETE FROM demand_history WHERE product_name = ? AND record_date = ?',
+        db.get(
+          'SELECT id, notes, quantity FROM demand_history WHERE product_name = ? AND record_date = ?',
           [name, monthStart],
-          (delErr) => {
-            if (delErr) {
-              console.error('Error clearing demand_history:', delErr);
-              return done(delErr);
+          (findErr, existing) => {
+            if (findErr) {
+              console.error('Error reading demand_history before clear:', findErr);
+              return done(findErr);
             }
-            done(null, { product_name: name, record_date: monthStart, quantity: 0 });
+            if (!existing) {
+              return done(null, { product_name: name, record_date: monthStart, quantity: 0 });
+            }
+            // Jangan hapus baris import Excel / input manual jika stok keluar bulan itu kosong.
+            if (String(existing.notes || '') !== AUTO_NOTES) {
+              return done(null, {
+                product_name: name,
+                record_date: monthStart,
+                quantity: Number(existing.quantity) || 0,
+              });
+            }
+            db.run(
+              'DELETE FROM demand_history WHERE product_name = ? AND record_date = ?',
+              [name, monthStart],
+              (delErr) => {
+                if (delErr) {
+                  console.error('Error clearing demand_history:', delErr);
+                  return done(delErr);
+                }
+                done(null, { product_name: name, record_date: monthStart, quantity: 0 });
+              }
+            );
           }
         );
         return;

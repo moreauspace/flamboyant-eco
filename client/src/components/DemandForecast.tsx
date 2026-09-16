@@ -113,9 +113,13 @@ interface SavedForecast {
 }
 
 const numberFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+const tonFormatter = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 const formatNumber = (value: number | null | undefined) =>
   (value === null || value === undefined || !Number.isFinite(value) ? '-' : numberFormatter.format(value));
+
+const formatTon = (value: number | null | undefined) =>
+  (value === null || value === undefined || !Number.isFinite(value) ? '-' : tonFormatter.format(value));
 
 const formatMonthLabel = (dateStr: string) => {
   const date = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
@@ -629,7 +633,7 @@ const DemandForecast: React.FC = () => {
         </div>
         <div className="stat-card">
           <h3>Total Demand</h3>
-          <div className="stat-value">{formatNumber(totalQuantity)}</div>
+          <div className="stat-value">{formatTon(totalQuantity)}</div>
           <div className="stat-hint">ton</div>
         </div>
         <div className="stat-card">
@@ -698,7 +702,7 @@ const DemandForecast: React.FC = () => {
                   </td>
                   <td>{row.product_name}</td>
                   <td>{formatMonthLabel(row.record_date)}</td>
-                  <td className="num">{formatNumber(row.quantity)}</td>
+                  <td className="num">{formatTon(row.quantity)}</td>
                   <td>{row.notes || '-'}</td>
                   <td>
                     <button type="button" className="btn-edit" onClick={() => handleEdit(row)}>
@@ -775,7 +779,7 @@ const DemandForecast: React.FC = () => {
                 </div>
                 <div className="stat-card">
                   <h3>Total Demand Aktual</h3>
-                  <div className="stat-value">{formatNumber(actualHistory?.total)}</div>
+                  <div className="stat-value">{formatTon(actualHistory?.total)}</div>
                   <div className="stat-hint">ton</div>
                 </div>
               </div>
