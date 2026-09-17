@@ -491,6 +491,8 @@ sequenceDiagram
 
 ## Gambar 5.3 — Alur Pemrosesan Data Transaksi dan Perhitungan Forecasting
 
+Teks laporan, contoh hitungan Excel per metode, dan **penomoran ulang gambar 5.4–5.12** (validasi dulu, antarmuka belakangan): [`BAB_V_validasi_peramalan.md`](./BAB_V_validasi_peramalan.md)
+
 Sumber mermaid siap-export: [`gambar-5-3-alur-forecast.mmd`](./gambar-5-3-alur-forecast.mmd)
 
 ```mermaid
