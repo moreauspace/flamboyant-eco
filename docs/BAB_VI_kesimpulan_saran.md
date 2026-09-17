@@ -1,6 +1,24 @@
-# BAB VI — Kesimpulan dan Saran (paragraf)
+# BAB VI — Kesimpulan dan Saran
 
-Salin utuh ke Word. Jangan ubah menjadi poin-poin.
+## Versi PowerPoint (paragraf pendek)
+
+### Kesimpulan
+
+Demand PP fluktuatif (118,387–315,227 ton dalam 19 bulan), sehingga pengadaan tidak cukup mengandalkan stok harian. Forecast menaksir kebutuhan periode berikutnya; dashboard memakai rumus yang sama dengan Excel agar hitungan bisa diulang dan dibandingkan.
+
+Lima metode diuji pada kategori PP. MAPE terendah adalah regresi linear 19,82%, lalu DES 0,3 sebesar 29,43%, DES 0,4 sebesar 32,75%, DMA 3×3 sebesar 33,91%, dan DMA 4×4 sebesar 36,46%. Angka Excel sama dengan sistem, sehingga Auto memilih regresi linear.
+
+Modul forecast dikerjakan dengan Scrum. Pekerjaan baru dianggap selesai jika rumus, MAPE, dan interval 95% cocok dengan Excel, bukan hanya karena dashboardnya tampil.
+
+### Saran
+
+Setiap kategori barang harus dihitung ulang; hasil Auto pada PP tidak otomatis berlaku untuk GELAS, TUTUP, atau DECOLID. Jangan mengisi Dt = 0, dan jangan memakai batas atas interval sebagai target beli.
+
+Pengembangan berikutnya dapat menguji semua kategori, menambah data, dan menghubungkan Ft ke rencana pembelian. Manfaat forecast sebaiknya diukur dari turunnya stockout atau overstock, bukan hanya dari MAPE.
+
+---
+
+## Versi laporan lengkap (Word)
 
 ---
 
