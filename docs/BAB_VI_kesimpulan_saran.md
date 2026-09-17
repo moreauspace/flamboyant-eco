@@ -4,11 +4,11 @@
 
 ### Kesimpulan
 
-Demand PP fluktuatif (118,387–315,227 ton dalam 19 bulan), sehingga pengadaan tidak cukup mengandalkan stok harian. Forecast menaksir kebutuhan periode berikutnya; dashboard memakai rumus yang sama dengan Excel agar hitungan bisa diulang dan dibandingkan.
+Hasil akhir sistem adalah aplikasi web monitoring stok CV. Flamboyant Plastik yang sudah dapat dipakai operasional, dengan modul Forecast Demand terpasang pada akun sales. Program berjalan dari transaksi stok keluar: berat kg dijumlah per bulan, dikonversi ke ton, digabung per kategori (PP, GELAS, dan seterusnya), lalu disimpan sebagai demand historis. Pengguna juga dapat menambah data manual atau mengimpor Excel. Setelah kategori dipilih, sistem menampilkan grafik demand aktual, kemudian menghitung DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan regresi linear di server. Layar menampilkan Ft, MAPE, MSE, grafik prediksi, dan interval keyakinan 95%. Mode Auto memilih metode dengan MAPE terendah.
 
-Lima metode diuji pada kategori PP. MAPE terendah adalah regresi linear 19,82%, lalu DES 0,3 sebesar 29,43%, DES 0,4 sebesar 32,75%, DMA 3×3 sebesar 33,91%, dan DMA 4×4 sebesar 36,46%. Angka Excel sama dengan sistem, sehingga Auto memilih regresi linear.
+Pada kategori PP (19 bulan), regresi linear paling akurat (MAPE 19,82%), diikuti DES 0,3 (29,43%), DES 0,4 (32,75%), DMA 3×3 (33,91%), dan DMA 4×4 (36,46%). Hitungan Excel sama dengan sistem, sehingga forecast ini bukan hanya tampilan dashboard, melainkan alat bantu pengadaan yang rumusnya dapat dicek ulang.
 
-Modul forecast dikerjakan dengan Scrum. Pekerjaan baru dianggap selesai jika rumus, MAPE, dan interval 95% cocok dengan Excel, bukan hanya karena dashboardnya tampil.
+Modul dikerjakan dengan Scrum. Pekerjaan dianggap selesai hanya jika rumus, MAPE, dan interval cocok dengan Excel, dan halaman dapat dijalankan pada peran sales.
 
 ### Saran
 
@@ -24,7 +24,7 @@ Pengembangan berikutnya dapat menguji semua kategori, menambah data, dan menghub
 
 ## 6.1 Kesimpulan
 
-Penelitian ini menghasilkan sistem informasi monitoring stok pada CV. Flamboyant Plastik yang tidak hanya mencatat transaksi, tetapi juga menghitung peramalan demand. Kebutuhan peramalan muncul karena volume permintaan gilingan plastik fluktuatif. Pada kategori PP, demand aktual dalam 19 bulan berkisar antara 118,387 ton hingga 315,227 ton, sehingga pengadaan yang hanya mengandalkan stok akhir hari atau kebiasaan lama berisiko stockout atau penumpukan barang. Forecast dipakai untuk menaksir kebutuhan periode berikutnya dari data historis, sedangkan dashboard dipakai agar perhitungan itu dapat diulang setiap bulan, dibandingkan antar metode, dan dibaca bersama oleh sales serta manajer tanpa menyusun ulang spreadsheet.
+Penelitian ini menghasilkan sistem informasi monitoring stok berbasis web pada CV. Flamboyant Plastik yang sudah terintegrasi dengan modul Forecast Demand. Program dijalankan melalui akun sales. Alurnya dimulai dari pencatatan stok keluar; berat dalam kilogram dijumlah per bulan, dikonversi menjadi ton, dan digabung menurut kategori barang. Data itu dapat dilengkapi input manual atau impor Excel. Pengguna memilih kategori, melihat grafik demand aktual, lalu menjalankan DMA 3×3, DMA 4×4, DES α = 0,3, DES α = 0,4, regresi linear, atau Auto. Perhitungan dilakukan di server sehingga rumus seragam. Hasil yang tampil adalah nilai ramalan, MAPE, MSE, grafik prediksi, dan interval keyakinan 95%. Kebutuhan peramalan muncul karena volume permintaan gilingan plastik fluktuatif. Pada kategori PP, demand aktual dalam 19 bulan berkisar antara 118,387 ton hingga 315,227 ton, sehingga pengadaan yang hanya mengandalkan stok akhir hari atau kebiasaan lama berisiko stockout atau penumpukan barang.
 
 Lima metode yang diimplementasikan pada sistem adalah Double Moving Average 3×3, Double Moving Average 4×4, Double Exponential Smoothing α = 0,3, Double Exponential Smoothing α = 0,4, dan regresi linear dengan t = 1 sampai n. Persamaan pada program diselaraskan dengan hitungan Microsoft Excel, termasuk MAPE dan MSE dari Dt versus Ft historis serta interval keyakinan 95% pada ramalan ke depan. Validasi manual menunjukkan angka Excel sama dengan keluaran sistem. Pada kategori PP, DMA 3×3 menghasilkan MAPE 33,91%, DMA 4×4 sebesar 36,46%, DES α = 0,3 sebesar 29,43%, DES α = 0,4 sebesar 32,75%, dan regresi linear sebesar 19,82%. Mode Auto memilih regresi linear karena MAPE-nya terendah. Baris Dt ≤ 0 tidak diikutkan ke MAPE karena rumus membagi dengan Dt, dan demand operasional diambil dari stok keluar sah yang dikonversi ke ton per bulan per kategori.
 
