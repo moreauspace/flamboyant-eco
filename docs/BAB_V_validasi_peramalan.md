@@ -1,352 +1,242 @@
-# BAB V — Teks validasi hitungan + letak gambar
+# TEKS LAPORAN BAB V (siap salin ke Word)
 
-Salin ke Word. Angka di bawah **kategori PP**, 19 bulan (Jan 2025–Jul 2026), **sama dengan sistem dan file Excel**.
+Salin mulai heading **5.2**. Sisipkan gambar tepat di bawah kalimat yang menyebut nomor gambar itu. Caption dicetak miring di bawah gambar.
 
-File kerja:
-
-- `docs/des-alpha-03-pp.xlsx` — DES α=0,3 (sheet **Kunci sistem**)
-- `docs/interval-keyakinan-forecast.xlsx` — DMA 3×3, DMA 4×4, DES 0,3, DES 0,4, regresi, interval 95%
-- `docs/gambar-5-3-alur-forecast.mmd` — alur proses (bukan screenshot dashboard)
-- `docs/gambar-5-4-komparasi-forecast.png` — antarmuka (dipindah nomornya, lihat akhir)
-- `docs/gambar-5-5-sales-order-customer.png` — sales order (dipindah nomornya)
-
-**Jangan** menaruh screenshot dashboard sebelum ada contoh hitungan manual. Urutan: rumus → Excel → cocokkan ke sistem → baru antarmuka.
+Data: kategori PP, 19 bulan (Januari 2025–Juli 2026), satuan ton, sama dengan sistem dan Excel.
 
 ---
 
-## Penomoran gambar yang disarankan
+## 5.2 Pengujian Perhitungan Metode Peramalan Demand
 
-| No baru | Isi | File / cara dapat |
-|---|---|---|
-| **Gambar 5.3** | Alur data transaksi → demand → metode forecast | Export mermaid `gambar-5-3-alur-forecast.mmd` |
-| **Gambar 5.4** | Excel DMA 3×3 (tabel S′, S″, at, bt, Ft, et) | Screenshot sheet **DMA 3x3** di `interval-keyakinan-forecast.xlsx` (bagian historis) |
-| **Gambar 5.5** | Excel DMA 4×4 | Screenshot sheet **DMA 4x4** |
-| **Gambar 5.6** | Excel DES α=0,3 | Screenshot sheet **Kunci sistem** di `des-alpha-03-pp.xlsx` |
-| **Gambar 5.7** | Excel DES α=0,4 | Screenshot sheet **DES 0,4** di `interval-keyakinan-forecast.xlsx` |
-| **Gambar 5.8** | Excel regresi linear (t, Dt, Ft, et, a, b) | Screenshot sheet **Regresi Linear** |
-| **Gambar 5.9** | Tabel perbandingan MAPE/MSE lima metode | Tabel Word (angka di bawah) atau screenshot kartu **Perbandingan Metode** *setelah* tabel Excel |
-| **Gambar 5.10** | Interval keyakinan 95% (contoh DMA 3×3 Agu–Okt 2026) | Screenshot prediksi sheet **DMA 3x3** atau **Ringkasan 3 bulan** |
-| **Gambar 5.11** | Antarmuka komparasi metode di sistem | File lama `gambar-5-4-komparasi-forecast.png` |
-| **Gambar 5.12** | Antarmuka stok keluar & pelanggan | File lama `gambar-5-5-sales-order-customer.png` |
+Bab ini tidak hanya menampilkan antarmuka sistem informasi, melainkan menguji apakah rumus peramalan yang dijalankan program sama dengan hitungan manual pada Microsoft Excel. Pengujian memakai data demand aktual kategori PP sebanyak 19 bulan. Lima metode yang diuji adalah Double Moving Average 3×3, Double Moving Average 4×4, Double Exponential Smoothing dengan α = 0,3, Double Exponential Smoothing dengan α = 0,4, dan regresi linear. Setiap metode dicontohkan minimal satu langkah perhitungan lengkap, kemudian MAPE dan MSE dibandingkan dengan keluaran sistem.
 
-Caption Word (salin):
+### 5.2.1 Analisis Kebutuhan Peramalan dan Dashboard
 
-- *Gambar 5.3 Alur Pemrosesan Data Transaksi dan Perhitungan Forecasting*
-- *Gambar 5.4 Validasi Perhitungan DMA 3×3 pada Microsoft Excel (Kategori PP)*
-- *Gambar 5.5 Validasi Perhitungan DMA 4×4 pada Microsoft Excel (Kategori PP)*
-- *Gambar 5.6 Validasi Perhitungan DES α=0,3 pada Microsoft Excel (Kategori PP)*
-- *Gambar 5.7 Validasi Perhitungan DES α=0,4 pada Microsoft Excel (Kategori PP)*
-- *Gambar 5.8 Validasi Perhitungan Regresi Linear pada Microsoft Excel (Kategori PP)*
-- *Gambar 5.9 Perbandingan MAPE dan MSE Lima Metode Peramalan (Kategori PP)*
-- *Gambar 5.10 Interval Keyakinan 95% Prediksi DMA 3×3 untuk Agustus–Oktober 2026*
-- *Gambar 5.11 Antarmuka Modul Komparasi Metode Forecasting pada Sistem*
-- *Gambar 5.12 Antarmuka Pengelolaan Data Transaksi Sales Order dan Pelanggan Manufaktur*
+CV. Flamboyant Plastik menyalurkan gilingan plastik ke pabrik manufaktur. Volume permintaan tidak tetap dari bulan ke bulan. Pada kategori PP, demand terendah tercatat 118,387 ton dan demand tertinggi 315,227 ton selama 19 periode pengamatan. Jika bagian sales dan purchasing hanya melihat stok akhir hari atau kebiasaan pengadaan sebelumnya, keputusan menjadi reaktif. Keterlambatan beli ke supplier grinding berisiko kekurangan barang, sedangkan pembelian berlebih menumpuk stok dan menahan modal. Oleh sebab itu peramalan demand diperlukan. Tujuannya adalah menghitung kebutuhan periode berikutnya dari pola historis, bukan dari tebakan.
 
-Jika Gambar 5.1–5.2 sudah terpakai untuk hal lain, **jangan geser 5.3**. Yang digeser hanya antarmuka lama (dahulu 5.4 dan 5.5 menjadi 5.11 dan 5.12).
+Peramalan yang hanya dikerjakan sekali di lembar kerja tidak memadai untuk operasi bulanan. Data stok keluar terus bertambah, metode yang paling akurat dapat berbeda antar kategori barang, dan hasilnya perlu dibaca bersama oleh sales dan manajer. Dashboard forecast dibangun agar data demand terbarui dari transaksi stok keluar yang sah, lima metode dihitung dengan persamaan yang sama dengan Excel, metode terbaik dipilih berdasarkan MAPE terendah, serta ramalan beserta interval keyakinan dapat dibaca tanpa menyusun ulang spreadsheet. Dengan demikian sistem informasi tidak menggantikan analisis; sistem menanamkan analisis itu ke dalam pekerjaan harian.
 
----
+Alur dari pencatatan transaksi sampai perhitungan lima metode peramalan disajikan pada Gambar 5.3. Demand historis berasal dari stok keluar nyata (bukan mix stok dan bukan koreksi setel nol), ditambah input manual atau impor Excel bila diperlukan. Perhitungan dilakukan per kategori sehingga varian produk dalam kelompok yang sama digabung.
 
-## 5.x Analisis kebutuhan peramalan dan dashboard
+**[Sisipkan Gambar 5.3 di sini]**
 
-*(Letak: awal subbab hasil forecast, **sebelum** screenshot sistem.)*
+*Gambar 5.3 Alur Pemrosesan Data Transaksi dan Perhitungan Forecasting*
 
-Permintaan gilingan plastik pada CV. Flamboyant Plastik bersifat fluktuatif antar bulan. Pada kategori PP, demand aktual berkisar dari 118,387 ton hingga 315,227 ton dalam 19 bulan pengamatan. Fluktuasi tersebut menyulitkan bagian sales dan purchasing jika hanya mengandalkan stok akhir hari atau intuisi. Keterlambatan pengadaan bahan dari supplier grinding berisiko stockout, sedangkan pembelian berlebih berisiko menumpuk stok. Oleh karena itu diperlukan **peramalan demand** agar kuantitas pengadaan pada periode berikutnya dapat dihitung dari pola historis, bukan dari tebakan.
+Data yang dipakai pada validasi manual dan pada sistem ditampilkan pada Tabel 5.1. Baris dengan Dt ≤ 0 tidak diikutkan karena rumus MAPE membagi galat dengan Dt.
 
-Peramalan saja tidak cukup jika hasilnya hanya dihitung sekali di Excel. Keputusan operasional diulang setiap bulan, melibatkan lebih dari satu metode, dan harus dapat diawasi oleh sales maupun manajer. **Dashboard forecast** dipakai agar (1) data demand terbarui dari stok keluar nyata, (2) lima metode dihitung dengan rumus yang sama dengan Excel, (3) metode terbaik dipilih secara objektif melalui MAPE, dan (4) hasil ramalan beserta interval keyakinan dapat dibaca tanpa mengulang penyusunan spreadsheet. Dengan demikian sistem informasi tidak menggantikan analisis, melainkan menanamkan analisis tersebut ke dalam operasi harian.
+**Tabel 5.1 Demand aktual kategori PP (ton)**
 
-Validasi dilakukan dengan menghitung ulang minimal satu langkah penuh setiap metode di Microsoft Excel, kemudian membandingkannya dengan keluaran sistem. Persamaan di sistem disalin dari rumus Excel; yang diuji adalah kesamaan angka, bukan sekadar kemiripan tampilan.
+| t | Periode | Dt | t | Periode | Dt |
+|---|---|---|---|---|---|
+| 1 | Jan 2025 | 222,850 | 11 | Nov 2025 | 118,387 |
+| 2 | Feb 2025 | 189,945 | 12 | Des 2025 | 243,005 |
+| 3 | Mar 2025 | 138,570 | 13 | Jan 2026 | 155,393 |
+| 4 | Apr 2025 | 193,364 | 14 | Feb 2026 | 126,414 |
+| 5 | Mei 2025 | 170,681 | 15 | Mar 2026 | 138,323 |
+| 6 | Jun 2025 | 124,648 | 16 | Apr 2026 | 191,232 |
+| 7 | Jul 2025 | 155,551 | 17 | Mei 2026 | 156,302 |
+| 8 | Agu 2025 | 196,665 | 18 | Jun 2026 | 123,633 |
+| 9 | Sep 2025 | 130,350 | 19 | Jul 2026 | 147,642 |
+| 10 | Okt 2025 | 315,227 | | | |
 
-**Letak Gambar 5.3:** setelah dua paragraf di atas, sebelum tabel data. Kalimat pengantar:
+Jumlah Dt pada 19 bulan tersebut adalah 3.238,182 ton. Persamaan MAPE dan MSE pada sistem dan pada Excel adalah
 
-> Alur pemrosesan data dari pencatatan stok keluar hingga perhitungan lima metode peramalan disajikan pada Gambar 5.3.
+MAPE = rata-rata |Dt − Ft| / Dt × 100%, hanya untuk Dt > 0,
 
----
+MSE = rata-rata (Dt − Ft)² pada baris yang sama.
 
-## Data yang dipakai (tulis sebagai tabel Word, bukan screenshot)
+### 5.2.2 Validasi Double Moving Average 3×3
 
-Kategori **PP**, satuan **ton**, n = 19, ΣDt = 3.238,182.
+Metode DMA 3×3 mengikuti rumus Brown. Rata-rata bergerak pertama dan kedua, level, tren, serta ramalan satu langkah dinyatakan sebagai berikut.
 
-| t | Periode | Dt (ton) |
-|---|---|---|
-| 1 | Jan 2025 | 222,850 |
-| 2 | Feb 2025 | 189,945 |
-| 3 | Mar 2025 | 138,570 |
-| 4 | Apr 2025 | 193,364 |
-| 5 | Mei 2025 | 170,681 |
-| 6 | Jun 2025 | 124,648 |
-| … | … | … |
-| 19 | Jul 2026 | 147,642 |
+S′t = (Xt + Xt−1 + Xt−2) / 3
 
-Kalimat:
+S″t = (S′t + S′t−1 + S′t−2) / 3
 
-> Data demand aktual kategori PP yang digunakan pada validasi manual dan pada sistem ditampilkan pada Tabel 5.x. Baris Dt ≤ 0 tidak dipakai karena rumus MAPE membagi dengan Dt.
+at = 2S′t − S″t
 
----
+bt = 2/(3−1) × (S′t − S″t) = S′t − S″t
 
-## 5.x.1 Double Moving Average 3×3
+Ft+1 = at + bt
 
-Persamaan sistem (Brown), sama dengan Excel:
+Contoh hitungan manual diambil pada periode ke-5 untuk meramal periode ke-6. Nilai S′ pada tiga periode yang diperlukan adalah
 
-\[
-S'_t = \frac{X_t+X_{t-1}+X_{t-2}}{3},\quad
-S''_t = \frac{S'_t+S'_{t-1}+S'_{t-2}}{3}
-\]
+S′3 = (222,850 + 189,945 + 138,570) / 3 = 183,788
 
-\[
-a_t = 2S'_t-S''_t,\quad
-b_t = \frac{2}{3-1}(S'_t-S''_t),\quad
-F_{t+1}=a_t+b_t
-\]
+S′4 = (189,945 + 138,570 + 193,364) / 3 = 173,960
 
-Contoh hitungan manual **satu langkah lengkap** (periode t = 5 → ramalan t = 6):
+S′5 = (138,570 + 193,364 + 170,681) / 3 = 167,538
 
-\[
-S'_3=\frac{222{,}850+189{,}945+138{,}570}{3}=183{,}788
-\]
+Sehingga
 
-\[
-S'_4=\frac{189{,}945+138{,}570+193{,}364}{3}=173{,}960
-\]
+S″5 = (183,788 + 173,960 + 167,538) / 3 = 175,095
 
-\[
-S'_5=\frac{138{,}570+193{,}364+170{,}681}{3}=167{,}538
-\]
+a5 = 2 × 167,538 − 175,095 = 159,981
 
-\[
-S''_5=\frac{183{,}788+173{,}960+167{,}538}{3}=175{,}095
-\]
+b5 = 167,538 − 175,095 = −7,557
 
-\[
-a_5=2(167{,}538)-175{,}095=159{,}981
-\]
+F6 = 159,981 + (−7,557) = 152,424 ton.
 
-\[
-b_5=1\times(167{,}538-175{,}095)=-7{,}557
-\]
+Demand aktual Juni 2025 (t = 6) sebesar 124,648 ton, maka galat e6 = 124,648 − 152,424 = −27,776. Nilai F6 hasil Excel sama dengan nilai yang dihitung sistem. Setelah seluruh ramalan one-step dihitung, MAPE DMA 3×3 pada kategori PP adalah 33,91% dan MSE sebesar 5.874,11. Metode ini mengikuti pola data, namun galat persentasenya masih lebih tinggi daripada regresi linear. Rincian kolom S′, S″, at, bt, Ft, dan et pada Excel disajikan pada Gambar 5.4.
 
-\[
-F_6=159{,}981+(-7{,}557)=152{,}424
-\]
+**[Sisipkan Gambar 5.4 di sini — screenshot sheet DMA 3x3, bagian historis, file interval-keyakinan-forecast.xlsx]**
 
-Dt aktual Juni 2025 = 124,648 ton, sehingga \(e_6=124{,}648-152{,}424=-27{,}776\).
+*Gambar 5.4 Validasi Perhitungan DMA 3×3 pada Microsoft Excel (Kategori PP)*
 
-Kalimat pembahasan:
+### 5.2.3 Validasi Double Moving Average 4×4
 
-> Perhitungan DMA 3×3 pada Excel untuk periode ke-5 menghasilkan \(F_6=152{,}424\) ton. Nilai yang sama diperoleh pada mesin forecast sistem. Setelah seluruh baris one-step dihitung, MAPE DMA 3×3 kategori PP adalah **33,91%** dan MSE **5.874,11**. Hasil tersebut menunjukkan bahwa metode ini mengikuti pola data, tetapi galat persentase masih lebih tinggi daripada regresi linear.
+DMA 4×4 memakai rumus Brown yang sama dengan lebar jendela n = 4, sehingga
 
-**Letak Gambar 5.4:** tepat setelah contoh \(F_6\).
+bt = 2/(4−1) × (S′t − S″t) = (2/3) × (S′t − S″t)
 
-> Rincian kolom \(S'\), \(S''\), \(a_t\), \(b_t\), \(F_t\), dan \(e_t\) pada Excel disajikan pada Gambar 5.4.
+Ft+1 = at + bt.
 
----
+Karena S″ membutuhkan empat nilai S′, pasangan level dan tren lengkap baru tersedia pada periode ke-7. Satu langkah manual pada t = 7 untuk meramal t = 8 menghasilkan
 
-## 5.x.2 Double Moving Average 4×4
+S′7 = 161,061  S″7 = 169,300
 
-Persamaan sama, n = 4:
+a7 = 2 × 161,061 − 169,300 = 152,822
 
-\[
-b_t=\frac{2}{4-1}(S'_t-S''_t)=\frac{2}{3}(S'_t-S''_t),\quad F_{t+1}=a_t+b_t
-\]
+b7 = (2/3) × (161,061 − 169,300) = −5,493
 
-Contoh **satu langkah** pada t = 7 (S″ pertama lengkap) untuk meramal t = 8:
+F8 = 152,822 − 5,493 = 147,330 ton.
 
-\[
-S'_7=161{,}061,\quad S''_7=169{,}300
-\]
+Demand aktual Agustus 2025 sebesar 196,665 ton. MAPE DMA 4×4 pada sistem adalah 36,46% dan MSE sebesar 5.976,92, sama dengan Excel. Jendela 4×4 sedikit lebih buruk daripada DMA 3×3 pada data PP, sehingga metode ini tidak terpilih pada mode Auto. Perhitungan Excel DMA 4×4 disajikan pada Gambar 5.5.
 
-\[
-a_7=2(161{,}061)-169{,}300=152{,}822
-\]
+**[Sisipkan Gambar 5.5 di sini — screenshot sheet DMA 4x4]**
 
-\[
-b_7=\frac{2}{3}(161{,}061-169{,}300)=-5{,}493
-\]
+*Gambar 5.5 Validasi Perhitungan DMA 4×4 pada Microsoft Excel (Kategori PP)*
 
-\[
-F_8=152{,}822-5{,}493=147{,}330
-\]
+### 5.2.4 Validasi Double Exponential Smoothing α = 0,3
 
-Dt Agustus 2025 = 196,665 ton. MAPE sistem DMA 4×4 = **36,46%**, MSE = **5.976,92**.
+Double Exponential Smoothing Brown diinisialisasi dengan S′1 = S″1 = X1. Persamaan yang dijalankan sistem, dan yang ditulis di Excel, adalah
 
-Kalimat:
+S′t = α Xt + (1 − α) S′t−1
 
-> DMA 4×4 memakai jendela yang lebih panjang sehingga \(S''\) baru tersedia pada periode ke-7. Satu langkah manual menghasilkan \(F_8=147{,}330\) ton, sesuai Excel dan sistem. MAPE 36,46% sedikit lebih buruk daripada DMA 3×3 pada data PP, sehingga jendela 4×4 tidak dipilih sebagai metode Auto.
+S″t = α S′t + (1 − α) S″t−1
 
-**Letak Gambar 5.5:** setelah paragraf itu.
+at = 2S′t − S″t
 
----
+bt = [α / (1 − α)] × (S′t − S″t)
 
-## 5.x.3 Double Exponential Smoothing α = 0,3
+Ft = at−1 + bt−1.
 
-Persamaan sistem:
+Pada α = 0,3, faktor tren α/(1 − α) = 0,3/0,7. Periode pertama memakai Dt = 222,850 sehingga S′1 = S″1 = 222,850, a1 = 222,850, dan b1 = 0. Kolom Ft dan et pada periode 1 dikosongkan, bukan diisi nol.
 
-\[
-S'_1=S''_1=X_1
-\]
+Satu langkah lengkap pada periode 2 dihitung sebagai berikut.
 
-\[
-S'_t=\alpha X_t+(1-\alpha)S'_{t-1},\quad
-S''_t=\alpha S'_t+(1-\alpha)S''_{t-1}
-\]
+F2 = a1 + b1 = 222,850
 
-\[
-a_t=2S'_t-S''_t,\quad
-b_t=\frac{\alpha}{1-\alpha}(S'_t-S''_t),\quad
-F_t=a_{t-1}+b_{t-1}
-\]
+S′2 = 0,3 × 189,945 + 0,7 × 222,850 = 212,979
 
-α = 0,3 sehingga \(\alpha/(1-\alpha)=0{,}3/0{,}7\). **Period 1:** \(S'=S''=222{,}850\), \(a_1=222{,}850\), \(b_1=0\), \(F_1\) kosong.
+S″2 = 0,3 × 212,979 + 0,7 × 222,850 = 219,889
 
-Period 2 (satu langkah penuh):
+a2 = 2 × 212,979 − 219,889 = 206,068
 
-\[
-F_2=a_1+b_1=222{,}850
-\]
+b2 = (0,3/0,7) × (212,979 − 219,889) = −2,961
 
-\[
-S'_2=0{,}3(189{,}945)+0{,}7(222{,}850)=212{,}979
-\]
+e2 = 189,945 − 222,850 = −32,905
 
-\[
-S''_2=0{,}3(212{,}979)+0{,}7(222{,}850)=219{,}889
-\]
+Pada periode 3, at tidak boleh meniru nilai periode 2. Perhitungan pada baris yang sama memberi a3 = 170,193 dan F3 = a2 + b2 = 203,107. Setelah 18 baris et (t = 2 sampai t = 19) dihitung, MAPE DES α = 0,3 adalah 29,43% dan MSE sebesar 4.094,53. Angka tersebut sama pada Excel dan pada sistem. Validasi lengkap kolom S′, S″, at, bt, Ft, dan et disajikan pada Gambar 5.6.
 
-\[
-a_2=2(212{,}979)-219{,}889=206{,}068,\quad
-b_2=\frac{0{,}3}{0{,}7}(212{,}979-219{,}889)=-2{,}961
-\]
+**[Sisipkan Gambar 5.6 di sini — screenshot des-alpha-03-pp.xlsx sheet Kunci sistem, termasuk MAPE 29,43 dan MSE 4.094,53]**
 
-\[
-e_2=189{,}945-222{,}850=-32{,}905
-\]
+*Gambar 5.6 Validasi Perhitungan DES α=0,3 pada Microsoft Excel (Kategori PP)*
 
-Period 3: \(a_3=170{,}193\) (bukan meniru \(a_2\)). \(F_3=a_2+b_2=203{,}107\). MAPE DES 0,3 = **29,43%**, MSE = **4.094,53** (18 baris et, t = 2…19).
+### 5.2.5 Validasi Double Exponential Smoothing α = 0,4
 
-Kalimat:
+Persamaan DES α = 0,4 identik dengan subbab sebelumnya, hanya α berubah sehingga α/(1 − α) = 0,4/0,6. Periode 1 tetap F1 kosong dan b1 = 0. Satu langkah pada periode 2 dan 3 adalah
 
-> Inisialisasi Brown memakai \(S'_1=S''_1=X_1\). Kesalahan yang sering terjadi di Excel adalah menyalin \(a_t\) periode sebelumnya, sehingga \(F_t\) bergeser. Setelah rumus \(a_t=2S'_t-S''_t\) dihitung pada baris yang sama, MAPE Excel sama dengan sistem, yaitu 29,43%.
+F2 = 222,850
 
-**Letak Gambar 5.6:** screenshot `des-alpha-03-pp.xlsx` sheet **Kunci sistem** (MAPE 29,43 dan MSE 4.094,53 terlihat di bawah tabel).
+S′2 = 0,4 × 189,945 + 0,6 × 222,850 = 209,688
 
----
+S″2 = 0,4 × 209,688 + 0,6 × 222,850 = 217,585
 
-## 5.x.4 Double Exponential Smoothing α = 0,4
+a2 = 201,791  b2 = −5,265  e2 = −32,905
 
-Rumus identik, α = 0,4 sehingga \(\alpha/(1-\alpha)=0{,}4/0{,}6\). Period 1 sama: \(F_1\) kosong, \(b_1=0\).
+F3 = a2 + b2 = 196,526 ton.
 
-Period 2:
+MAPE DES α = 0,4 pada kategori PP adalah 32,75% dan MSE sebesar 4.901,83. Nilai α yang lebih besar membuat ramalan lebih peka terhadap data terbaru, tetapi pada data PP galatnya lebih tinggi daripada α = 0,3. Oleh karena itu α = 0,3 lebih sesuai untuk kategori ini. Perhitungan Excel DES α = 0,4 disajikan pada Gambar 5.7.
 
-\[
-F_2=222{,}850
-\]
+**[Sisipkan Gambar 5.7 di sini — screenshot sheet DES 0,4]**
 
-\[
-S'_2=0{,}4(189{,}945)+0{,}6(222{,}850)=209{,}688
-\]
+*Gambar 5.7 Validasi Perhitungan DES α=0,4 pada Microsoft Excel (Kategori PP)*
 
-\[
-S''_2=0{,}4(209{,}688)+0{,}6(222{,}850)=217{,}585
-\]
+### 5.2.6 Validasi Regresi Linear
 
-\[
-a_2=201{,}791,\quad b_2=-5{,}265,\quad e_2=-32{,}905
-\]
+Regresi linear memakai nomor periode t = 1, 2, …, n, sama dengan fungsi INTERCEPT dan SLOPE pada Excel. Persamaan ramalan historis adalah
 
-Period 3: \(F_3=a_2+b_2=196{,}526\). MAPE DES 0,4 = **32,75%**, MSE = **4.901,83**.
+Ft = a + b · t
 
-Kalimat:
+dengan
 
-> Alpha yang lebih besar membuat ramalan lebih peka terhadap data terbaru. Pada kategori PP, DES α=0,4 menghasilkan MAPE 32,75%, lebih tinggi daripada α=0,3 (29,43%), sehingga α=0,3 lebih sesuai untuk data ini.
+b = Σ(t − t̄)(Dt − D̄) / Σ(t − t̄)²
 
-**Letak Gambar 5.7:** sheet **DES 0,4**.
+a = D̄ − b · t̄.
 
----
+Σ(t − t̄)² adalah jumlah kuadrat selisih nomor periode terhadap rata-ratanya, bukan jumlah demand. Untuk n = 19 diperoleh t̄ = 10 dan Σ(t − t̄)² = 570. Hasil perhitungan Excel dan sistem adalah a = 190,966 dan b = −2,054. Satu langkah pada t = 1 memberikan
 
-## 5.x.5 Regresi linear (t = 1 … n)
+F1 = 190,966 + (−2,054) × 1 = 188,912 ton.
 
-Persamaan sistem sama dengan `INTERCEPT` / `SLOPE` Excel:
+MAPE regresi linear adalah 19,82% dan MSE sebesar 2.229,26, dihitung pada seluruh 19 periode dengan Dt > 0. MAPE ini terendah di antara lima metode pada kategori PP. Tabel t, Dt, Ft, dan et pada Excel disajikan pada Gambar 5.8.
 
-\[
-\hat{Y}_t=a+b\cdot t,\quad t=1,2,\ldots,n
-\]
+**[Sisipkan Gambar 5.8 di sini — screenshot sheet Regresi Linear]**
 
-\[
-b=\frac{\sum(t-\bar t)(D_t-\bar D)}{\sum(t-\bar t)^2},\quad
-a=\bar D-b\cdot\bar t
-\]
+*Gambar 5.8 Validasi Perhitungan Regresi Linear pada Microsoft Excel (Kategori PP)*
 
-Untuk n = 19: \(\bar t=10\), \(\sum(t-\bar t)^2=570\). Hasil sistem: **a = 190,966**, **b = −2,054**.
+### 5.2.7 Perbandingan Akurasi dan Pemilihan Metode Auto
 
-Satu langkah (t = 1):
+Ringkasan MAPE dan MSE kelima metode pada kategori PP disajikan pada Tabel 5.2.
 
-\[
-F_1=190{,}966+(-2{,}054)(1)=188{,}912\text{ ton}
-\]
+**Tabel 5.2 Perbandingan MAPE dan MSE lima metode peramalan (kategori PP)**
 
-MAPE = **19,82%**, MSE = **2.229,26** (seluruh 19 periode, Dt > 0).
-
-Kalimat:
-
-> \(\sum(t-\bar t)^2\) mengukur sebaran nomor periode, bukan jumlah demand. Nilai 570 dipakai sebagai penyebut slope dan sebagai bagian rumus interval prediksi. Intercept dan slope Excel (`INTERCEPT`, `SLOPE`) sama dengan sistem. MAPE 19,82% terendah di antara lima metode pada kategori PP, sehingga mode Auto memilih regresi linear.
-
-**Letak Gambar 5.8:** sheet **Regresi Linear**.
-
----
-
-## 5.x.6 Perbandingan metode dan pemilihan Auto
-
-| Metode | MAPE | MSE | Terpilih Auto? |
+| Metode | MAPE (%) | MSE | Keterangan |
 |---|---|---|---|
-| DMA 3×3 | 33,91% | 5.874,11 | Tidak |
-| DMA 4×4 | 36,46% | 5.976,92 | Tidak |
-| DES α=0,3 | 29,43% | 4.094,53 | Tidak |
-| DES α=0,4 | 32,75% | 4.901,83 | Tidak |
-| Regresi linear | **19,82%** | **2.229,26** | **Ya** |
+| DMA 3×3 | 33,91 | 5.874,11 | Tidak terpilih |
+| DMA 4×4 | 36,46 | 5.976,92 | Tidak terpilih |
+| DES α = 0,3 | 29,43 | 4.094,53 | Tidak terpilih |
+| DES α = 0,4 | 32,75 | 4.901,83 | Tidak terpilih |
+| Regresi linear | 19,82 | 2.229,26 | Terpilih pada mode Auto |
 
-Kalimat:
+Sistem tidak menetapkan metode secara subjektif. Mode Auto menghitung kelima rumus, kemudian memilih MAPE terendah. Pada kategori PP regresi linear terpilih. Perbandingan ini perlu ditampilkan karena pengguna harus melihat mengapa suatu metode dipakai, bukan hanya menerima satu angka ramalan. Ringkasan pada Tabel 5.2 sama dengan kartu perbandingan metode pada sistem, seperti ditunjukkan pada Gambar 5.9.
 
-> Sistem tidak menetapkan metode secara subjektif. Mode Auto menghitung kelima rumus, lalu memilih MAPE terendah. Pada kategori PP, regresi linear terpilih. Dashboard menampilkan perbandingan itu agar pengguna melihat mengapa suatu metode dipakai, bukan hanya angka ramalan.
+**[Sisipkan Gambar 5.9 di sini — tabel Word di atas sudah cukup; boleh ditambah screenshot kartu Perbandingan Metode di sistem sebagai bukti, bukan pengganti Tabel 5.2]**
 
-**Letak Gambar 5.9:** tabel di atas (Word) **lalu** boleh screenshot kartu perbandingan di sistem sebagai bukti implementasi, bukan sebagai pengganti tabel.
+*Gambar 5.9 Perbandingan MAPE dan MSE Lima Metode Peramalan (Kategori PP)*
 
----
+### 5.2.8 Interval Keyakinan 95%
 
-## 5.x.7 Interval keyakinan 95%
+Selain titik ramalan Ft, sistem menampilkan interval keyakinan 95% pada grafik prediksi. Interval ini bukan MAPE. Rumusnya adalah
 
-Bukan MAPE. Pita prediksi di sekitar \(F_{t+h}\):
+batas bawah = max(0 ; Ft+h − 1,96 × SEh)
 
-\[
-\text{bawah}=\max(0,\; F_{t+h}-1{,}96\cdot SE_h),\quad
-\text{atas}=F_{t+h}+1{,}96\cdot SE_h
-\]
+batas atas = Ft+h + 1,96 × SEh.
 
-DMA/DES: \(SE_h=\sigma\sqrt{h}\), \(\sigma=\) `STDEV.S(et)`.  
-Regresi: \(SE_h=\sigma\sqrt{1+1/n+(t_h-\bar t)^2/\sum(t-\bar t)^2}\), \(t_h=n+h\).
+Nilai 1,96 adalah z-score sebaran normal untuk tingkat keyakinan 95%. Batas bawah dipotong di nol karena demand tidak boleh negatif. SE adalah galat baku ramalan. Pada DMA dan DES, SEh = σ √h dengan σ = STDEV.S(et) dan h = 1, 2, 3, … sesuai jarak bulan ramalan dari data terakhir. Pada regresi linear,
 
-Contoh **DMA 3×3**, data terakhir Juli 2026, h = 2 (September 2026):
+SEh = σ √[1 + 1/n + (th − t̄)² / Σ(t − t̄)²],
 
-\(F=108{,}57\) ton, bawah = **0**, atas = **328,96** ton (sama dengan tooltip grafik).
+dengan th = n + h.
 
-Kalimat:
+Sebagai contoh, DMA 3×3 dengan data terakhir Juli 2026 memberi ramalan September 2026 (h = 2) sebesar 108,57 ton, batas bawah 0 ton, dan batas atas 328,96 ton. Hasil Excel sama dengan tooltip pada grafik sistem. Semakin jauh horizon, SEh pada DMA dan DES membesar seiring √h sehingga pita interval pada grafik melebar. Perhitungan interval untuk horizon tiga bulan disajikan pada Gambar 5.10.
 
-> Interval 95% menunjukkan rentang ketidakpastian ramalan. Pada DMA 3×3 bulan September 2026, batas bawah terpotong di nol karena demand tidak negatif, sedangkan batas atas 328,96 ton. Semakin jauh horizon (h makin besar), \(SE_h\) DMA/DES membesar seiring \(\sqrt{h}\), sehingga pita pada grafik melebar.
+**[Sisipkan Gambar 5.10 di sini — screenshot baris h=1 s.d. 3 sheet DMA 3x3 atau sheet Ringkasan 3 bulan]**
 
-**Letak Gambar 5.10:** screenshot baris h=1…3 sheet DMA 3×3 atau **Ringkasan 3 bulan**.
+*Gambar 5.10 Interval Keyakinan 95% Prediksi DMA 3×3 untuk Agustus–Oktober 2026*
 
----
+### 5.2.9 Implementasi pada Dashboard Sistem
 
-## 5.x.8 Implementasi pada dashboard *(baru di sini)*
+Setelah rumus tervalidasi di Excel, persamaan yang sama dijalankan pada modul Forecast Demand. Gambar 5.11 menampilkan hasil komparasi metode, nilai MAPE dan MSE, serta grafik ramalan beserta interval keyakinan. Kesamaan angka Excel dan sistem menunjukkan bahwa dashboard adalah sarana penyajian analisis, bukan pengganti perhitungan.
 
-Kalimat pengantar **Gambar 5.11**:
+**[Sisipkan Gambar 5.11 di sini — file docs/gambar-5-4-komparasi-forecast.png]**
 
-> Setelah rumus tervalidasi di Excel, persamaan yang sama dijalankan pada modul Forecast Demand. Gambar 5.11 menampilkan hasil komparasi metode, MAPE, MSE, dan grafik ramalan beserta interval keyakinan. Kesamaan angka Excel dan sistem menunjukkan bahwa dashboard merupakan sarana penyajian analisis, bukan pengganti perhitungan.
+*Gambar 5.11 Antarmuka Modul Komparasi Metode Forecasting pada Sistem*
 
-Kalimat **Gambar 5.12**:
+Data demand yang menjadi masukan peramalan berasal dari transaksi stok keluar (sales order) yang sah. Pengelolaan transaksi dan data pelanggan manufaktur disajikan pada Gambar 5.12.
 
-> Data demand yang menjadi masukan peramalan berasal dari transaksi stok keluar (sales order) yang sah, tanpa mix stok dan tanpa koreksi setel nol. Pengelolaan transaksi dan data pelanggan disajikan pada Gambar 5.12.
+**[Sisipkan Gambar 5.12 di sini — file docs/gambar-5-5-sales-order-customer.png]**
 
----
+*Gambar 5.12 Antarmuka Pengelolaan Data Transaksi Sales Order dan Pelanggan Manufaktur*
 
-## Kalimat penutup subbab (pembahasan)
-
-Pengujian menunjukkan dua hal. Pertama, kelima metode dapat dihitung ulang secara manual di Excel dan menghasilkan MAPE/MSE yang sama dengan sistem; dengan demikian implementasi tidak “kotak hitam”. Kedua, pada kategori PP regresi linear paling akurat (MAPE 19,82%), tetapi dashboard tetap menampilkan DMA dan DES karena kategori lain dapat menghasilkan urutan MAPE yang berbeda, dan pengguna perlu melihat perbandingan itu sebelum memutuskan pengadaan. Forecast menjawab pertanyaan “berapa ton yang perlu disiapkan bulan depan”; dashboard menjawab pertanyaan “dari mana angka itu berasal, seberapa besar galatnya, dan seberapa lebar intervalnya”.
+Pengujian pada subbab ini menunjukkan dua hal. Pertama, kelima metode dapat dihitung ulang secara manual di Excel dan menghasilkan MAPE serta MSE yang sama dengan sistem, sehingga implementasi bukan kotak hitam. Kedua, pada kategori PP regresi linear paling akurat dengan MAPE 19,82%, tetapi dashboard tetap menampilkan DMA dan DES karena kategori barang lain dapat menghasilkan urutan MAPE yang berbeda. Peramalan menjawab berapa ton yang perlu disiapkan pada periode berikutnya. Dashboard menjawab dari mana angka itu berasal, seberapa besar galatnya, dan seberapa lebar interval keyakinannya.
