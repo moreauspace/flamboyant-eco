@@ -277,9 +277,14 @@ const DemandForecast: React.FC = () => {
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [products, demandRows]);
 
-  const totalQuantity = useMemo(
-    () => demandRows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+  const demandRowsVisible = useMemo(
+    () => demandRows.filter((row) => Number(row.quantity) > 0),
     [demandRows]
+  );
+
+  const totalQuantity = useMemo(
+    () => demandRowsVisible.reduce((sum, row) => sum + Number(row.quantity), 0),
+    [demandRowsVisible]
   );
 
   const resetForm = () => {
@@ -357,7 +362,9 @@ const DemandForecast: React.FC = () => {
   };
 
   const toggleSelectAll = () => {
-    setSelectedIds((prev) => (prev.length === demandRows.length ? [] : demandRows.map((row) => row.id)));
+    setSelectedIds((prev) =>
+      (prev.length === demandRowsVisible.length ? [] : demandRowsVisible.map((row) => row.id))
+    );
   };
 
   const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -633,7 +640,7 @@ const DemandForecast: React.FC = () => {
       <div className="stats-grid">
         <div className="stat-card">
           <h3>Jumlah Baris</h3>
-          <div className="stat-value">{demandRows.length}</div>
+          <div className="stat-value">{demandRowsVisible.length}</div>
         </div>
         <div className="stat-card">
           <h3>Total Demand</h3>
@@ -642,7 +649,7 @@ const DemandForecast: React.FC = () => {
         </div>
         <div className="stat-card">
           <h3>Jenis Barang Tercatat</h3>
-          <div className="stat-value">{new Set(demandRows.map((row) => row.product_name)).size}</div>
+          <div className="stat-value">{new Set(demandRowsVisible.map((row) => row.product_name)).size}</div>
         </div>
       </div>
 
@@ -674,7 +681,7 @@ const DemandForecast: React.FC = () => {
 
         {loadingDemand ? (
           <div className="empty-state">Memuat data...</div>
-        ) : demandRows.length === 0 ? (
+        ) : demandRowsVisible.length === 0 ? (
           <div className="empty-state">Belum ada data demand. Tambahkan manual atau import file.</div>
         ) : (
           <table className="df-table">
@@ -683,7 +690,7 @@ const DemandForecast: React.FC = () => {
                 <th style={{ width: 40 }}>
                   <input
                     type="checkbox"
-                    checked={selectedIds.length === demandRows.length && demandRows.length > 0}
+                    checked={selectedIds.length === demandRowsVisible.length && demandRowsVisible.length > 0}
                     onChange={toggleSelectAll}
                   />
                 </th>
@@ -695,7 +702,7 @@ const DemandForecast: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {demandRows.map((row) => (
+              {demandRowsVisible.map((row) => (
                 <tr key={row.id}>
                   <td>
                     <input

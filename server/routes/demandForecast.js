@@ -94,9 +94,10 @@ router.get('/demand', (req, res) => {
   const productName = String(req.query.product_name || '').trim();
   const params = [];
   let sql = `SELECT id, product_name, record_date, quantity, unit, notes, created_at
-             FROM demand_history`;
+             FROM demand_history
+             WHERE quantity > 0`;
   if (productName) {
-    sql += ' WHERE product_name = ?';
+    sql += ' AND product_name = ?';
     params.push(productName);
   }
   sql += ' ORDER BY product_name ASC, record_date ASC';
@@ -109,7 +110,7 @@ router.get('/demand', (req, res) => {
     const data = (rows || []).map((row) => ({
       ...row,
       record_date: String(row.record_date).slice(0, 10),
-      quantity: Number(row.quantity) || 0
+      quantity: Number(row.quantity)
     }));
     res.json({ data });
   });
@@ -258,6 +259,7 @@ router.get('/history', (req, res) => {
 
   db.all(
     `SELECT product_name, record_date, quantity FROM demand_history
+     WHERE quantity > 0
      ORDER BY record_date ASC`,
     [],
     (err, rows) => {
@@ -274,7 +276,7 @@ router.get('/history', (req, res) => {
       const history = aggregateDemandByMonth(
         categoryRows.map((row) => ({
           date: String(row.record_date).slice(0, 10),
-          value: Number(row.quantity) || 0,
+          value: Number(row.quantity),
         }))
       );
 
@@ -312,6 +314,7 @@ router.post('/run', (req, res) => {
 
   db.all(
     `SELECT product_name, record_date, quantity FROM demand_history
+     WHERE quantity > 0
      ORDER BY record_date ASC`,
     [],
     (err, rows) => {
@@ -328,7 +331,7 @@ router.post('/run', (req, res) => {
       const series = aggregateDemandByMonth(
         categoryRows.map((row) => ({
           date: String(row.record_date).slice(0, 10),
-          value: Number(row.quantity) || 0,
+          value: Number(row.quantity),
         }))
       );
 

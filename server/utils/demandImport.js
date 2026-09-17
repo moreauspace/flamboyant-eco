@@ -375,7 +375,23 @@ const parseDemandWorkbook = (fileBase64, defaultUnit = 'ton') => {
   return extractRowsFromSheet(matrix, defaultUnit);
 };
 
-/** Hapus baris demand_history dengan tahun di luar rentang wajar (mis. 2093). */
+/** Hapus demand 0/negatif — Dt=0 merusak MAPE. */
+const cleanupZeroDemandRows = (db, callback) => {
+  const done = typeof callback === 'function' ? callback : () => {};
+  db.run(
+    'DELETE FROM demand_history WHERE quantity IS NULL OR quantity <= 0',
+    [],
+    function (err) {
+      if (err) return done(err);
+      const removed = this?.changes || 0;
+      if (removed > 0) {
+        console.log(`🧹 Menghapus ${removed} baris demand dengan Dt ≤ 0`);
+      }
+      done(null, removed);
+    }
+  );
+};
+
 const cleanupImplausibleDemandDates = (db, callback) => {
   const done = typeof callback === 'function' ? callback : () => {};
   const { minYear, maxYear } = getDemandYearBounds();
@@ -404,4 +420,5 @@ module.exports = {
   isPlausibleDemandYear,
   getDemandYearBounds,
   cleanupImplausibleDemandDates,
+  cleanupZeroDemandRows,
 };

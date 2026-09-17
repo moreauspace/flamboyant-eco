@@ -67,6 +67,7 @@ const aggregateDemandByMonth = (rows) => {
     const value = Number(row.value);
     if (!Number.isFinite(value)) return;
     const month = `${String(row.date).slice(0, 7)}-01`;
+    if (!(value > 0)) return;
     totals.set(month, (totals.get(month) || 0) + value);
   });
   return [...totals.entries()]
