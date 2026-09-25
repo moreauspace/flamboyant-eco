@@ -60,6 +60,7 @@ const {
   stringifyLotCuts,
   loadIncomingAndOutgoing,
   codesMatchStrict,
+  allocateStockCuts,
 } = require('../utils/stockAvailability');
 const {
   customerBillableAmount,
@@ -158,73 +159,6 @@ const fetchIncomingStocksForCut = (productName, supplierCodes, callback, options
     if (err) return callback(err);
     callback(null, lotsForCut || []);
   }, options);
-};
-
-const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
-  const totalAvailWeight = stocks.reduce((sum, row) => sum + (parseFloat(row.weight) || 0), 0);
-  const totalAvailKarung = stocks.reduce((sum, row) => sum + (parseInt(row.jumlah_karung, 10) || 0), 0);
-  const hasKarungStock = totalAvailKarung > 0;
-
-  if (cutWeight > totalAvailWeight + 0.0001) {
-    throw new Error(`Berat melebihi stok tersedia (${totalAvailWeight} kg)`);
-  }
-  if (hasKarungStock && cutKarung > totalAvailKarung) {
-    throw new Error(`Jumlah karung melebihi stok tersedia (${totalAvailKarung} karung)`);
-  }
-
-  const allocations = [];
-  let remainingWeight = cutWeight;
-  let remainingKarung = hasKarungStock ? cutKarung : 0;
-
-  stocks.forEach((stock, index) => {
-    const stockWeight = parseFloat(stock.weight) || 0;
-    const stockKarung = parseInt(stock.jumlah_karung, 10) || 0;
-    const isLast = index === stocks.length - 1;
-
-    let weightToCut;
-    let karungToCut;
-
-    if (isLast) {
-      weightToCut = remainingWeight;
-      karungToCut = hasKarungStock ? remainingKarung : 0;
-    } else if (totalAvailWeight > 0) {
-      const ratio = stockWeight / totalAvailWeight;
-      weightToCut = Math.min(remainingWeight, Math.round(cutWeight * ratio * 100) / 100, stockWeight);
-      if (hasKarungStock) {
-        karungToCut = Math.min(remainingKarung, Math.round(cutKarung * ratio), stockKarung);
-      } else {
-        karungToCut = 0;
-      }
-    } else {
-      weightToCut = 0;
-      karungToCut = 0;
-    }
-
-    weightToCut = Math.min(weightToCut, stockWeight);
-    if (hasKarungStock) {
-      karungToCut = Math.min(karungToCut, stockKarung);
-    } else {
-      karungToCut = 0;
-    }
-
-    if (weightToCut > 0 || karungToCut > 0) {
-      allocations.push({
-        id: stock.id,
-        code: stock.code,
-        cutWeight: weightToCut,
-        cutKarung: karungToCut,
-        pricePerKg: parseFloat(stock.price_per_kg) || 0
-      });
-      remainingWeight -= weightToCut;
-      remainingKarung -= karungToCut;
-    }
-  });
-
-  if (remainingWeight > 0.0001 || (hasKarungStock && remainingKarung > 0)) {
-    throw new Error('Gagal mengalokasikan pemotongan stok');
-  }
-
-  return allocations;
 };
 
 // Potong stok no longer mutates incoming_stock weights (avoids double-count with masuk-keluar).

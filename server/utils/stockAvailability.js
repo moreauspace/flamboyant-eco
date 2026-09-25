@@ -537,6 +537,7 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
 };
 
 const loadIncomingAndOutgoing = (callback) => {
+
   db.all(
     `SELECT id, goods_name, code, weight, jumlah_karung, price_per_kg, total_price,
             arrival_date, is_return_goods, return_type, created_at, supplier_name
@@ -963,6 +964,60 @@ const getProductBookBalance = (productName, callback) => {
   );
 };
 
+/**
+ * Alokasi potong kg + karung FIFO per lot.
+ * Pembagian proporsional bisa gagal meski total stok cukup
+ * (sisa kg/karung tidak muat di lot terakhir setelah pembulatan).
+ */
+const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
+  const lots = Array.isArray(stocks) ? stocks : [];
+  const wantWeight = Math.max(0, toNumber(cutWeight));
+  const wantKarung = Math.max(0, Math.round(toNumber(cutKarung)));
+  const totalAvailWeight = lots.reduce((sum, row) => sum + toNumber(row.weight), 0);
+  const totalAvailKarung = lots.reduce((sum, row) => sum + Math.max(0, Math.round(toNumber(row.jumlah_karung))), 0);
+  const hasKarungStock = totalAvailKarung > 0;
+
+  if (wantWeight > totalAvailWeight + 0.0001) {
+    throw new Error(`Berat melebihi stok tersedia (${roundKg(totalAvailWeight)} kg)`);
+  }
+  if (hasKarungStock && wantKarung > totalAvailKarung) {
+    throw new Error(`Jumlah karung melebihi stok tersedia (${totalAvailKarung} karung)`);
+  }
+
+  const allocations = [];
+  let remainingWeight = wantWeight;
+  let remainingKarung = hasKarungStock ? wantKarung : 0;
+
+  lots.forEach((stock) => {
+    if (remainingWeight <= 0.0001 && remainingKarung <= 0) return;
+
+    const stockWeight = toNumber(stock.weight);
+    const stockKarung = Math.max(0, Math.round(toNumber(stock.jumlah_karung)));
+    const weightToCut = Math.min(remainingWeight, stockWeight);
+    const karungToCut = hasKarungStock ? Math.min(remainingKarung, stockKarung) : 0;
+
+    if (weightToCut > 0.0001 || karungToCut > 0) {
+      allocations.push({
+        id: stock.id,
+        code: stock.code,
+        cutWeight: roundKg(weightToCut),
+        cutKarung: karungToCut,
+        pricePerKg: toNumber(stock.price_per_kg)
+      });
+      remainingWeight = roundKg(remainingWeight - weightToCut);
+      remainingKarung -= karungToCut;
+    }
+  });
+
+  if (remainingWeight > 0.0001 || (hasKarungStock && remainingKarung > 0)) {
+    throw new Error(
+      `Gagal mengalokasikan pemotongan stok (sisa ${roundKg(remainingWeight)} kg / ${remainingKarung} karung dari permintaan ${roundKg(wantWeight)} kg / ${wantKarung} karung)`
+    );
+  }
+
+  return allocations;
+};
+
 module.exports = {
   normalizeCode,
   normalizeName,
@@ -984,6 +1039,7 @@ module.exports = {
   aggregateStockInfoByCode,
   getProductAvailableWeight,
   getProductBookBalance,
+  allocateStockCuts,
   isZeroResetCustomer,
   formatReturnDisplayCode,
   isReturnIncomingLot,
