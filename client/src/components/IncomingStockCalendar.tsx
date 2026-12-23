@@ -437,14 +437,16 @@ const IncomingStockCalendar: React.FC = () => {
     (async () => {
       const { dpAwal } = await fetchSupplierDpFields(supplierName, supplierCode);
       if (cancelled || !dpAwal) return;
+      if (dpAutoLoadRef.current === dpKey) return;
 
       dpAutoLoadRef.current = dpKey;
       setFormData((prev) => {
         if (prev.supplier_name !== supplierName) return prev;
+        if (String(prev.dp_awal || '').trim()) return prev;
         return {
           ...prev,
           dp_awal: dpAwal,
-          sisa_dp: '0',
+          sisa_dp: prev.sisa_dp || '0',
         };
       });
     })();
@@ -936,8 +938,8 @@ const IncomingStockCalendar: React.FC = () => {
       ...prev,
       supplier_name: supplierName,
       supplier_code: supplierCode,
-      dp_awal: dpAwal,
-      sisa_dp: '0',
+      dp_awal: dpAwal || prev.dp_awal,
+      sisa_dp: dpAwal ? '0' : prev.sisa_dp,
     }));
   };
 
@@ -1264,6 +1266,15 @@ const IncomingStockCalendar: React.FC = () => {
     }
 
     return true;
+  };
+
+  const handleDpAwalChange = (raw: string) => {
+    const supplierName = String(formData.supplier_name || '').trim();
+    const supplierCode = String(formData.supplier_code || '').trim();
+    if (supplierName) {
+      dpAutoLoadRef.current = `${supplierName}::${supplierCode}`;
+    }
+    setFormData({ ...formData, dp_awal: formatIntegerRupiahInput(raw) });
   };
 
   const handleSisaDpChange = (raw: string) => {
@@ -2326,11 +2337,10 @@ const IncomingStockCalendar: React.FC = () => {
                     inputMode="numeric"
                     autoComplete="off"
                     value={formData.dp_awal}
-                    readOnly
-                    tabIndex={-1}
+                    onChange={(e) => handleDpAwalChange(e.target.value)}
                     placeholder="0"
-                    className="dp-money-input dp-readonly"
-                    title="Diisi otomatis dari menu DP Supplier"
+                    className="dp-money-input"
+                    title="Isi manual, atau biarkan terisi otomatis dari menu DP Supplier"
                   />
                 </div>
                 <div className="form-group">
