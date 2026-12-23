@@ -4,6 +4,12 @@
   "main": "cloudflare/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  "alias": {
+    "sqlite3": "./cloudflare/stubs/sqlite3.js",
+    "mysql2": "./cloudflare/stubs/mysql2.js",
+    "mysql2/promise": "./cloudflare/stubs/mysql2.js",
+    "iconv-lite": "./cloudflare/stubs/iconv-lite.js"
+  },
   "assets": {
     "directory": "./client/build",
     "binding": "ASSETS",

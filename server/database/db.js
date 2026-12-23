@@ -1,5 +1,14 @@
-require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.env') });
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+const onCloudflareWorker =
+  Boolean(globalThis.__FLAMBOYANT_WORKER) ||
+  Boolean(globalThis.__FLAMBOYANT_D1) ||
+  (typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers');
+
+if (onCloudflareWorker) {
+  module.exports = require('./db_d1');
+} else {
+const dotenvPath = require('path');
+require('dotenv').config({ path: dotenvPath.join(__dirname, '..', '..', '.env') });
+require('dotenv').config({ path: dotenvPath.join(__dirname, '..', '.env') });
 
 // Database adapter selection.
 // - MySQL (phpMyAdmin): set DB_TYPE=mysql atau DB_HOST di .env
@@ -371,4 +380,5 @@ if (!forceSqlite && hasMySqlEnv) {
     close: sqlite.close.bind(sqlite),
     adapterInfo: { type: 'sqlite', path: 'server/database/flamboyant.db' },
   };
+}
 }

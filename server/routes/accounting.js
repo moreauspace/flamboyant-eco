@@ -27,10 +27,17 @@ const accountingPost = require('../utils/accountingPost');
 
 const router = express.Router();
 
-const DB_IS_MYSQL =
-  (process.env.DB_TYPE || '').toLowerCase() === 'mysql' || Boolean(process.env.DB_HOST);
+const DB_IS_MYSQL = db.adapterInfo?.type === 'mysql';
 const sqlMonthExpr = (column) =>
   DB_IS_MYSQL ? `DATE_FORMAT(${column}, '%Y-%m')` : `strftime('%Y-%m', ${column})`;
+const attendanceUpsertSql = () =>
+  DB_IS_MYSQL
+    ? `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status = VALUES(status), plant_id = VALUES(plant_id)`
+    : `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(employee_id, date) DO UPDATE SET status = excluded.status, plant_id = excluded.plant_id`;
 
 const INCOME_CATEGORIES = ['Penjualan', 'Pendapatan Lain', 'Lain-lain'];
 const OUTCOME_CATEGORIES = [
@@ -930,9 +937,7 @@ router.put('/attendance', (req, res) => {
     }
 
     db.run(
-      `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE status = VALUES(status), plant_id = VALUES(plant_id)`,
+      attendanceUpsertSql(),
       [employee_id, emp.plant_id, date, status, req.user.id],
       function (upsertErr) {
         if (upsertErr) {
@@ -973,9 +978,7 @@ router.post('/attendance/mark-column', (req, res) => {
 
     employees.forEach((emp) => {
       db.run(
-        `INSERT INTO attendance (employee_id, plant_id, date, status, created_by)
-         VALUES (?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE status = VALUES(status), plant_id = VALUES(plant_id)`,
+        attendanceUpsertSql(),
         [emp.id, emp.plant_id, date, status, req.user.id],
         (upsertErr) => {
           if (upsertErr) console.error('Error mark-column attendance:', upsertErr);

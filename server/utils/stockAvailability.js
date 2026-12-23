@@ -536,27 +536,63 @@ const withRemainingStock = (incomingRows, outgoingRows) => {
   return adjusted;
 };
 
+let incomingOutgoingInflight = null;
+let remainingLotsInflight = null;
+
 const loadIncomingAndOutgoing = (callback) => {
-  db.all(
-    `SELECT id, goods_name, code, weight, jumlah_karung, price_per_kg, total_price,
-            arrival_date, is_return_goods, return_type, created_at, supplier_name
-     FROM incoming_stock
-     ORDER BY arrival_date ASC, id ASC`,
-    [],
-    (inErr, incomingRows) => {
-      if (inErr) return callback(inErr);
+  if (!incomingOutgoingInflight) {
+    incomingOutgoingInflight = new Promise((resolve, reject) => {
       db.all(
-        `SELECT product_name, supplier_code, weight, quantity, departure_date, lot_cuts
-         FROM outgoing_stock
-         WHERE COALESCE(bypass_warehouse, 0) = 0
-         ORDER BY departure_date ASC, id ASC`,
+        `SELECT id, goods_name, code, weight, jumlah_karung, price_per_kg, total_price,
+                arrival_date, is_return_goods, return_type, created_at, supplier_name
+         FROM incoming_stock
+         ORDER BY arrival_date ASC, id ASC`,
         [],
-        (outErr, outgoingRows) => {
-          if (outErr) return callback(outErr);
-          callback(null, incomingRows || [], outgoingRows || []);
+        (inErr, incomingRows) => {
+          if (inErr) return reject(inErr);
+          db.all(
+            `SELECT product_name, supplier_code, weight, quantity, departure_date, lot_cuts
+             FROM outgoing_stock
+             WHERE COALESCE(bypass_warehouse, 0) = 0
+             ORDER BY departure_date ASC, id ASC`,
+            [],
+            (outErr, outgoingRows) => {
+              if (outErr) return reject(outErr);
+              resolve([incomingRows || [], outgoingRows || []]);
+            }
+          );
         }
       );
-    }
+    }).finally(() => {
+      incomingOutgoingInflight = null;
+    });
+  }
+
+  incomingOutgoingInflight.then(
+    ([incomingRows, outgoingRows]) => callback(null, incomingRows, outgoingRows),
+    (err) => callback(err)
+  );
+};
+
+const getRemainingLots = (callback) => {
+  if (!remainingLotsInflight) {
+    remainingLotsInflight = new Promise((resolve, reject) => {
+      loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+        if (err) return reject(err);
+        try {
+          resolve(withRemainingStock(incomingRows || [], outgoingRows || []));
+        } catch (computeErr) {
+          reject(computeErr);
+        }
+      });
+    }).finally(() => {
+      remainingLotsInflight = null;
+    });
+  }
+
+  remainingLotsInflight.then(
+    (rows) => callback(null, rows),
+    (err) => callback(err)
   );
 };
 
@@ -981,6 +1017,7 @@ module.exports = {
   restoreIncomingWeightsFromOutgoing,
   fetchLotsWithRemainingForProduct,
   loadIncomingAndOutgoing,
+  getRemainingLots,
   aggregateStockInfoByCode,
   getProductAvailableWeight,
   getProductBookBalance,

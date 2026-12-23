@@ -4,13 +4,18 @@ const bodyParser = require('body-parser');
 const path = require('path');
 const fs = require('fs');
 const { getLanIpv4Addresses } = require('./utils/lan');
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const IS_WORKER =
+  Boolean(globalThis.__FLAMBOYANT_WORKER) ||
+  (typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers');
+if (!IS_WORKER) {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+}
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const HOST = process.env.HOST || '0.0.0.0';
-const SERVE_CLIENT = process.env.SERVE_CLIENT === 'true';
-const clientBuildPath = path.join(__dirname, '..', 'client', 'build');
+const SERVE_CLIENT = !IS_WORKER && process.env.SERVE_CLIENT === 'true';
+const clientBuildPath = IS_WORKER ? '' : path.join(__dirname, '..', 'client', 'build');
 
 function isPrivateLanHost(hostname) {
   return (
@@ -30,7 +35,9 @@ function isPublicTunnelHost(hostname) {
     host.endsWith('.ngrok.app') ||
     host.endsWith('.ngrok.io') ||
     host.endsWith('.loca.lt') ||
-    host.endsWith('.trycloudflare.com')
+    host.endsWith('.trycloudflare.com') ||
+    host.endsWith('.workers.dev') ||
+    host.endsWith('.pages.dev')
   );
 }
 
@@ -180,33 +187,37 @@ if (SERVE_CLIENT) {
 }
 
 // Start server
-const server = app.listen(PORT, HOST, () => {
-  const lanIps = getLanIpv4Addresses();
-  console.log('='.repeat(50));
-  console.log(`✅ Server berjalan di ${HOST}:${PORT}`);
-  if (SERVE_CLIENT) {
-    console.log(`✅ Mode LAN:    frontend + API di port ${PORT}`);
-    console.log(`✅ Lokal:       http://localhost:${PORT}`);
-    lanIps.forEach((ip) => {
-      console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}`);
-    });
-  } else {
-    console.log(`✅ Lokal:       http://localhost:${PORT}/api/health`);
-    lanIps.forEach((ip) => {
-      console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}/api/health`);
-    });
-    console.log('   Untuk akses WiFi, jalankan START_EVERYTHING.bat → pilih mode 2 (LAN)');
-  }
-  console.log('='.repeat(50));
-});
+if (IS_WORKER) {
+  app.listen(8080);
+} else {
+  const server = app.listen(PORT, HOST, () => {
+    const lanIps = getLanIpv4Addresses();
+    console.log('='.repeat(50));
+    console.log(`✅ Server berjalan di ${HOST}:${PORT}`);
+    if (SERVE_CLIENT) {
+      console.log(`✅ Mode LAN:    frontend + API di port ${PORT}`);
+      console.log(`✅ Lokal:       http://localhost:${PORT}`);
+      lanIps.forEach((ip) => {
+        console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}`);
+      });
+    } else {
+      console.log(`✅ Lokal:       http://localhost:${PORT}/api/health`);
+      lanIps.forEach((ip) => {
+        console.log(`✅ WiFi/LAN:    http://${ip}:${PORT}/api/health`);
+      });
+      console.log('   Untuk akses WiFi, jalankan START_EVERYTHING.bat → pilih mode 2 (LAN)');
+    }
+    console.log('='.repeat(50));
+  });
 
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`❌ Port ${PORT} sudah digunakan!`);
-    console.error('   Tutup aplikasi lain yang menggunakan port ini atau ubah PORT di .env');
-  } else {
-    console.error('❌ Error starting server:', err);
-  }
-  process.exit(1);
-});
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`❌ Port ${PORT} sudah digunakan!`);
+      console.error('   Tutup aplikasi lain yang menggunakan port ini atau ubah PORT di .env');
+    } else {
+      console.error('❌ Error starting server:', err);
+    }
+    process.exit(1);
+  });
+}
 

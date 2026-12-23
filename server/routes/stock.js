@@ -6,6 +6,7 @@ const { getJakartaToday } = require('../utils/dateUtils');
 const {
   getProductBookBalance,
   loadIncomingAndOutgoing,
+  getRemainingLots,
   withRemainingStock,
   isRegularIncomingLot,
   isReturnIncomingLot,
@@ -210,13 +211,13 @@ router.get('/stock/total', (req, res) => {
 // Get total return goods stock (sisa retur di gudang)
 router.get('/stock/total-return', (req, res) => {
   console.log('[STOCK/TOTAL-RETURN] Endpoint called');
-  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+  getRemainingLots((err, remainingLots) => {
     if (err) {
       console.error('[STOCK/TOTAL-RETURN] Error fetching return goods total:', err);
       return res.status(500).json({ error: 'Error mengambil total return goods' });
     }
 
-    const total = withRemainingStock(incomingRows || [], outgoingRows || [])
+    const total = (remainingLots || [])
       .filter((lot) => isRegularIncomingLot(lot) && isReturnIncomingLot(lot))
       .reduce((sum, lot) => sum + toNumber(lot.remaining_weight), 0);
 
@@ -244,13 +245,13 @@ router.get('/stock/total-factory-return', (req, res) => {
 
 // Get summary for return goods (sisa di gudang = masuk retur − bagian keluar)
 router.get('/stock/summary-return', (req, res) => {
-  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+  getRemainingLots((err, remainingLots) => {
     if (err) {
       console.error('Error fetching return goods summary:', err);
       return res.status(500).json({ error: 'Error mengambil summary return goods' });
     }
 
-    const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
+    const withRemaining = (remainingLots || [])
       .filter((lot) => isRegularIncomingLot(lot) && isReturnIncomingLot(lot));
 
     const byProduct = new Map();

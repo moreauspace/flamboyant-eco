@@ -58,7 +58,7 @@ const {
   formatReturnDisplayCode,
   isReturnIncomingLot,
   stringifyLotCuts,
-  loadIncomingAndOutgoing,
+  getRemainingLots,
   codesMatchStrict,
 } = require('../utils/stockAvailability');
 const {
@@ -1127,13 +1127,13 @@ router.get('/stock-info-by-code/:supplierCode', (req, res) => {
 
   console.log('Fetching stock info by supplier code:', decodedCode);
 
-  loadIncomingAndOutgoing((err, incomingRows, outgoingRows) => {
+  getRemainingLots((err, remainingLots) => {
     if (err) {
       console.error('Error fetching stock info by code:', err);
       return res.status(500).json({ error: 'Error mengambil data stock', details: err.message });
     }
 
-    const withRemaining = withRemainingStock(incomingRows || [], outgoingRows || [])
+    const withRemaining = (remainingLots || [])
       .filter((lot) => isRegularIncomingLot(lot))
       .filter((lot) => {
         const display = formatReturnDisplayCode(lot.code, isReturnIncomingLot(lot));
