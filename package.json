@@ -11,7 +11,10 @@
     "migrate-to-mysql": "node server/database/migrate-sqlite-to-mysql.js",
     "db:mysql-init": "node server/database/migrate-sqlite-to-mysql.js --init-schema",
     "build:client": "cd client && npm run build",
-    "lan": "npm run build:client && cross-env SERVE_CLIENT=true node server/index.js"
+    "lan": "npm run build:client && cross-env SERVE_CLIENT=true node server/index.js",
+    "d1:export": "node cloudflare/export-mysql-to-d1.mjs",
+    "d1:import": "wrangler d1 execute flamboyant --remote --file=cloudflare/flamboyant-d1.sql --yes",
+    "deploy": "npm run build:client && wrangler deploy"
   },
   "keywords": [],
   "author": "",
@@ -37,6 +40,7 @@
   "devDependencies": {
     "concurrently": "^8.2.2",
     "cross-env": "^7.0.3",
-    "nodemon": "^3.0.1"
+    "nodemon": "^3.0.1",
+    "wrangler": "^4.172.1"
   }
 }

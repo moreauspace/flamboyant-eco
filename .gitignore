@@ -5,4 +5,6 @@ client/node_modules/
 logs/
 .env
 .DS_Store
+.wrangler/
+cloudflare/flamboyant-d1.sql
 
