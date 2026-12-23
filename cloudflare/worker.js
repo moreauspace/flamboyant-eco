@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { handleApi } from "./api.js";
 
 const JWT_SECRET_FALLBACK = "flamboyant-secret-key-2024";
 
@@ -170,6 +171,8 @@ export default {
       return handleMe(request, env);
     }
     if (url.pathname.startsWith("/api/")) {
+      const apiResponse = await handleApi(request, env, { verifyJwt, jwtSecret });
+      if (apiResponse) return apiResponse;
       return json({ error: "Fitur ini belum dipindah ke Cloudflare" }, 501);
     }
 
