@@ -39,8 +39,7 @@ const { parseLocalDate } = require('../utils/dateUtils');
 const {
   getCustomerDpBalance,
   reconcileCustomerDpAfterNota,
-  reconcileCustomerDpRecords,
-  reconcileAllCustomerDpData
+  reconcileCustomerDpRecords
 } = require('../utils/customerDp');
 const { computeNotaPayment } = require('../utils/notaPayment');
 const { buildRekapPenjualan } = require('../utils/rekapPenjualan');
@@ -229,6 +228,24 @@ const allocateStockCuts = (stocks, cutWeight, cutKarung) => {
 
 // Potong stok no longer mutates incoming_stock weights (avoids double-count with masuk-keluar).
 // Validation + allocation only; availability = original incoming − outgoing sales.
+
+router.get('/outgoing-stock/dates', (req, res) => {
+  db.all(
+    `SELECT DISTINCT departure_date
+     FROM outgoing_stock
+     WHERE departure_date IS NOT NULL
+       AND TRIM(departure_date) != ''
+       AND COALESCE(tt_manual, 0) = 0
+     ORDER BY departure_date`,
+    [],
+    (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: 'Error mengambil data' });
+      }
+      res.json({ data: (rows || []).map((row) => row.departure_date) });
+    }
+  );
+});
 
 // Get all outgoing stock
 router.get('/outgoing-stock', (req, res) => {
@@ -2600,11 +2617,6 @@ router.put('/tagihan-customer/potongan-kualitas', (req, res) => {
 // =========================
 
 router.get('/customer-dp', (req, res) => {
-  reconcileAllCustomerDpData((reconcileErr) => {
-    if (reconcileErr) {
-      console.error('Error reconciling customer DP:', reconcileErr);
-    }
-
     db.all(
       `SELECT cd.id, cd.customer_name, cd.amount, cd.payment_date, cd.notes,
               COALESCE(cd.status, 'aktif') as status,
@@ -2707,29 +2719,22 @@ router.get('/customer-dp', (req, res) => {
         );
       }
     );
-  });
 });
 
 router.get('/customer-dp/total/:customer', (req, res) => {
   const decodedCustomer = decodeURIComponent(req.params.customer);
 
-  reconcileCustomerDpRecords(decodedCustomer, (reconcileErr) => {
-    if (reconcileErr) {
-      console.error('Error reconciling customer DP:', reconcileErr);
+  getCustomerDpBalance(decodedCustomer, (err, balance) => {
+    if (err) {
+      console.error('Error fetching customer DP total:', err);
+      return res.status(500).json({ error: 'Error mengambil total DP customer' });
     }
-
-    getCustomerDpBalance(decodedCustomer, (err, balance) => {
-      if (err) {
-        console.error('Error fetching customer DP total:', err);
-        return res.status(500).json({ error: 'Error mengambil total DP customer' });
-      }
-      res.json({
-        total_dp: balance.remaining,
-        total_credited: balance.total_credited,
-        total_used: balance.total_used,
-        remaining: balance.remaining,
-        status: balance.status
-      });
+    res.json({
+      total_dp: balance.remaining,
+      total_credited: balance.total_credited,
+      total_used: balance.total_used,
+      remaining: balance.remaining,
+      status: balance.status
     });
   });
 });

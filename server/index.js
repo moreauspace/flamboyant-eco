@@ -91,6 +91,7 @@ const { ensureFactoryReturnTypesTable } = require('./utils/factoryReturnTypes');
 const { ensureGelondongStockTable } = require('./utils/gelondongStock');
 const { ensureAccountingTables } = require('./utils/accountingSchema');
 const { ensureSuppliersSchema } = require('./utils/supplierMaster');
+const { ensureD1Indexes } = require('./utils/d1Indexes');
 
 // Ensure manager-visible password column exists (MySQL + SQLite)
 ensurePasswordPlainColumn(db);
@@ -125,6 +126,11 @@ ensureGelondongStockTable((err) => {
 ensureAccountingTables((err) => {
   if (err) {
     console.error('❌ Gagal menyiapkan tabel akuntansi:', err.message);
+  }
+});
+ensureD1Indexes((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan index database:', err.message);
   }
 });
 

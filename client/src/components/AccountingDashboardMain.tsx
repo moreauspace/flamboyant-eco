@@ -80,7 +80,7 @@ const AccountingDashboardMain: React.FC = () => {
   useEffect(() => {
     if (plants.length === 0) return;
     fetchDashboardData();
-    const interval = setInterval(fetchDashboardData, 3000);
+    const interval = setInterval(fetchDashboardData, 60000);
     return () => clearInterval(interval);
   }, [plants, selectedPlantId]);
 

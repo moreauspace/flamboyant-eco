@@ -36,6 +36,7 @@ const {
   todayLocal,
 } = require('../utils/supplierReminder');
 const { ensureGelondongStockTable } = require('../utils/gelondongStock');
+const { publicDbError } = require('../utils/dbError');
 
 const calculateTotalPrice = (weight, pricePerKg, potonganPersen = 0) => {
   const subtotal = weight * pricePerKg;
@@ -1209,7 +1210,25 @@ const normalizeDpSupplierCode = (value) => String(value || '').trim().toUpperCas
 const dpIdentityKey = (name, kind, code) =>
   `${normalizeDpPartyKind(kind)}::${normalizeDpSupplierCode(code)}::${String(name || '').trim()}`;
 
+let supplierDpPartyKindReady = false;
+let supplierDpPartyKindWaiters = [];
+
 const ensureSupplierDpPartyKind = (callback) => {
+  if (supplierDpPartyKindReady) {
+    return callback();
+  }
+  if (supplierDpPartyKindWaiters.length) {
+    supplierDpPartyKindWaiters.push(callback);
+    return;
+  }
+  supplierDpPartyKindWaiters.push(callback);
+
+  const finishEnsure = () => {
+    supplierDpPartyKindReady = true;
+    const waiters = supplierDpPartyKindWaiters.splice(0);
+    waiters.forEach((cb) => cb());
+  };
+
   const isMySql = db.adapterInfo?.type === 'mysql';
   const alters = isMySql
     ? [
@@ -1255,13 +1274,13 @@ const ensureSupplierDpPartyKind = (callback) => {
               [],
               (dpErr, dpRows) => {
                 if (dpErr || !dpRows || dpRows.length === 0) {
-                  return callback(null);
+                  return finishEnsure();
                 }
                 db.all(
                   `SELECT supplier_name, supplier_code FROM suppliers`,
                   [],
                   (supErr, suppliers) => {
-                    if (supErr) return callback(null);
+                    if (supErr) return finishEnsure();
                     const byName = new Map();
                     (suppliers || []).forEach((row) => {
                       const name = String(row.supplier_name || '').trim();
@@ -1276,7 +1295,7 @@ const ensureSupplierDpPartyKind = (callback) => {
                       const unique = Array.from(new Set(codes.filter(Boolean)));
                       if (unique.length !== 1) {
                         pending -= 1;
-                        if (pending <= 0) callback(null);
+                        if (pending <= 0) finishEnsure();
                         return;
                       }
                       db.run(
@@ -1284,7 +1303,7 @@ const ensureSupplierDpPartyKind = (callback) => {
                         [unique[0], row.id],
                         () => {
                           pending -= 1;
-                          if (pending <= 0) callback(null);
+                          if (pending <= 0) finishEnsure();
                         }
                       );
                     });
@@ -1681,6 +1700,168 @@ const getSupplierDpBalance = (supplierName, partyKind, supplierCode, callback) =
   );
 };
 
+const dpCodePrefixValue = (code) => {
+  const value = String(code || '').trim();
+  const idx = value.indexOf('-');
+  return (idx >= 0 ? value.slice(0, idx) : value).toUpperCase();
+};
+
+const addUsageGroup = (map, key, date, dpValue, sisaValue, amountValue) => {
+  const groupKey = `${key}::${date}`;
+  const current = map.get(groupKey) || {
+    key,
+    date,
+    maxDp: 0,
+    maxSisa: 0,
+    sumAmount: 0,
+  };
+  current.maxDp = Math.max(current.maxDp, Number(dpValue) || 0);
+  current.maxSisa = Math.max(current.maxSisa, Number(sisaValue) || 0);
+  current.sumAmount += Number(amountValue) || 0;
+  map.set(groupKey, current);
+};
+
+const usageAfterDate = (groups, key, fromDate) => {
+  if (!fromDate) return 0;
+  let total = 0;
+  groups.forEach((group) => {
+    if (group.key !== key || String(group.date || '') < String(fromDate)) return;
+    if (group.maxDp - group.maxSisa > 0) {
+      total += group.maxDp - group.maxSisa;
+    } else if (group.maxDp > 0 && group.sumAmount > 0) {
+      total += Math.min(group.maxDp, group.sumAmount);
+    }
+  });
+  return total;
+};
+
+const latestDpFromRows = (rows) => {
+  let latestDate = null;
+  (rows || []).forEach((row) => {
+    const date = String(row.payment_date || '');
+    if (!latestDate || date > latestDate) latestDate = date;
+  });
+  if (!latestDate) {
+    return { latest_amount: 0, latest_payment_date: null };
+  }
+  const latestRows = (rows || []).filter((row) => String(row.payment_date || '') === latestDate);
+  const latestAmount = latestRows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  if (latestAmount > 0) {
+    return { latest_amount: latestAmount, latest_payment_date: latestDate };
+  }
+  const fallback = [...(rows || [])].sort((a, b) => {
+    const dateCmp = String(b.payment_date || '').localeCompare(String(a.payment_date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  })[0];
+  return {
+    latest_amount: Number(fallback?.amount) || 0,
+    latest_payment_date: fallback?.payment_date || null,
+  };
+};
+
+const getAllSupplierDpBalances = (identities, listRows, callback) => {
+  db.all(
+    `SELECT supplier_name, code, arrival_date, dp_awal, sisa_dp, total_price, is_return_goods
+     FROM incoming_stock`,
+    [],
+    (inErr, incomingRows) => {
+      if (inErr) return callback(inErr);
+
+      ensureGelondongStockTable(() => {
+        db.all(
+          `SELECT supplier_gelas_name, jasa_giling_name, arrival_date, milled_date, departure_date,
+                  status, dp_awal, sisa_dp, buy_total, jasa_dp_awal, jasa_sisa_dp, ongkos_giling_total
+           FROM gelondong_stock`,
+          [],
+          (gelErr, gelondongRows) => {
+            if (gelErr) return callback(gelErr);
+
+            const incomingGroups = new Map();
+            (incomingRows || []).forEach((row) => {
+              const name = String(row.supplier_name || '').trim();
+              const prefix = dpCodePrefixValue(row.code);
+              const date = String(row.arrival_date || '');
+              const amount = Number(row.is_return_goods) === 0 ? Number(row.total_price) || 0 : 0;
+              addUsageGroup(incomingGroups, `${name}::`, date, row.dp_awal, row.sisa_dp, amount);
+              if (prefix) {
+                addUsageGroup(incomingGroups, `${name}::${prefix}`, date, row.dp_awal, row.sisa_dp, amount);
+              }
+            });
+
+            const gelondongGroups = new Map();
+            const jasaGroups = new Map();
+            (gelondongRows || []).forEach((row) => {
+              addUsageGroup(
+                gelondongGroups,
+                String(row.supplier_gelas_name || '').trim(),
+                String(row.arrival_date || ''),
+                row.dp_awal,
+                row.sisa_dp,
+                row.buy_total
+              );
+              if (String(row.status || '') === 'milled') {
+                addUsageGroup(
+                  jasaGroups,
+                  String(row.jasa_giling_name || '').trim(),
+                  String(row.milled_date || row.departure_date || ''),
+                  row.jasa_dp_awal,
+                  row.jasa_sisa_dp,
+                  row.ongkos_giling_total
+                );
+              }
+            });
+
+            const rowsByIdentity = new Map();
+            (listRows || []).forEach((row) => {
+              const key = dpIdentityKey(row.supplier_name, row.party_kind, row.supplier_code);
+              const bucket = rowsByIdentity.get(key) || [];
+              bucket.push(row);
+              rowsByIdentity.set(key, bucket);
+            });
+
+            const balances = new Map();
+            (identities || []).forEach((item) => {
+              const key = dpIdentityKey(item.supplier_name, item.party_kind, item.supplier_code);
+              const rows = rowsByIdentity.get(key) || [];
+              const totalCredited = rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+              const latest = latestDpFromRows(rows);
+              const kind = normalizeDpPartyKind(item.party_kind);
+              const code = normalizeDpSupplierCode(item.supplier_code);
+              const name = String(item.supplier_name || '').trim();
+              let totalUsed = 0;
+              if (latest.latest_payment_date && latest.latest_amount > 0) {
+                if (kind === 'gelondong') {
+                  totalUsed = usageAfterDate(gelondongGroups, name, latest.latest_payment_date);
+                } else if (kind === 'jasa') {
+                  totalUsed = usageAfterDate(jasaGroups, name, latest.latest_payment_date);
+                } else {
+                  totalUsed = usageAfterDate(
+                    incomingGroups,
+                    `${name}::${code}`,
+                    latest.latest_payment_date
+                  );
+                }
+              }
+              const remaining = Math.max(0, latest.latest_amount - totalUsed);
+              balances.set(key, {
+                total_credited: totalCredited,
+                latest_dp_amount: latest.latest_amount,
+                latest_payment_date: latest.latest_payment_date,
+                total_used: totalUsed,
+                remaining,
+                status: latest.latest_amount > 0 && remaining <= 0 ? 'lunas' : 'aktif',
+              });
+            });
+
+            callback(null, balances);
+          }
+        );
+      });
+    }
+  );
+};
+
 const resolveDpFieldsForSupplier = (supplierName, storedDpAwal, storedSisaDp, callback) => {
   const storedAwal = Number(storedDpAwal) || 0;
   const storedSisa = Number(storedSisaDp) || 0;
@@ -1724,11 +1905,6 @@ const respondSupplierDpTotal = (res, supplierName, partyKind, supplierCode, bala
 
 router.get('/supplier-dp', (req, res) => {
   ensureSupplierDpPartyKind(() => {
-    reconcileAllSupplierDpData((reconcileErr) => {
-      if (reconcileErr) {
-        console.error('Error reconciling supplier DP:', reconcileErr);
-      }
-
       db.all(
         `SELECT sd.id, sd.supplier_name, sd.amount, sd.payment_date, sd.notes,
                 COALESCE(sd.status, 'aktif') as status,
@@ -1792,33 +1968,28 @@ router.get('/supplier-dp', (req, res) => {
                 return String(a.supplier_code || '').localeCompare(String(b.supplier_code || ''));
               });
 
-            res.json({ data: list, summary });
+            const data = list.map((row) => {
+              const key = dpIdentityKey(row.supplier_name, row.party_kind, row.supplier_code);
+              const balance = balances.get(key);
+              return balance ? { ...row, status: balance.status } : row;
+            });
+
+            res.json({ data, summary });
           };
 
           if (identities.length === 0) {
             return res.json({ data: [], summary: [] });
           }
 
-          let pending = identities.length;
-          const balances = new Map();
-          identities.forEach((item) => {
-            getSupplierDpBalance(item.supplier_name, item.party_kind, item.supplier_code, (balErr, balance) => {
-              if (balErr) {
-                console.error('Error computing supplier DP balance:', balErr);
-              }
-              balances.set(
-                dpIdentityKey(item.supplier_name, item.party_kind, item.supplier_code),
-                balance || emptyDpBalance
-              );
-              pending -= 1;
-              if (pending <= 0) {
-                sendSummary(balances);
-              }
-            });
+          getAllSupplierDpBalances(identities, list, (balErr, balances) => {
+            if (balErr) {
+              console.error('Error computing supplier DP balance:', balErr);
+              return res.status(500).json({ error: publicDbError(balErr, 'Error mengambil data DP supplier') });
+            }
+            sendSummary(balances || new Map());
           });
         }
       );
-    });
   });
 });
 
@@ -1828,18 +1999,12 @@ router.get('/supplier-dp/total/:supplier', (req, res) => {
   const requestedCode = normalizeDpSupplierCode(req.query.code || req.query.supplier_code);
 
   const finishTotal = (supplierName, code) => {
-    reconcileSupplierDpRecords(supplierName, partyKind, code, (reconcileErr) => {
-      if (reconcileErr) {
-        console.error('Error reconciling supplier DP:', reconcileErr);
+    getSupplierDpBalance(supplierName, partyKind, code, (err, balance) => {
+      if (err) {
+        console.error('Error fetching supplier DP total:', err);
+        return res.status(500).json({ error: publicDbError(err, 'Error mengambil total DP supplier') });
       }
-
-      getSupplierDpBalance(supplierName, partyKind, code, (err, balance) => {
-        if (err) {
-          console.error('Error fetching supplier DP total:', err);
-          return res.status(500).json({ error: 'Error mengambil total DP supplier' });
-        }
-        respondSupplierDpTotal(res, supplierName, partyKind, code, balance);
-      });
+      respondSupplierDpTotal(res, supplierName, partyKind, code, balance);
     });
   };
 
@@ -1963,6 +2128,22 @@ router.delete('/supplier-dp/:id', (req, res) => {
   });
 });
 
+router.get('/incoming-stock/dates', (req, res) => {
+  db.all(
+    `SELECT DISTINCT arrival_date
+     FROM incoming_stock
+     WHERE arrival_date IS NOT NULL AND TRIM(arrival_date) != ''
+     ORDER BY arrival_date`,
+    [],
+    (err, rows) => {
+      if (err) {
+        return res.status(500).json({ error: publicDbError(err, 'Error mengambil data') });
+      }
+      res.json({ data: (rows || []).map((row) => row.arrival_date) });
+    }
+  );
+});
+
 // Get all incoming stock
 router.get('/incoming-stock', (req, res) => {
   db.all(
@@ -1977,6 +2158,21 @@ router.get('/incoming-stock', (req, res) => {
       }
       const formattedRows = rows.map((row) => normalizeIncomingStockRow(row));
       res.json({ data: formattedRows });
+    }
+  );
+});
+
+router.get('/dashboard/total-value', (req, res) => {
+  db.get(
+    `SELECT COALESCE(SUM(total_price), 0) as total_value
+     FROM incoming_stock
+     WHERE COALESCE(is_return_goods, 0) = 0`,
+    [],
+    (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: publicDbError(err, 'Error mengambil total nilai') });
+      }
+      res.json({ totalValue: Number(row?.total_value) || 0 });
     }
   );
 });

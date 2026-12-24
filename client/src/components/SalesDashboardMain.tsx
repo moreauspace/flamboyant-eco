@@ -57,7 +57,7 @@ const SalesDashboardMain: React.FC = () => {
       fetchTotal();
       fetchTotalNewGoods();
       fetchTotalReturnGoods();
-    }, 3000);
+    }, 60000);
     
     return () => clearInterval(interval);
   }, []);

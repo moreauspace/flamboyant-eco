@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ReferenceLine, ResponsiveContainer, Cell } from 'recharts';
-import { toNumber, sumNumbers } from '../utils/numberFormat';
+import { toNumber } from '../utils/numberFormat';
 import { formatDateDisplayId } from '../utils/dateUtils';
 import './PurchasingDashboard.css';
 
@@ -33,7 +33,7 @@ const PurchasingDashboardMain: React.FC = () => {
       fetchTotalValue();
       fetchStockSummary();
       fetchReturnGoods();
-    }, 3000);
+    }, 60000);
     return () => clearInterval(interval);
   }, []);
 
@@ -80,17 +80,10 @@ const PurchasingDashboardMain: React.FC = () => {
 
   const fetchTotalValue = async () => {
     try {
-      const response = await axios.get('/api/purchasing/incoming-stock');
-      const allStocks = response.data.data || [];
-      // Calculate total value (only for new goods, excluding return goods)
-      const totalValue = sumNumbers(
-        allStocks
-          .filter((stock: any) => !stock.is_return_goods)
-          .map((stock: any) => stock.total_price)
-      );
+      const response = await axios.get('/api/purchasing/dashboard/total-value');
       setStats(prev => ({
         ...prev,
-        totalValue
+        totalValue: toNumber(response.data.totalValue)
       }));
     } catch (error) {
       console.error('Error fetching total value:', error);

@@ -5,6 +5,7 @@ const speakeasy = require('speakeasy');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
 const { sendPasswordResetOtpEmail, isEmailConfigured } = require('../utils/email');
+const { publicDbError } = require('../utils/dbError');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'flamboyant-secret-key-2024';
@@ -26,7 +27,7 @@ router.post('/request-otp', (req, res) => {
   // Check if user exists
   db.get('SELECT * FROM users WHERE username = ?', [username], (err, user) => {
     if (err) {
-      return res.status(500).json({ error: 'Error database' });
+      return res.status(500).json({ error: publicDbError(err, 'Error database') });
     }
 
     if (!user) {
@@ -85,7 +86,7 @@ router.post('/login', (req, res) => {
   db.get('SELECT * FROM users WHERE username = ?', [username], (err, user) => {
     if (err) {
       console.error('Database error:', err);
-      return res.status(500).json({ error: 'Error database' });
+      return res.status(500).json({ error: publicDbError(err, 'Error database') });
     }
 
     if (!user) {
@@ -115,7 +116,7 @@ router.post('/login', (req, res) => {
       db.all('SELECT role FROM user_roles WHERE user_id = ?', [user.id], (rolesErr, roleRows) => {
         if (rolesErr) {
           console.error('Error fetching user roles:', rolesErr);
-          return res.status(500).json({ error: 'Error database' });
+          return res.status(500).json({ error: publicDbError(rolesErr, 'Error database') });
         }
 
         const extraRoles = (roleRows || []).map((row) => row.role);
@@ -141,7 +142,7 @@ router.post('/login', (req, res) => {
 router.get('/me', authenticateToken, (req, res) => {
   db.get('SELECT id, username, role, phone_number FROM users WHERE id = ?', [req.user.id], (err, user) => {
     if (err) {
-      return res.status(500).json({ error: 'Error database' });
+      return res.status(500).json({ error: publicDbError(err, 'Error database') });
     }
     if (!user) {
       return res.status(404).json({ error: 'User tidak ditemukan' });
@@ -149,7 +150,7 @@ router.get('/me', authenticateToken, (req, res) => {
 
     db.all('SELECT role FROM user_roles WHERE user_id = ?', [req.user.id], (rolesErr, roleRows) => {
       if (rolesErr) {
-        return res.status(500).json({ error: 'Error database' });
+        return res.status(500).json({ error: publicDbError(err, 'Error database') });
       }
 
       const extraRoles = (roleRows || []).map((row) => row.role);
@@ -171,7 +172,7 @@ router.post('/forgot-password/request', (req, res) => {
   db.get('SELECT * FROM users WHERE username = ?', [username], (err, user) => {
     if (err) {
       console.error('Database error:', err);
-      return res.status(500).json({ error: 'Error database' });
+      return res.status(500).json({ error: publicDbError(err, 'Error database') });
     }
 
     if (!user) {
@@ -253,7 +254,7 @@ router.post('/forgot-password/verify-otp', (req, res) => {
     (err, otpRecord) => {
       if (err) {
         console.error('Database error:', err);
-        return res.status(500).json({ error: 'Error database' });
+        return res.status(500).json({ error: publicDbError(err, 'Error database') });
       }
 
       if (!otpRecord) {
@@ -288,7 +289,7 @@ router.post('/forgot-password/reset', (req, res) => {
     (err, otpRecord) => {
       if (err) {
         console.error('Database error:', err);
-        return res.status(500).json({ error: 'Error database' });
+        return res.status(500).json({ error: publicDbError(err, 'Error database') });
       }
 
       if (!otpRecord) {
@@ -299,7 +300,7 @@ router.post('/forgot-password/reset', (req, res) => {
       db.get('SELECT * FROM users WHERE username = ?', [username], (err, user) => {
         if (err) {
           console.error('Database error:', err);
-          return res.status(500).json({ error: 'Error database' });
+          return res.status(500).json({ error: publicDbError(err, 'Error database') });
         }
 
         if (!user) {
@@ -320,7 +321,7 @@ router.post('/forgot-password/reset', (req, res) => {
             function(err) {
               if (err) {
                 console.error('Database error:', err);
-                return res.status(500).json({ error: 'Error update password' });
+                return res.status(500).json({ error: publicDbError(err, 'Error update password') });
               }
 
               // Mark OTP as used

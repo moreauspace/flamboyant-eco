@@ -458,11 +458,8 @@ const IncomingStockCalendar: React.FC = () => {
 
   const fetchDatesWithData = async () => {
     try {
-      const response = await axios.get('/api/purchasing/incoming-stock');
-      const dates = new Set<string>();
-      (response.data.data || []).forEach((item: IncomingStockItem) => {
-        dates.add(item.arrival_date);
-      });
+      const response = await axios.get('/api/purchasing/incoming-stock/dates');
+      const dates = new Set<string>(response.data.data || []);
       setDatesWithData(dates);
     } catch (error) {
       console.error('Error fetching dates:', error);
