@@ -3,7 +3,7 @@ import axios from 'axios';
 
 // Use same host as the browser (works on localhost, WiFi/LAN, and ngrok)
 axios.defaults.baseURL = process.env.REACT_APP_API_URL || '';
-axios.defaults.timeout = 20000;
+axios.defaults.timeout = 30000;
 
 const isNgrokHost = () => {
   if (typeof window === 'undefined') return false;

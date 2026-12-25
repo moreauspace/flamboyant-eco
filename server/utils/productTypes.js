@@ -129,7 +129,12 @@ const ensureProductTypesTable = (callback) => {
         });
       };
 
-      seedNext();
+      db.get('SELECT COUNT(*) AS n FROM product_types', [], (countErr, row) => {
+        if (!countErr && Number(row?.n) >= DEFAULT_PRODUCT_TYPES.length) {
+          return finishProductTypesInitialization(null);
+        }
+        seedNext();
+      });
     });
   });
 };

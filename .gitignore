@@ -7,4 +7,6 @@ logs/
 .DS_Store
 .wrangler/
 cloudflare/flamboyant-d1.sql
+cloudflare/tmp-*
+cloudflare/tmp-login.json
 

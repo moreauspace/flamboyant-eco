@@ -95,6 +95,11 @@ const { ensureD1Indexes } = require('./utils/d1Indexes');
 
 // Ensure manager-visible password column exists (MySQL + SQLite)
 ensurePasswordPlainColumn(db);
+ensureD1Indexes((err) => {
+  if (err) {
+    console.error('❌ Gagal menyiapkan index database:', err.message);
+  }
+});
 ensureSuppliersSchema((err) => {
   if (err) {
     console.error('❌ Gagal menyiapkan skema suppliers:', err.message);
@@ -126,11 +131,6 @@ ensureGelondongStockTable((err) => {
 ensureAccountingTables((err) => {
   if (err) {
     console.error('❌ Gagal menyiapkan tabel akuntansi:', err.message);
-  }
-});
-ensureD1Indexes((err) => {
-  if (err) {
-    console.error('❌ Gagal menyiapkan index database:', err.message);
   }
 });
 

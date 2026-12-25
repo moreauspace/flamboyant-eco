@@ -459,10 +459,15 @@ const IncomingStockCalendar: React.FC = () => {
   const fetchDatesWithData = async () => {
     try {
       const response = await axios.get('/api/purchasing/incoming-stock/dates');
-      const dates = new Set<string>(response.data.data || []);
+      const dates = new Set<string>(
+        (response.data.data || [])
+          .map((value: string) => String(value || '').slice(0, 10))
+          .filter(Boolean)
+      );
       setDatesWithData(dates);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching dates:', error);
+      alert(error.response?.data?.error || 'Gagal memuat tanggal stok masuk');
     }
   };
 
@@ -927,17 +932,26 @@ const IncomingStockCalendar: React.FC = () => {
       findSupplierMasterById(supplierIdOrName) || findSupplierMaster(supplierIdOrName);
     const supplierName = selectedSupplier?.supplier_name || supplierIdOrName;
     const supplierCode = selectedSupplier?.supplier_code || '';
-    const { dpAwal } = await fetchSupplierDpFields(supplierName, supplierCode);
-
-    dpAutoLoadRef.current = `${supplierName}::${supplierCode}`;
 
     setFormData((prev) => ({
       ...prev,
       supplier_name: supplierName,
       supplier_code: supplierCode,
-      dp_awal: dpAwal || prev.dp_awal,
-      sisa_dp: dpAwal ? '0' : prev.sisa_dp,
     }));
+
+    const { dpAwal } = await fetchSupplierDpFields(supplierName, supplierCode);
+
+    dpAutoLoadRef.current = `${supplierName}::${supplierCode}`;
+
+    setFormData((prev) => {
+      if (prev.supplier_name !== supplierName) return prev;
+      if (String(prev.dp_awal || '').trim()) return prev;
+      return {
+        ...prev,
+        dp_awal: dpAwal || prev.dp_awal,
+        sisa_dp: dpAwal ? '0' : prev.sisa_dp,
+      };
+    });
   };
 
   const fetchSuppliersByDate = async (date: string) => {
@@ -948,9 +962,10 @@ const IncomingStockCalendar: React.FC = () => {
       setSelectedSupplier(null);
       setSelectedSupplierCode('');
       setSupplierItems([]);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching suppliers:', error);
       setSuppliers([]);
+      alert(error.response?.data?.error || 'Gagal memuat data stok masuk');
     } finally {
       setLoading(false);
     }

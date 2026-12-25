@@ -525,10 +525,15 @@ const OutgoingStockCalendar: React.FC = () => {
   const fetchDatesWithData = async () => {
     try {
       const response = await axios.get('/api/sales/outgoing-stock/dates');
-      const dates = new Set<string>(response.data.data || []);
+      const dates = new Set<string>(
+        (response.data.data || [])
+          .map((value: string) => String(value || '').slice(0, 10))
+          .filter(Boolean)
+      );
       setDatesWithData(dates);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching dates:', error);
+      alert(error.response?.data?.error || 'Gagal memuat tanggal stok keluar');
     }
   };
 

@@ -2132,7 +2132,7 @@ router.get('/incoming-stock/dates', (req, res) => {
   db.all(
     `SELECT DISTINCT arrival_date
      FROM incoming_stock
-     WHERE arrival_date IS NOT NULL AND TRIM(arrival_date) != ''
+     WHERE arrival_date IS NOT NULL AND arrival_date != ''
      ORDER BY arrival_date`,
     [],
     (err, rows) => {
@@ -2264,7 +2264,7 @@ router.get('/incoming-stock/by-date/:date', (req, res) => {
     [date],
     (err, rows) => {
       if (err) {
-        return res.status(500).json({ error: 'Error mengambil data' });
+        return res.status(500).json({ error: publicDbError(err, 'Error mengambil data') });
       }
       
       // Group by supplier_name + supplier_code (dari prefix kode barang) agar nama ganda tidak menyatu

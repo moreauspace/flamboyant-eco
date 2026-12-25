@@ -26,6 +26,7 @@ const truncateSupplierCode = (value, maxLen = 4000) => {
 const { toNumber, normalizeOutgoingStockRow } = require('../utils/numberFormat');
 const db = require('../database/db');
 const { authenticateToken, checkRole } = require('../middleware/auth');
+const { publicDbError } = require('../utils/dbError');
 const { listProductTypes } = require('../utils/productTypes');
 const { syncDemandAfterOutgoingChange } = require('../utils/syncDemandFromOutgoing');
 
@@ -234,13 +235,13 @@ router.get('/outgoing-stock/dates', (req, res) => {
     `SELECT DISTINCT departure_date
      FROM outgoing_stock
      WHERE departure_date IS NOT NULL
-       AND TRIM(departure_date) != ''
+       AND departure_date != ''
        AND COALESCE(tt_manual, 0) = 0
      ORDER BY departure_date`,
     [],
     (err, rows) => {
       if (err) {
-        return res.status(500).json({ error: 'Error mengambil data' });
+        return res.status(500).json({ error: publicDbError(err, 'Error mengambil data') });
       }
       res.json({ data: (rows || []).map((row) => row.departure_date) });
     }
