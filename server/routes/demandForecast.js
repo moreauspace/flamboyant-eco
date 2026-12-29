@@ -9,9 +9,12 @@ const { backfillDemandFromOutgoing } = require('../utils/syncDemandFromOutgoing'
 const {
   METHOD_LABELS,
   FORECAST_METHODS,
+  normalizeMethod,
+  isForecastMethod,
   aggregateDemandByMonth,
   runForecast,
-  runForecastAuto
+  runForecastAuto,
+  compareAllMethods,
 } = require('../utils/demandForecastEngine');
 const {
   buildForecastCategories,
@@ -91,9 +94,10 @@ router.get('/demand', (req, res) => {
   const productName = String(req.query.product_name || '').trim();
   const params = [];
   let sql = `SELECT id, product_name, record_date, quantity, unit, notes, created_at
-             FROM demand_history`;
+             FROM demand_history
+             WHERE quantity > 0`;
   if (productName) {
-    sql += ' WHERE product_name = ?';
+    sql += ' AND product_name = ?';
     params.push(productName);
   }
   sql += ' ORDER BY product_name ASC, record_date ASC';
@@ -106,7 +110,7 @@ router.get('/demand', (req, res) => {
     const data = (rows || []).map((row) => ({
       ...row,
       record_date: String(row.record_date).slice(0, 10),
-      quantity: Number(row.quantity) || 0
+      quantity: Number(row.quantity)
     }));
     res.json({ data });
   });
@@ -150,7 +154,7 @@ const normalizeDemandItems = (rawItems) => {
   (Array.isArray(rawItems) ? rawItems : []).forEach((raw, i) => {
     const productName = String(raw?.product_name || '').trim();
     const recordDate = normalizeMonthDate(raw?.record_date);
-    const quantity = parseQuantity(raw?.quantity);
+    const quantity = parseQuantity(raw?.quantity, raw?.unit || 'ton');
 
     if (!productName) {
       errors.push(`Baris ${i + 1}: jenis barang kosong`);
@@ -162,6 +166,10 @@ const normalizeDemandItems = (rawItems) => {
     }
     if (quantity === null) {
       errors.push(`Baris ${i + 1}: jumlah tidak valid`);
+      return;
+    }
+    if (!(quantity > 0)) {
+      errors.push(`Baris ${i + 1}: jumlah 0 dilewati karena MAPE tidak bisa dibagi Dt=0`);
       return;
     }
 
@@ -251,6 +259,7 @@ router.get('/history', (req, res) => {
 
   db.all(
     `SELECT product_name, record_date, quantity FROM demand_history
+     WHERE quantity > 0
      ORDER BY record_date ASC`,
     [],
     (err, rows) => {
@@ -267,7 +276,7 @@ router.get('/history', (req, res) => {
       const history = aggregateDemandByMonth(
         categoryRows.map((row) => ({
           date: String(row.record_date).slice(0, 10),
-          value: Number(row.quantity) || 0,
+          value: Number(row.quantity),
         }))
       );
 
@@ -291,19 +300,21 @@ router.get('/history', (req, res) => {
 router.post('/run', (req, res) => {
   // product_name di body = nama kategori forecast (PP, GELAS, ...), bukan SKU tunggal
   const categoryName = String(req.body?.product_name || req.body?.category || '').trim();
-  const method = String(req.body?.method || 'auto').trim().toLowerCase();
+  const requestedMethod = String(req.body?.method || 'auto').trim().toLowerCase();
+  const method = requestedMethod === 'auto' ? 'auto' : normalizeMethod(requestedMethod);
   const horizon = Math.max(1, Math.min(24, Number(req.body?.horizon_months) || 3));
   const save = req.body?.save === true || req.body?.save === 'true';
 
   if (!categoryName) {
     return res.status(400).json({ error: 'Kategori barang wajib dipilih' });
   }
-  if (method !== 'auto' && !FORECAST_METHODS.includes(method)) {
+  if (method !== 'auto' && !isForecastMethod(method)) {
     return res.status(400).json({ error: 'Metode forecast tidak dikenal' });
   }
 
   db.all(
     `SELECT product_name, record_date, quantity FROM demand_history
+     WHERE quantity > 0
      ORDER BY record_date ASC`,
     [],
     (err, rows) => {
@@ -320,7 +331,7 @@ router.post('/run', (req, res) => {
       const series = aggregateDemandByMonth(
         categoryRows.map((row) => ({
           date: String(row.record_date).slice(0, 10),
-          value: Number(row.quantity) || 0,
+          value: Number(row.quantity),
         }))
       );
 
@@ -332,10 +343,20 @@ router.post('/run', (req, res) => {
 
       let result;
       try {
-        result =
-          method === 'auto'
-            ? runForecastAuto(series, horizon, 'month')
-            : { ...runForecast(series, method, horizon, 'month'), method, comparison: [] };
+        if (method === 'auto') {
+          result = runForecastAuto(series, horizon, 'month');
+        } else {
+          const single = runForecast(series, method, horizon, 'month');
+          result = {
+            ...single,
+            method,
+            comparison: compareAllMethods(series, horizon, 'month').map((item) => ({
+              method: item.method,
+              mape: item.mape,
+              mse: item.mse,
+            })),
+          };
+        }
       } catch (forecastErr) {
         return res.status(400).json({ error: forecastErr.message });
       }
@@ -352,6 +373,10 @@ router.post('/run', (req, res) => {
         points: result.points,
         mape: result.mape,
         mse: result.mse,
+        intercept: result.intercept ?? null,
+        slope: result.slope ?? null,
+        alpha: result.alpha ?? null,
+        window: result.window ?? null,
         comparison: result.comparison || [],
       };
 
@@ -469,7 +494,7 @@ router.post('/import', (req, res) => {
     }
   } else if (defaultUnit === 'kg') {
     rawRows = rawRows.map((row) => {
-      const quantity = parseQuantity(row?.quantity);
+      const quantity = parseQuantity(row?.quantity, 'kg');
       return { ...row, quantity: quantity === null ? null : quantity / 1000, unit: 'ton' };
     });
   }

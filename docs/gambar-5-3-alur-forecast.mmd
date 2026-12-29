@@ -17,10 +17,10 @@ flowchart TB
   M -->|Tidak| Err[Tampil pesan:<br/>data historis kurang]
   Err --> EndErr([Selesai])
   M -->|Ya| N{Metode perhitungan?}
-  N -->|DMA| DMA[Double Moving Average<br/>F t+m = a + b·m]
-  N -->|DES| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
-  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = α + βx]
-  N -->|Auto| AUTO[Hitung DMA, DES, dan Linear]
+  N -->|DMA 3×3 / 4×4| DMA[Double Moving Average<br/>F t+m = a + b·m]
+  N -->|DES α=0,3 / 0,4| DES[Double Exponential Smoothing<br/>F t+m = a + b·m]
+  N -->|Regresi Linear| LIN[Regresi Linear<br/>Ŷ = a + b·t]
+  N -->|Auto| AUTO[Hitung DMA 3×3, DMA 4×4,<br/>DES 0,3, DES 0,4, dan Linear]
   AUTO --> CMP[Bandingkan nilai MAPE]
   CMP --> BEST[Pilih metode error terendah]
   DMA --> O[Hitung ramalan F t+m<br/>dan interval 95%]

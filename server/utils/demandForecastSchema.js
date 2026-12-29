@@ -92,18 +92,23 @@ ensureDemandForecastTables((err) => {
     return;
   }
   try {
-    const { cleanupImplausibleDemandDates } = require('./demandImport');
+    const { cleanupImplausibleDemandDates, cleanupZeroDemandRows } = require('./demandImport');
     const { backfillDemandFromOutgoing } = require('./syncDemandFromOutgoing');
-    cleanupImplausibleDemandDates(db, (cleanErr) => {
-      if (cleanErr) {
-        console.error('⚠️ Gagal membersihkan periode demand tidak wajar:', cleanErr.message || cleanErr);
+    cleanupZeroDemandRows(db, (zeroErr) => {
+      if (zeroErr) {
+        console.error('⚠️ Gagal membersihkan demand Dt=0:', zeroErr.message || zeroErr);
       }
-      backfillDemandFromOutgoing((backfillErr) => {
-        if (backfillErr) {
-          console.error('⚠️ Gagal backfill demand dari stok keluar:', backfillErr.message || backfillErr);
-        } else {
-          console.log('✅ Demand forecast disinkronkan dari stok keluar');
+      cleanupImplausibleDemandDates(db, (cleanErr) => {
+        if (cleanErr) {
+          console.error('⚠️ Gagal membersihkan periode demand tidak wajar:', cleanErr.message || cleanErr);
         }
+        backfillDemandFromOutgoing((backfillErr) => {
+          if (backfillErr) {
+            console.error('⚠️ Gagal backfill demand dari stok keluar:', backfillErr.message || backfillErr);
+          } else {
+            console.log('✅ Demand forecast disinkronkan dari stok keluar');
+          }
+        });
       });
     });
   } catch (requireErr) {

@@ -15,17 +15,25 @@ import './DemandForecast.css';
 
 const API_BASE = '/api/sales/demand-forecast';
 
-const METHOD_OPTIONS = [
-  { value: 'auto', label: 'Auto (error terendah)' },
-  { value: 'dma', label: 'Double Moving Average' },
-  { value: 'des', label: 'Double Exponential Smoothing' },
-  { value: 'linear', label: 'Regresi Linear' }
-];
+const METHOD_LABELS: Record<string, string> = {
+  auto: 'Auto (error terendah)',
+  dma: 'DMA 3×3',
+  dma3: 'DMA 3×3',
+  dma4: 'DMA 4×4',
+  des: 'DES α=0,3',
+  des03: 'DES α=0,3',
+  des04: 'DES α=0,4',
+  linear: 'Regresi Linear'
+};
 
-const METHOD_LABELS: Record<string, string> = METHOD_OPTIONS.reduce(
-  (acc, option) => ({ ...acc, [option.value]: option.label }),
-  {}
-);
+const METHOD_OPTIONS = [
+  { value: 'auto', label: METHOD_LABELS.auto },
+  { value: 'dma3', label: METHOD_LABELS.dma3 },
+  { value: 'dma4', label: METHOD_LABELS.dma4 },
+  { value: 'des03', label: METHOD_LABELS.des03 },
+  { value: 'des04', label: METHOD_LABELS.des04 },
+  { value: 'linear', label: METHOD_LABELS.linear }
+];
 
 interface ProductType {
   id: number;
@@ -84,6 +92,10 @@ interface ForecastResult {
   points: ForecastPoint[];
   mape: number | null;
   mse: number | null;
+  intercept?: number | null;
+  slope?: number | null;
+  alpha?: number | null;
+  window?: number | null;
   comparison: MethodComparison[];
 }
 
@@ -101,9 +113,13 @@ interface SavedForecast {
 }
 
 const numberFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 });
+const tonFormatter = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
 const formatNumber = (value: number | null | undefined) =>
   (value === null || value === undefined || !Number.isFinite(value) ? '-' : numberFormatter.format(value));
+
+const formatTon = (value: number | null | undefined) =>
+  (value === null || value === undefined || !Number.isFinite(value) ? '-' : tonFormatter.format(value));
 
 const formatMonthLabel = (dateStr: string) => {
   const date = new Date(`${String(dateStr).slice(0, 10)}T00:00:00`);
@@ -261,9 +277,14 @@ const DemandForecast: React.FC = () => {
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [products, demandRows]);
 
-  const totalQuantity = useMemo(
-    () => demandRows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0),
+  const demandRowsVisible = useMemo(
+    () => demandRows.filter((row) => Number(row.quantity) > 0),
     [demandRows]
+  );
+
+  const totalQuantity = useMemo(
+    () => demandRowsVisible.reduce((sum, row) => sum + Number(row.quantity), 0),
+    [demandRowsVisible]
   );
 
   const resetForm = () => {
@@ -275,6 +296,10 @@ const DemandForecast: React.FC = () => {
     event.preventDefault();
     if (!form.product_name || !form.record_month || form.quantity === '') {
       notify('error', 'Jenis barang, periode, dan jumlah wajib diisi');
+      return;
+    }
+    if (!(Number(form.quantity) > 0)) {
+      notify('error', 'Jumlah demand harus lebih dari 0. Dt = 0 membuat MAPE tidak terdefinisi.');
       return;
     }
 
@@ -337,7 +362,9 @@ const DemandForecast: React.FC = () => {
   };
 
   const toggleSelectAll = () => {
-    setSelectedIds((prev) => (prev.length === demandRows.length ? [] : demandRows.map((row) => row.id)));
+    setSelectedIds((prev) =>
+      (prev.length === demandRowsVisible.length ? [] : demandRowsVisible.map((row) => row.id))
+    );
   };
 
   const handleImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -613,16 +640,16 @@ const DemandForecast: React.FC = () => {
       <div className="stats-grid">
         <div className="stat-card">
           <h3>Jumlah Baris</h3>
-          <div className="stat-value">{demandRows.length}</div>
+          <div className="stat-value">{demandRowsVisible.length}</div>
         </div>
         <div className="stat-card">
           <h3>Total Demand</h3>
-          <div className="stat-value">{formatNumber(totalQuantity)}</div>
+          <div className="stat-value">{formatTon(totalQuantity)}</div>
           <div className="stat-hint">ton</div>
         </div>
         <div className="stat-card">
           <h3>Jenis Barang Tercatat</h3>
-          <div className="stat-value">{new Set(demandRows.map((row) => row.product_name)).size}</div>
+          <div className="stat-value">{new Set(demandRowsVisible.map((row) => row.product_name)).size}</div>
         </div>
       </div>
 
@@ -654,7 +681,7 @@ const DemandForecast: React.FC = () => {
 
         {loadingDemand ? (
           <div className="empty-state">Memuat data...</div>
-        ) : demandRows.length === 0 ? (
+        ) : demandRowsVisible.length === 0 ? (
           <div className="empty-state">Belum ada data demand. Tambahkan manual atau import file.</div>
         ) : (
           <table className="df-table">
@@ -663,7 +690,7 @@ const DemandForecast: React.FC = () => {
                 <th style={{ width: 40 }}>
                   <input
                     type="checkbox"
-                    checked={selectedIds.length === demandRows.length && demandRows.length > 0}
+                    checked={selectedIds.length === demandRowsVisible.length && demandRowsVisible.length > 0}
                     onChange={toggleSelectAll}
                   />
                 </th>
@@ -675,7 +702,7 @@ const DemandForecast: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {demandRows.map((row) => (
+              {demandRowsVisible.map((row) => (
                 <tr key={row.id}>
                   <td>
                     <input
@@ -686,7 +713,7 @@ const DemandForecast: React.FC = () => {
                   </td>
                   <td>{row.product_name}</td>
                   <td>{formatMonthLabel(row.record_date)}</td>
-                  <td className="num">{formatNumber(row.quantity)}</td>
+                  <td className="num">{formatTon(row.quantity)}</td>
                   <td>{row.notes || '-'}</td>
                   <td>
                     <button type="button" className="btn-edit" onClick={() => handleEdit(row)}>
@@ -717,7 +744,7 @@ const DemandForecast: React.FC = () => {
         <p className="df-card-subtitle">
           Pilih kategori terlebih dahulu untuk melihat grafik demand aktual.
           Forecast memakai kategori gabungan (contoh: semua PPW digabung jadi PP).
-          Minimal 3 bulan data historis. Metode Auto membandingkan DMA, DES, dan Regresi Linear, lalu memilih MAPE terendah.
+          Minimal 3 bulan data historis. Metode Auto membandingkan DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan Regresi Linear, lalu memilih MAPE terendah.
         </p>
         <div className="df-form-grid">
           <div className="form-group">
@@ -763,7 +790,7 @@ const DemandForecast: React.FC = () => {
                 </div>
                 <div className="stat-card">
                   <h3>Total Demand Aktual</h3>
-                  <div className="stat-value">{formatNumber(actualHistory?.total)}</div>
+                  <div className="stat-value">{formatTon(actualHistory?.total)}</div>
                   <div className="stat-hint">ton</div>
                 </div>
               </div>
@@ -817,6 +844,8 @@ const DemandForecast: React.FC = () => {
           <h3>Terapkan Metode Forecasting</h3>
           <p className="df-card-subtitle">
             Setelah melihat demand aktual di atas, pilih metode lalu jalankan prediksi.
+            Rumus MAPE/MSE sama dengan Excel: Ft historis vs Dt (DMA one-step, DES one-step, regresi Ft = a + b·t).
+            Baris Dt = 0 dilewati (tidak boleh dibagi 0).
           </p>
           <div className="df-form-grid">
             <div className="form-group">
@@ -882,6 +911,19 @@ const DemandForecast: React.FC = () => {
               <h3>MSE</h3>
               <div className="stat-value">{formatNumber(result.mse)}</div>
             </div>
+            {(result.intercept != null || result.slope != null) && (
+              <div className="stat-card">
+                <h3>{result.method === 'linear' ? 'a (INTERCEPT) / b (SLOPE)' : 'a / b terakhir'}</h3>
+                <div className="stat-value" style={{ fontSize: 18 }}>
+                  {formatNumber(result.intercept)} / {formatNumber(result.slope)}
+                </div>
+                <div className="stat-hint">
+                  {result.window ? `DMA ${result.window}×${result.window}` : ''}
+                  {result.alpha != null ? `α = ${String(result.alpha).replace('.', ',')}` : ''}
+                  {result.method === 'linear' ? 't = 1…n' : ''}
+                </div>
+              </div>
+            )}
             <div className="stat-card">
               <h3>Total Prediksi {result.horizon_months} Bulan</h3>
               <div className="stat-value">{formatNumber(forecastTotal)}</div>
@@ -977,6 +1019,11 @@ const DemandForecast: React.FC = () => {
           {result.comparison && result.comparison.length > 0 && (
             <div className="df-card">
               <h3>Perbandingan Metode</h3>
+              <p className="df-card-subtitle">
+                Hitungan Excel: DMA 3×3, DMA 4×4, DES α=0,3, DES α=0,4, dan regresi linear (t = 1…n).
+                MAPE = rata-rata |Dt−Ft|/Dt×100; MSE = rata-rata (Dt−Ft)².
+                Baris Dt = 0 dilewati.
+              </p>
               <table className="df-table">
                 <thead>
                   <tr>

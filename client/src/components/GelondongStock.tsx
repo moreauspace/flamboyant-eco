@@ -353,41 +353,37 @@ const GelondongStock: React.FC = () => {
       return;
     }
     const dateKey = String(millDate || '').slice(0, 10);
-    const siblings = items.filter(
-      (item) =>
-        String(item.status) === 'milled' &&
-        String(item.jasa_giling_name || '').trim() === name &&
-        String(item.milled_date || '').slice(0, 10) === dateKey
-    );
-    if (siblings.length > 0) {
-      const first = siblings[0];
-      setMillForm((prev) => ({
-        ...prev,
-        jasa_dp_awal: Number(first.jasa_dp_awal)
-          ? formatIntegerRupiahInput(String(Math.round(Number(first.jasa_dp_awal))))
-          : '',
-        jasa_sisa_dp: formatIntegerRupiahInput(String(Math.round(Number(first.jasa_sisa_dp) || 0))),
-      }));
-      return;
-    }
     try {
-      const response = await axios.get(
-        `/api/purchasing/supplier-dp/total/${encodeURIComponent(name)}?kind=jasa`
-      );
-      const remaining =
-        Number(response.data.dp_awal_for_nota ?? response.data.remaining ?? response.data.total_dp) || 0;
-      if (remaining > 0) {
-        setMillForm((prev) => ({
+      const response = await axios.get('/api/purchasing/gelondong-stock/jasa-nota-dp', {
+        params: { jasa: name, date: dateKey },
+      });
+      const awal = Number(response.data.jasa_dp_awal) || 0;
+      const sisa = Number(response.data.jasa_sisa_dp) || 0;
+      setMillForm((prev) => {
+        if (parseMoneyDisplayToNumber(prev.jasa_dp_awal) > 0) return prev;
+        if (awal <= 0) return prev;
+        return {
           ...prev,
-          jasa_dp_awal: formatIntegerRupiahInput(String(Math.round(remaining))),
-          jasa_sisa_dp: '0',
-        }));
-        return;
-      }
+          jasa_dp_awal: formatIntegerRupiahInput(String(Math.round(awal))),
+          jasa_sisa_dp: formatIntegerRupiahInput(String(Math.round(sisa))),
+        };
+      });
     } catch {
       // Jasa giling boleh isi DP manual jika tidak ada di DP Supplier
     }
-    setMillForm((prev) => ({ ...prev, jasa_dp_awal: '', jasa_sisa_dp: '' }));
+  };
+
+  const notaJasaDpFromItems = (list: GelondongItem[]) => {
+    let dpAwal = 0;
+    let sisaDp = 0;
+    list.forEach((item) => {
+      const awal = Number(item.jasa_dp_awal) || 0;
+      if (awal >= dpAwal) {
+        dpAwal = awal;
+        sisaDp = Number(item.jasa_sisa_dp) || 0;
+      }
+    });
+    return { dpAwal, sisaDp };
   };
 
   const openNewForm = (date?: string) => {
@@ -566,8 +562,19 @@ const GelondongStock: React.FC = () => {
       };
     });
     const totalAmount = notaItems.reduce((s, i) => s + i.total, 0);
-    const dpAwal = Number(first.jasa_dp_awal) || 0;
-    const sisaDp = Number(first.jasa_sisa_dp) || 0;
+    let { dpAwal, sisaDp } = notaJasaDpFromItems(list);
+    const millDate = String(first.milled_date || first.arrival_date || '').slice(0, 10);
+    if (dpAwal <= 0 && jasaName) {
+      try {
+        const response = await axios.get('/api/purchasing/gelondong-stock/jasa-nota-dp', {
+          params: { jasa: jasaName, date: millDate },
+        });
+        dpAwal = Number(response.data.jasa_dp_awal) || 0;
+        sisaDp = Number(response.data.jasa_sisa_dp) || 0;
+      } catch {
+        // Tetap cetak nota meski sisa DP gagal diambil
+      }
+    }
     const html = buildNotaJasaGilingHtml({
       jasa_giling_name: jasaName,
       jasa_address: jasaGilingList.find((j) => String(j.name || '').trim() === jasaName)?.address || '',
@@ -1030,8 +1037,8 @@ const GelondongStock: React.FC = () => {
                     </div>
                   </div>
                   <p className="supplier-nota-summary">
-                    <span className="supplier-nota-chip">DP {formatRp(Number(group.items[0]?.jasa_dp_awal) || 0)}</span>
-                    <span className="supplier-nota-chip">Sisa DP {formatRp(Number(group.items[0]?.jasa_sisa_dp) || 0)}</span>
+                    <span className="supplier-nota-chip">DP {formatRp(notaJasaDpFromItems(group.items).dpAwal)}</span>
+                    <span className="supplier-nota-chip">Sisa DP {formatRp(notaJasaDpFromItems(group.items).sisaDp)}</span>
                   </p>
                 </div>
               ))}
