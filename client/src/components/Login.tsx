@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import StorageNotice from './StorageNotice';
 import './Login.css';
 
 const Login: React.FC = () => {
@@ -59,6 +60,7 @@ const Login: React.FC = () => {
       <div className="login-box">
         <h1>CV. Flamboyant Plastik</h1>
         <h2>Sistem Monitoring</h2>
+        <StorageNotice compact />
         
         <form onSubmit={handleLogin}>
           <div className="form-group">

@@ -1,0 +1,38 @@
+.storage-notice {
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.storage-notice-cloud {
+  background: #ecfdf3;
+  color: #166534;
+  border-bottom: 1px solid #bbf7d0;
+}
+
+.storage-notice-local {
+  background: #fef2f2;
+  color: #991b1b;
+  border-bottom: 1px solid #fecaca;
+}
+
+.storage-notice-local a {
+  color: #991b1b;
+  text-decoration: underline;
+}
+
+.storage-notice-compact {
+  margin: 0 0 16px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.storage-notice-compact.storage-notice-cloud {
+  border-color: #bbf7d0;
+}
+
+.storage-notice-compact.storage-notice-local {
+  border-color: #fecaca;
+}

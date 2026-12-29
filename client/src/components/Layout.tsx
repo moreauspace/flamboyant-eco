@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { overlayDismissProps } from '../utils/overlayDismiss';
+import StorageNotice from './StorageNotice';
 import './Layout.css';
 
 interface LayoutProps {
@@ -376,6 +377,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         </div>
       </nav>
       <main className="main-content">
+        <StorageNotice />
         {children}
       </main>
     </div>

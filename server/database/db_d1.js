@@ -31,6 +31,7 @@ const invoke = (cb, err, value, context) => {
     else cb(err, value);
   } catch (callbackErr) {
     console.error("D1 callback error:", callbackErr);
+    throw callbackErr;
   }
 };
 
