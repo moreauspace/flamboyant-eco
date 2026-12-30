@@ -1229,6 +1229,11 @@ const ensureSupplierDpPartyKind = (callback) => {
     waiters.forEach((cb) => cb());
   };
 
+  db.get('SELECT party_kind, supplier_code FROM supplier_dp LIMIT 1', [], (probeErr) => {
+    if (!probeErr) {
+      return finishEnsure();
+    }
+
   const isMySql = db.adapterInfo?.type === 'mysql';
   const alters = isMySql
     ? [
@@ -1317,7 +1322,8 @@ const ensureSupplierDpPartyKind = (callback) => {
     );
   };
 
-  runAlter(0, () => ensureGelondongStockTable(() => backfill()));
+    runAlter(0, () => ensureGelondongStockTable(() => backfill()));
+  });
 };
 
 const parseDpIdentityArgs = (partyKind, supplierCode, callback) => {
@@ -2159,7 +2165,7 @@ router.post('/supplier-dp', (req, res) => {
       function(err) {
         if (err) {
           console.error('Error adding supplier DP:', err);
-          return res.status(500).json({ error: 'Error menambah DP supplier' });
+          return res.status(500).json({ error: publicDbError(err, 'Error menambah DP supplier') });
         }
         res.json({ message: 'DP supplier berhasil dicatat', id: this.lastID });
       }

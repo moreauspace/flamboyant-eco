@@ -124,7 +124,7 @@ const SupplierDP: React.FC = () => {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState(initialForm);
 
-  const fetchData = async () => {
+  const fetchData = async (showError = true) => {
     try {
       const [dpResponse, supplierResponse, gelondongResponse, jasaResponse] = await Promise.all([
         axios.get('/api/purchasing/supplier-dp'),
@@ -132,14 +132,17 @@ const SupplierDP: React.FC = () => {
         axios.get('/api/purchasing/gelondong-suppliers').catch(() => ({ data: { data: [] } })),
         axios.get('/api/purchasing/jasa-giling').catch(() => ({ data: { data: [] } })),
       ]);
-      setRecords(dpResponse.data.data || []);
+      const nextRecords = dpResponse.data.data || [];
+      setRecords(nextRecords);
       setSummary((dpResponse.data.summary || []).filter((item: SupplierDPSummary) => item.status !== 'lunas'));
       setSupplierMasterList(supplierResponse.data.data || []);
       setGelondongSuppliers(gelondongResponse.data.data || []);
       setJasaGilingList(jasaResponse.data.data || []);
+      return nextRecords as SupplierDPRecord[];
     } catch (error) {
       console.error('Error fetching supplier DP:', error);
-      alert('Error mengambil data DP supplier');
+      if (showError) alert('Error mengambil data DP supplier');
+      return null;
     } finally {
       setLoading(false);
     }
@@ -235,26 +238,51 @@ const SupplierDP: React.FC = () => {
       return;
     }
 
-    try {
-      const payload = {
-        supplier_name: formData.supplier_name,
-        party_kind: formData.party_kind,
-        supplier_code: formData.party_kind === 'supplier' ? formData.supplier_code : '',
-        amount,
-        payment_date: formData.payment_date,
-        notes: formData.notes
-      };
+    const payload = {
+      supplier_name: formData.supplier_name,
+      party_kind: formData.party_kind,
+      supplier_code: formData.party_kind === 'supplier' ? formData.supplier_code : '',
+      amount,
+      payment_date: formData.payment_date,
+      notes: formData.notes
+    };
+    const knownIds = new Set(records.map((record) => record.id));
 
+    const saveLanded = async () => {
+      const latest = await fetchData(false);
+      if (!latest) return false;
       if (editingId) {
-        await axios.put(`/api/purchasing/supplier-dp/${editingId}`, payload);
-      } else {
-        await axios.post('/api/purchasing/supplier-dp', payload);
+        return latest.some((record) =>
+          record.id === editingId &&
+          record.supplier_name === payload.supplier_name &&
+          Number(record.amount) === Number(payload.amount) &&
+          String(record.payment_date).slice(0, 10) === payload.payment_date
+        );
       }
-      await fetchData();
-      resetForm();
+      return latest.some((record) =>
+        !knownIds.has(record.id) &&
+        record.supplier_name === payload.supplier_name &&
+        Number(record.amount) === Number(payload.amount) &&
+        String(record.payment_date).slice(0, 10) === payload.payment_date
+      );
+    };
+
+    try {
+      if (editingId) {
+        await axios.put(`/api/purchasing/supplier-dp/${editingId}`, payload, { timeout: 60000 });
+      } else {
+        await axios.post('/api/purchasing/supplier-dp', payload, { timeout: 60000 });
+      }
     } catch (error: any) {
-      alert(error.response?.data?.error || 'Error menyimpan DP supplier');
+      const recovered = await saveLanded();
+      if (!recovered) {
+        alert(error.response?.data?.error || 'Error menyimpan DP supplier');
+        return;
+      }
     }
+
+    const reloaded = await fetchData();
+    if (reloaded) resetForm();
   };
 
   const handleEdit = (record: SupplierDPRecord) => {
